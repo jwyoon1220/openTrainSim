@@ -1,4 +1,4 @@
-#include "safety/Atp.hpp"
+#include "safety/ATP.hpp"
 
 #include "sim/Train.hpp"
 
@@ -8,7 +8,7 @@
 
 namespace ots::safety {
 
-Atp::Curves Atp::curves(const AtpConfig& c, double as, double ae, double speed, double distance, double vt, bool eoa) {
+ATP::Curves ATP::curves(const ATPConfig& c, double as, double ae, double speed, double distance, double vt, bool eoa) {
     const double react = speed * c.brakeDelay;
     auto reach = [&](double decel, double dist) { return std::sqrt(vt * vt + 2.0 * decel * std::max(0.0, dist)); };
     Curves k{reach(as, distance - react - speed * c.indicationTime), 0.0, reach(as, distance - react), reach(ae, distance - react)};
@@ -18,8 +18,8 @@ Atp::Curves Atp::curves(const AtpConfig& c, double as, double ae, double speed, 
     return k;
 }
 
-void Atp::receive(const Context& ctx) {
-    const double front = ctx.train.front;
+void ATP::receive(const Context& ctx) {
+    const double front = ctx.front;
     targets_.clear();
     eoa_.reset();
     if (const auto stop = ctx.track.nextStop(front); stop && ctx.track.signalPosition(*stop) - front < config_.lookahead) {
@@ -28,22 +28,21 @@ void Atp::receive(const Context& ctx) {
     }
     // speed profile: every restriction ahead within the authority
     const double horizon = std::min(front + config_.lookahead, eoa_.value_or(front + config_.lookahead));
-    for (const SpeedLimit& l : ctx.track.route().limits)
-        if (l.trackPos > front && l.trackPos < horizon && std::isfinite(l.speed)) targets_.push_back({l.trackPos, l.speed, false});
+    for (const auto& [at, speed] : ctx.track.limitsAhead(front, horizon)) targets_.push_back({at, speed, false});
 }
 
-void Atp::activate(const Context& ctx) {
+void ATP::activate(const Context& ctx) {
     mode_ = Mode::FullSupervision;
     serviceBrake_ = emergency_ = false;
     receive(ctx);
 }
 
-void Atp::update(const Context& ctx) {
+void ATP::update(const Context& ctx) {
     const TrainSim& t = ctx.train;
     speed_ = std::abs(t.speed);
     // balise groups at the signals passed
-    if (t.front > ctx.previousFront) {
-        const auto [first, last] = ctx.track.signalsBetween(ctx.previousFront, t.front);
+    if (ctx.front > ctx.previousFront) {
+        const auto [first, last] = ctx.track.signalsBetween(ctx.previousFront, ctx.front);
         if (first < last && mode_ != Mode::Trip) {
             if (mode_ == Mode::FullSupervision && ctx.track.isStop(last - 1)) { // a signal at stop: its own balise trips the train
                 mode_ = Mode::Trip, emergency_ = true, reason_ = "정지신호 통과 (TR)";
@@ -53,17 +52,17 @@ void Atp::update(const Context& ctx) {
             }
         }
     }
-    if (mode_ == Mode::FullSupervision && eoa_ && t.front > *eoa_ + 1.0) mode_ = Mode::Trip, emergency_ = true, reason_ = "이동권한 초과 (TR)";
+    if (mode_ == Mode::FullSupervision && eoa_ && ctx.front > *eoa_ + 1.0) mode_ = Mode::Trip, emergency_ = true, reason_ = "이동권한 초과 (TR)";
 
     const double serviceMax = t.def().spec.deceleration;
     const double as = config_.serviceDecel > 0 ? config_.serviceDecel : 0.8 * serviceMax;
     const double ae = config_.emergencyDecel > 0 ? config_.emergencyDecel : 1.1 * serviceMax;
-    const double ceiling = mode_ == Mode::StaffResponsible ? std::min(config_.staffResponsible, ctx.track.lineSpeed(t.front)) : ctx.track.lineSpeed(t.front);
+    const double ceiling = mode_ == Mode::StaffResponsible ? std::min(config_.staffResponsible, ctx.track.lineSpeed(ctx.front)) : ctx.track.lineSpeed(ctx.front);
     Curves sup{ceiling, ceiling + config_.ceilingWarning, ceiling + config_.ceilingService, ceiling + config_.ceilingEmergency};
     const Target* most = nullptr; // the target that limits the permitted speed most
     if (mode_ == Mode::FullSupervision)
         for (const Target& g : targets_) {
-            const double d = g.position - t.front;
+            const double d = g.position - ctx.front;
             if (d < -1.0 || g.speed >= ceiling) continue;
             const Curves k = curves(config_, as, ae, speed_, d, g.speed, g.endOfAuthority);
             if (k.permitted < sup.permitted) most = &g;
@@ -83,8 +82,8 @@ void Atp::update(const Context& ctx) {
     display.code = mode_ == Mode::FullSupervision ? "FS" : mode_ == Mode::StaffResponsible ? "SR" : "TR";
     display.permitted = sup.permitted;
     display.intervention = sup.service;
-    if (most) display.target = most->speed, display.targetDistance = std::max(0.0, most->position - t.front);
-    else if (mode_ == Mode::FullSupervision && eoa_) display.target = 0.0, display.targetDistance = std::max(0.0, *eoa_ - t.front);
+    if (most) display.target = most->speed, display.targetDistance = std::max(0.0, most->position - ctx.front);
+    else if (mode_ == Mode::FullSupervision && eoa_) display.target = 0.0, display.targetDistance = std::max(0.0, *eoa_ - ctx.front);
     display.warning = warning;
     display.braking = serviceBrake_ || emergency_;
     display.emergency = emergency_;
@@ -95,7 +94,7 @@ void Atp::update(const Context& ctx) {
     else if (mode_ == Mode::StaffResponsible) display.message = "SR: 다음 발리스까지 제한 운전";
 }
 
-void Atp::acknowledge(bool down) {
+void ATP::acknowledge(bool down) {
     if (!down || !emergency_ || speed_ >= 0.01) return;
     emergency_ = serviceBrake_ = false;
     if (mode_ == Mode::Trip) mode_ = Mode::StaffResponsible, targets_.clear(), eoa_.reset();

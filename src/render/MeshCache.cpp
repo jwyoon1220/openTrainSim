@@ -11,7 +11,7 @@ namespace ots {
 MeshCache::MeshCache(phx::VulkanContext& ctx, phx::UploadQueue& upload, ThreadPool& pool, ObjectLibrary& lib, MaterialTable& materials,
                      GeometrySettings s)
     : ctx_(ctx), upload_(upload), pool_(pool), lib_(lib), materials_(materials), settings_(s),
-      vertices_(ctx, VkDeviceSize(s.vertexHeapMB) * 1024 * 1024 / sizeof(GpuVertex), sizeof(GpuVertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT),
+      vertices_(ctx, VkDeviceSize(s.vertexHeapMB) * 1024 * 1024 / sizeof(GPUVertex), sizeof(GPUVertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT),
       indices_(ctx, VkDeviceSize(s.indexHeapMB) * 1024 * 1024 / sizeof(u16), sizeof(u16), VK_BUFFER_USAGE_INDEX_BUFFER_BIT) {}
 
 MeshCache::~MeshCache() {
@@ -129,9 +129,9 @@ bool MeshCache::upload(Packed& p) {
                     }
         return true;
     }
-    const VkDeviceSize vbytes = p.vertices.size() * sizeof(GpuVertex), ibytes = p.indices.size() * sizeof(u16);
+    const VkDeviceSize vbytes = p.vertices.size() * sizeof(GPUVertex), ibytes = p.indices.size() * sizeof(u16);
     if (!upload_.canFit(vbytes + ibytes + 64)) return false;
-    GpuMesh m;
+    GPUMesh m;
     if (!p.vertices.empty()) {
         if (!vertices_.allocate(p.vertices.size(), m.vertices) || !indices_.allocate(p.indices.size(), m.indices)) {
             vertices_.free(m.vertices, 0);
@@ -146,14 +146,16 @@ bool MeshCache::upload(Packed& p) {
                 }
             }
             if (victim == kNoObject) {
-                phx::log::warn("geometry heap full ({} MB vertices / {} MB indices): raise [render] vertexHeapMB / indexHeapMB",
-                               settings_.vertexHeapMB, settings_.indexHeapMB);
+                if (!heapFullWarned_) // once: it repeats every frame while the scene doesn't fit
+                    phx::log::warn("geometry heap full ({} MB vertices / {} MB indices): raise [render] vertexHeapMB / indexHeapMB",
+                                   settings_.vertexHeapMB, settings_.indexHeapMB);
+                heapFullWarned_ = true;
                 return false;
             }
             evict(victim);
             return false;
         }
-        upload_.uploadBuffer(vertices_.buffer().buffer, m.vertices.offset * sizeof(GpuVertex), p.vertices.data(), vbytes);
+        upload_.uploadBuffer(vertices_.buffer().buffer, m.vertices.offset * sizeof(GPUVertex), p.vertices.data(), vbytes);
         upload_.uploadBuffer(indices_.buffer().buffer, m.indices.offset * sizeof(u16), p.indices.data(), ibytes);
     }
     std::vector<MaterialId> mats(p.materials.size());
@@ -209,7 +211,8 @@ void MeshCache::update(u64 frame, double frameSeconds) {
         if (upload(p)) {
             --inFlight_;
         } else {
-            waiting_[keep++] = std::move(p);
+            if (keep != i) waiting_[keep] = std::move(p); // self-move would empty the buffers
+            ++keep;
         }
     }
     waiting_.resize(keep);
@@ -228,7 +231,7 @@ std::size_t MeshCache::pendingCount(JobPriority upTo) const {
     return std::size_t(std::ranges::count_if(entries_, [&](const Entry& e) { return e.state == State::Loading && e.priority <= upTo; }));
 }
 
-const GpuMesh* MeshCache::drawable(ObjectId id, u64 frame, JobPriority priority) {
+const GPUMesh* MeshCache::drawable(ObjectId id, u64 frame, JobPriority priority) {
     if (id == kNoObject) return nullptr;
     Entry& e = entry(id);
     e.lastUsed = frame;
@@ -242,7 +245,7 @@ const GpuMesh* MeshCache::drawable(ObjectId id, u64 frame, JobPriority priority)
     const u64 v = materials_.version();
     if (e.readyVersion != v) {
         e.readyVersion = v;
-        e.ready = std::ranges::all_of(e.mesh.draws, [&](const GpuDraw& d) { return materials_.ready(d.material); });
+        e.ready = std::ranges::all_of(e.mesh.draws, [&](const GPUDraw& d) { return materials_.ready(d.material); });
     }
     return e.ready ? &e.mesh : nullptr;
 }

@@ -1,4 +1,4 @@
-#include "util/Json.hpp"
+#include "util/JSON.hpp"
 
 #include "util/Text.hpp"
 
@@ -8,22 +8,22 @@
 
 namespace ots {
 
-const Json& Json::null() {
-    static const Json n;
+const JSON& JSON::null() {
+    static const JSON n;
     return n;
 }
 
-const Json& Json::operator[](std::string_view key) const {
+const JSON& JSON::operator[](std::string_view key) const {
     for (const auto& [k, v] : members_)
         if (k == key) return v;
     return null();
 }
 
-class JsonParser {
+class JSONParser {
 public:
-    explicit JsonParser(std::string_view s) : s_(s) {}
+    explicit JSONParser(std::string_view s) : s_(s) {}
 
-    bool run(Json& out, std::string& error) {
+    bool run(JSON& out, std::string& error) {
         if (!value(out, 0)) return error = error_, false;
         skip();
         if (pos_ < s_.size()) return error = fail("unexpected text after the end"), false;
@@ -120,13 +120,13 @@ private:
         }
         return fail("unterminated string"), false;
     }
-    bool value(Json& v, int depth) {
+    bool value(JSON& v, int depth) {
         if (depth > 64) return fail("nested too deeply"), false;
         skip();
         if (pos_ >= s_.size()) return fail("unexpected end of file"), false;
         const char c = s_[pos_];
         if (c == '{') {
-            v.type_ = Json::Type::Object;
+            v.type_ = JSON::Type::Object;
             ++pos_;
             for (;;) {
                 skip();
@@ -137,7 +137,7 @@ private:
                 skip();
                 if (pos_ >= s_.size() || s_[pos_] != ':') return fail("expected : after \"" + key + "\""), false;
                 ++pos_;
-                Json item;
+                JSON item;
                 if (!value(item, depth + 1)) return false;
                 v.members_.emplace_back(std::move(key), std::move(item));
                 skip();
@@ -147,12 +147,12 @@ private:
             }
         }
         if (c == '[') {
-            v.type_ = Json::Type::Array;
+            v.type_ = JSON::Type::Array;
             ++pos_;
             for (;;) {
                 skip();
                 if (pos_ < s_.size() && s_[pos_] == ']') return ++pos_, true;
-                Json item;
+                JSON item;
                 if (!value(item, depth + 1)) return false;
                 v.items_.push_back(std::move(item));
                 skip();
@@ -161,10 +161,10 @@ private:
                 else return fail("expected , or ]"), false;
             }
         }
-        if (c == '"') return v.type_ = Json::Type::String, string(v.string_);
-        if (literal("true")) return v.type_ = Json::Type::Bool, v.bool_ = true, true;
-        if (literal("false")) return v.type_ = Json::Type::Bool, v.bool_ = false, true;
-        if (literal("null")) return v.type_ = Json::Type::Null, true;
+        if (c == '"') return v.type_ = JSON::Type::String, string(v.string_);
+        if (literal("true")) return v.type_ = JSON::Type::Bool, v.bool_ = true, true;
+        if (literal("false")) return v.type_ = JSON::Type::Bool, v.bool_ = false, true;
+        if (literal("null")) return v.type_ = JSON::Type::Null, true;
         std::size_t start = pos_;
         if (s_[pos_] == '+') ++start, ++pos_; // tolerated
         while (pos_ < s_.size() && (std::isdigit(static_cast<unsigned char>(s_[pos_])) || s_[pos_] == '-' || s_[pos_] == '+' ||
@@ -174,21 +174,21 @@ private:
         double d = 0.0;
         const auto r = std::from_chars(s_.data() + start, s_.data() + pos_, d);
         if (r.ec != std::errc() || r.ptr != s_.data() + pos_) return fail("bad number"), false;
-        v.type_ = Json::Type::Number;
+        v.type_ = JSON::Type::Number;
         v.number_ = d;
         return true;
     }
 };
 
-Expected<Json> Json::parse(std::string_view text) {
+Expected<JSON> JSON::parse(std::string_view text) {
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3); // UTF-8 BOM
-    Json out;
+    JSON out;
     std::string error;
-    if (!JsonParser(text).run(out, error)) return Unexpected(std::move(error));
+    if (!JSONParser(text).run(out, error)) return Unexpected(std::move(error));
     return out;
 }
 
-Expected<Json> Json::parseFile(const std::filesystem::path& file) {
+Expected<JSON> JSON::parseFile(const std::filesystem::path& file) {
     const auto text = readTextFile(file); // not UTF-8: the content code page (CP949 Notepad files)
     if (!text) return Unexpected("cannot read");
     return parse(*text);

@@ -1,0 +1,52 @@
+# 후보 의도(쉼표, * = 전부) | 문장 | 기대 의도 [슬롯=값 ...]   (- = 되묻기)
+call_dispatch,report_fault,request_departure | 관제실 관제실 여기 101열차 | call_dispatch train=101
+call_dispatch,report_fault,request_departure | 운전사령 일공일 열차입니다 | call_dispatch train=101
+call_dispatch,report_fault,request_departure | 관재실 여기 백일 열차 | call_dispatch train=101
+answer_call | 네 101열차 말씀하십시오 | answer_call train=101
+answer_call | 예 관제입니다 말씀하세요 | answer_call
+request_departure,report_fault | 101열차 대전역 출발 준비 완료 출발 허가 요청합니다 | request_departure train=101 station=대전
+request_departure,report_fault | 대전역에서 출발해도 되겠습니까 출발 허가 바랍니다 | request_departure station=대전
+request_departure,report_fault | 일공일 열차 출발 준비 완료했습니다 | request_departure train=101
+request_departure,report_fault | 출발 요청 드립니다 | request_departure
+grant_departure,hold_departure | 101열차 출발 허가합니다 | grant_departure train=101
+grant_departure,hold_departure | 출발하십시오 | grant_departure
+grant_departure,hold_departure | 네 출발 좋습니다 | grant_departure
+grant_departure,hold_departure | 출발 승인 | grant_departure
+grant_departure,hold_departure | 오케이 출발 진행하세요 | grant_departure
+grant_departure,hold_departure | 101열차 출발 보류 대기하십시오 | hold_departure train=101
+grant_departure,hold_departure | 출발 불가합니다 잠시 기다리십시오 | hold_departure
+grant_departure,hold_departure | 아직 안됩니다 대기하세요 | hold_departure
+grant_departure,hold_departure | 출발은 허가 안됩니다 | hold_departure
+readback_departure | 101열차 출발하겠습니다 | readback_departure train=101
+readback_departure | 출발 허가 확인 출발합니다 | readback_departure
+readback_departure | 네 알겠습니다 출발 | readback_departure
+readback_hold | 대기하겠습니다 | readback_hold
+readback_hold | 출발 보류 확인했습니다 | readback_hold
+confirm | 확인했습니다 | confirm
+confirm | 네 알겠습니다 | confirm
+confirm,order_stop | 네 맞습니다 | confirm
+report_signal | 출발신호 진행 현시 확인 | report_signal
+report_signal | 신호 현시 확인했습니다 | report_signal
+order_stop,order_slow,release | 101열차 즉시 정지하십시오 | order_stop train=101
+order_stop,order_slow,release | 바로 멈추세요 | order_stop
+order_stop,order_slow,release | 일공일 열차 시속 삼십 킬로 서행하십시오 | order_slow train=101 speed=30
+order_stop,order_slow,release | 속도 40키로로 감속하세요 | order_slow speed=40
+order_stop,order_slow,release | 주의운전 시속 이십오 km | order_slow speed=25
+order_stop,order_slow,release | 101열차 지시 해제합니다 정상 운전하십시오 | release train=101
+readback_stop | 정지하겠습니다 | readback_stop
+readback_stop | 101열차 즉시정지 확인 | readback_stop train=101
+readback_slow | 시속 삼십 서행하겠습니다 | readback_slow speed=30
+readback_slow | 30킬로 감속 확인했습니다 | readback_slow speed=30
+call_dispatch,report_fault,request_departure | 관제실 101열차 차량 고장 보고합니다 | report_fault train=101
+call_dispatch,report_fault,request_departure | 차량에 이상이 있습니다 | report_fault
+call_dispatch,report_fault,request_departure | 출바 허가 요청함니다 | request_departure
+grant_departure,hold_departure | 음 그러니까 | -
+* | 오늘 날씨가 좋네 | -
+# 실제 마이크 교신에서 whisper가 잘못 적은 문장들 (2026-11-27)
+call_dispatch,report_fault,request_departure,report_signal,readback_departure | 관제시 여기 일공일여차 | call_dispatch train=101
+call_dispatch,report_fault,request_departure,report_signal,readback_departure | 관제시, 여기 101여차 | call_dispatch train=101
+call_dispatch,report_fault,request_departure,report_signal,readback_departure | 관제실 여기 101열차 | call_dispatch train=101
+call_dispatch,report_fault,request_departure,report_signal,readback_departure | 관제실 공공 5열차 차량 고장 보고합니다 | report_fault train=5
+call_dispatch,report_fault,request_departure,report_signal,readback_departure | 경제실 05열차 차량 고장 | report_fault train=5
+call_dispatch,report_fault,request_departure,report_signal | 005열차 출발 준비 완료 | request_departure train=5
+call_dispatch,report_fault,request_departure,report_signal | 경제실 여기 공공오 열차 | call_dispatch train=5

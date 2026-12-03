@@ -49,7 +49,7 @@ struct PluginMessage {
 struct PluginSoundCommand {
     enum class Kind { Play, Set, Stop } kind = Kind::Play;
     int handle = 0;      // host-assigned id, unique for the plugin's lifetime
-    int index = 0;       // [Ats] sound index in sound.cfg (Play)
+    int index = 0;       // [ATS] sound index in sound.cfg (Play)
     std::optional<int> car; // none: the panel position in the driver car (PlaySound), else a car (PlayCarSound)
     double volume = 1.0, pitch = 1.0;
     bool looped = false; // Play

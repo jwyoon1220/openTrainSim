@@ -7,7 +7,7 @@
 //    record in the per-frame material table).
 #include "bve/Object.hpp"
 #include "phx/gpu/Upload.hpp"
-#include "render/GpuTypes.hpp"
+#include "render/GPUTypes.hpp"
 #include "util/ThreadPool.hpp"
 
 #include <mutex>
@@ -125,7 +125,7 @@ public:
     [[nodiscard]] bool ready(MaterialId id) const;
     [[nodiscard]] AlphaMode mode(MaterialId id) const;
     // Writes the GPU table (index = MaterialId); returns the entry count.
-    u32 write(GpuMaterial* dst, u32 capacity);
+    u32 write(GPUMaterial* dst, u32 capacity);
     [[nodiscard]] u32 size() const { return u32(entries_.size()); }
     // Changes whenever write() could produce different output (dirty tracking per destination).
     [[nodiscard]] u64 version() const { return version_ + textures_.version(); }

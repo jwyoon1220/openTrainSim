@@ -50,8 +50,9 @@ struct TerrainSettings {
     std::vector<ZoneOverride> zones;
     // mesh
     double tileSize = 256.0;
-    double nearSpacing = 4.0, farSpacing = 16.0;
-    double nearDistance = 300.0;    // tiles closer than this use nearSpacing
+    double nearSpacing = 4.0, midSpacing = 16.0, farSpacing = 64.0; // grid spacing of the three LOD levels (m)
+    double nearDistance = 300.0;    // tiles closer than this (to the track) use nearSpacing
+    double midDistance = 1500.0;    // closer than this midSpacing, beyond farSpacing
 };
 
 // "<route stem>.terrain.json" beside the route, or empty.

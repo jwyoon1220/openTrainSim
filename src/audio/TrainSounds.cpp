@@ -162,17 +162,17 @@ void TrainSounds::updateSafety(const Simulation& sim) {
     if (want != alarm_->pattern) alarm_->pattern = want, alarm_->t = 0.0;
 }
 
-void TrainSounds::setVvvf(const VvvfPreset& preset) {
+void TrainSounds::setVvvf(const VVVFPreset& preset) {
     if (vvvfStream_) audio_.stop(vvvfStream_), vvvfStream_ = 0;
     constexpr int kRate = 44100;
-    vvvf_ = std::make_shared<VvvfSynth>(preset, kRate);
+    vvvf_ = std::make_shared<VVVFSynth>(preset, kRate);
     // the motor car nearest the driver's car
     int car = driverCar_;
     for (int d = 0; d < int(motorCar_.size()); ++d) {
         if (driverCar_ - d >= 0 && motorCar_[std::size_t(driverCar_ - d)]) { car = driverCar_ - d; break; }
         if (driverCar_ + d < int(motorCar_.size()) && motorCar_[std::size_t(driverCar_ + d)]) { car = driverCar_ + d; break; }
     }
-    std::shared_ptr<VvvfSynth> synth = vvvf_;
+    std::shared_ptr<VVVFSynth> synth = vvvf_;
     vvvfStream_ = audio_.playStream(kRate, [synth](std::span<int16_t> out) { synth->render(out); }, {car, {0.0, 0.5, 0.0}},
                                     preset.radius, 1.0);
     phx::log::info("sound: VVVF \"{}\" on car {} ({} power / {} brake stages{})", preset.name, car, preset.power.size(),

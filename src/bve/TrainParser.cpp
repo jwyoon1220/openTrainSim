@@ -256,9 +256,12 @@ Expected<TrainDef> loadTrain(const std::filesystem::path& folder, ObjectLibrary&
                         if (const auto mn = parseDoubleVb6(p[0]), mx = parseDoubleVb6(p[1]); mn && mx) out.cars[std::size_t(index)].couplerGap = 0.5 * (*mn + *mx);
                 }
             } else if (section == "exterior") {
-                const auto i = key.starts_with("car") ? parseIntVb6(std::string_view(key).substr(3)) : std::nullopt;
-                if (i && *i >= 0 && *i < count)
+                // "car0 = …" or, as openBVE also reads it, a bare index "0 = …"
+                const auto i = parseIntVb6(key.starts_with("car") ? std::string_view(key).substr(3) : std::string_view(key));
+                if (i && *i >= 0 && *i < count) {
                     if (const std::filesystem::path p = resolvePath(folder, val); !p.empty()) out.cars[std::size_t(*i)].exterior = lib.intern(p);
+                    else out.warnings.push_back("car object not found: " + std::string(val));
+                }
             }
         }
     }

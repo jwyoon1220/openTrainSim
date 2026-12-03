@@ -24,8 +24,8 @@ public:
                  !std::is_same_v<std::remove_cvref_t<U>, Unexpected> && !std::is_same_v<std::remove_cvref_t<U>, T>)
     Expected(U&& value) : v_(std::in_place_index<0>, T(std::forward<U>(value))) {}
 
-    [[nodiscard]] bool has_value() const { return v_.index() == 0; }
-    explicit operator bool() const { return has_value(); }
+    [[nodiscard]] bool hasValue() const { return v_.index() == 0; }
+    explicit operator bool() const { return hasValue(); }
     T& operator*() & { return std::get<0>(v_); }
     const T& operator*() const& { return std::get<0>(v_); }
     T&& operator*() && { return std::get<0>(std::move(v_)); }
@@ -43,7 +43,7 @@ class [[nodiscard]] Expected<void> {
 public:
     Expected() = default;
     Expected(Unexpected e) : error_(std::move(e.message)), ok_(false) {}
-    [[nodiscard]] bool has_value() const { return ok_; }
+    [[nodiscard]] bool hasValue() const { return ok_; }
     explicit operator bool() const { return ok_; }
     [[nodiscard]] const std::string& error() const { return error_; }
 

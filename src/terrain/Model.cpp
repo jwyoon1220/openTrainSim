@@ -62,7 +62,7 @@ bool isTunnelObject(const ObjectRecord& r) {
 
 } // namespace
 
-TerrainModel::TerrainModel(const TerrainSettings& settings, const Route& route, const ObjectLibrary& lib, TrackIndex track, GeoMapping geo, Dem dem)
+TerrainModel::TerrainModel(const TerrainSettings& settings, const Route& route, const ObjectLibrary& lib, TrackIndex track, GeoMapping geo, DEM dem)
     : settings_(settings), route_(route), track_(std::move(track)), geo_(std::move(geo)), dem_(std::move(dem)) {
     fitFormationWidths();
     std::vector<std::optional<double>> centreline(track_.size());
@@ -81,13 +81,19 @@ TerrainModel::TerrainModel(const TerrainSettings& settings, const Route& route, 
 void TerrainModel::fitFormationWidths() {
     const std::size_t n = track_.size();
     std::vector<float> widest(n, float(settings_.formationWidth));
-    for (const RouteBlock& blk : route_.blocks)
+    for (const RouteBlock& blk : route_.blocks) {
+        // the tracks beside rail 0 (inside the block's track mesh, not at placement positions)
+        if (const float reach = std::max(blk.extentLeft, blk.extentRight); reach > 0.0f) {
+            if (const auto hit = track_.nearest(TrackIndex::plan(blk.origin), this->reach()))
+                for (std::size_t k = hit->sample > 2 ? hit->sample - 2 : 0; k < std::min(n, hit->sample + 4); ++k) widest[k] = std::max(widest[k], std::min(reach + 6.0f, 120.0f));
+        }
         for (const Placement& p : std::span(route_.placements).subspan(blk.firstPlacement, blk.placementCount)) {
             if (std::abs(p.pos.y) > 15.0f) continue; // overhead / underground things
             const auto hit = track_.nearest(TrackIndex::plan(blk.origin + glm::dvec3(p.pos)), reach());
             if (!hit || std::abs(hit->lateral) > settings_.objectWidth) continue;
             widest[hit->sample] = std::max(widest[hit->sample], float(std::abs(hit->lateral) + 4.0));
         }
+    }
     // smooth along the track: running maximum over ±60 m
     constexpr std::size_t r = 6;
     halfWidth_.resize(n);

@@ -17,27 +17,27 @@
 
 namespace ots {
 
-struct GltfNode {
+struct GLTFNode {
     std::string name;
     std::optional<std::size_t> parent;
     std::vector<std::size_t> children;
-    std::optional<std::size_t> mesh; // index into GltfScene::meshes
+    std::optional<std::size_t> mesh; // index into GLTFScene::meshes
     glm::dmat4 world{1.0};           // node -> model, openBVE coordinates
 };
 
-struct GltfScene {
-    std::vector<GltfNode> nodes;
+struct GLTFScene {
+    std::vector<GLTFNode> nodes;
     std::vector<StaticMesh> meshes; // in their node's local frame, openBVE coordinates
     [[nodiscard]] std::optional<std::size_t> find(std::string_view name) const;
 };
 
-Expected<GltfScene> loadGltf(const std::filesystem::path& path);
+Expected<GLTFScene> loadGltf(const std::filesystem::path& path);
 
 // Rigid frame of a node world matrix: rotation (scale removed) and origin.
 RigidPose gltfFrame(const glm::dmat4& world);
 
 // Bakes the meshes of the given subtrees (all roots when `roots` is empty) into one mesh,
 // expressed in `frame` (model -> frame). Nodes with skip[i] set are left out with their subtree.
-void gltfBake(const GltfScene& scene, std::span<const std::size_t> roots, const std::vector<bool>* skip, const glm::dmat4& frame, StaticMesh& out);
+void gltfBake(const GLTFScene& scene, std::span<const std::size_t> roots, const std::vector<bool>* skip, const glm::dmat4& frame, StaticMesh& out);
 
 } // namespace ots

@@ -20,5 +20,9 @@ std::filesystem::path userHomeDir();
 int runProcess(const std::vector<std::string>& args);
 // Windows: UTF-8 console output. No-op elsewhere.
 void initConsole();
+// Ends the process after everything was cleaned up, without static destructors: the GPU
+// driver's own shader-compiler threads (started by whisper's Vulkan backend) can still be
+// running at exit, and tearing the driver down under them crashes.
+[[noreturn]] void finishProcess(int code);
 
 } // namespace ots

@@ -1,8 +1,8 @@
 #include "safety/Safety.hpp"
 
-#include "safety/Ats.hpp"
-#include "safety/Atp.hpp"
-#include "safety/Tvm430.hpp"
+#include "safety/ATS.hpp"
+#include "safety/ATP.hpp"
+#include "safety/TVM430.hpp"
 #include "sim/Train.hpp"
 #include "util/Text.hpp"
 
@@ -18,7 +18,7 @@ namespace {
 constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr int kFullService = 1000; // Command::brake: clamped to the train's last service notch
 
-double kmh(const Json& v, double def) { return v.isNumber() ? v.number() / 3.6 : def; }
+double kmh(const JSON& v, double def) { return v.isNumber() ? v.number() / 3.6 : def; }
 
 } // namespace
 
@@ -31,26 +31,46 @@ std::optional<System> parseSystem(std::string_view key) {
 // ---------------------------------------------------------------- Trackside
 
 std::pair<std::size_t, std::size_t> Trackside::signalsBetween(double from, double to) const {
+    // sections in travel order: their signals' positions grow in this coordinate
     auto above = [&](double pos) {
-        return std::size_t(std::ranges::upper_bound(sections_, pos, {}, &Section::trackPos) - sections_.begin());
+        std::size_t lo = 0, hi = sectionCount();
+        while (lo < hi) {
+            const std::size_t mid = lo + (hi - lo) / 2;
+            if (pos < signalPosition(mid)) hi = mid;
+            else lo = mid + 1;
+        }
+        return lo;
     };
     return {above(from), above(to)};
 }
 
 std::optional<std::size_t> Trackside::nextStop(double pos) const {
-    for (std::size_t i = signalsBetween(pos, pos).second; i < sections_.size(); ++i)
+    for (std::size_t i = signalsBetween(pos, pos).second; i < sectionCount(); ++i)
         if (isStop(i)) return i;
     return std::nullopt;
 }
 
 int Trackside::freeBlocksAfter(std::size_t section, int cap) const {
     int n = 0;
-    for (std::size_t i = section + 1; i < sections_.size() && n < cap && !isStop(i); ++i) ++n;
-    if (section + 1 + std::size_t(n) >= sections_.size()) n = cap; // runs off the end: clear
+    for (std::size_t i = section + 1; i < sectionCount() && n < cap && !isStop(i); ++i) ++n;
+    if (section + 1 + std::size_t(n) >= sectionCount()) n = cap; // runs off the end: clear
     return n;
 }
 
+std::vector<std::pair<double, double>> Trackside::limitsAhead(double from, double to) const {
+    std::vector<std::pair<double, double>> out;
+    const auto& L = route_.limits;
+    for (std::size_t k = 0; k < L.size(); ++k) {
+        // running towards smaller positions, passing a change point enters the limit before it
+        const double at = dir_ * L[k].trackPos;
+        const double speed = dir_ > 0 ? L[k].speed : (k > 0 ? L[k - 1].speed : std::numeric_limits<double>::infinity());
+        if (at > from && at <= to && std::isfinite(speed)) out.emplace_back(at, speed);
+    }
+    return out;
+}
+
 std::optional<System> Trackside::zoneAt(double pos) const {
+    pos *= dir_;
     const auto& zones = route_.safetyZones;
     const auto it = std::ranges::upper_bound(zones, pos, {}, &SafetyZone::trackPos);
     if (it == zones.begin()) return std::nullopt;
@@ -59,7 +79,7 @@ std::optional<System> Trackside::zoneAt(double pos) const {
 
 // ---------------------------------------------------------------- configuration
 
-std::size_t AtsConfig::codeFor(int aspect) const {
+std::size_t ATSConfig::codeFor(int aspect) const {
     for (const auto& [a, code] : aspectCodes)
         if (a == aspect) return code;
     return clearCode;
@@ -67,7 +87,7 @@ std::size_t AtsConfig::codeFor(int aspect) const {
 
 SafetyConfig defaultConfig() {
     SafetyConfig c;
-    c.systems = {System::Ats};
+    c.systems = {System::ATS};
     // KORAIL conventional-line ATS codes and the usual 5-aspect numbering of routes
     // (0 R, 1 YY, 2 Y, 3 YG, 4 G). Speeds are the commonly cited supervision values.
     c.ats.codes = {{"R0", 0.0, true}, {"YY", 25 / 3.6, false}, {"Y", 45 / 3.6, false}, {"YG", 65 / 3.6, false}, {"G", kInf, false}};
@@ -79,13 +99,13 @@ SafetyConfig defaultConfig() {
 }
 
 Expected<SafetyConfig> loadConfig(const std::filesystem::path& file) {
-    auto parsed = Json::parseFile(file);
+    auto parsed = JSON::parseFile(file);
     if (!parsed) return Unexpected(parsed.error());
-    const Json& j = *parsed;
+    const JSON& j = *parsed;
     SafetyConfig c = defaultConfig();
-    if (const Json& list = j["systems"]; list.isArray()) {
+    if (const JSON& list = j["systems"]; list.isArray()) {
         c.systems.clear();
-        for (const Json& s : list.items()) {
+        for (const JSON& s : list.items()) {
             const auto sys = parseSystem(s.string());
             if (!sys) return Unexpected(std::format("unknown system '{}' (ats, tvm430, atp)", s.string()));
             c.systems.push_back(*sys);
@@ -100,15 +120,15 @@ Expected<SafetyConfig> loadConfig(const std::filesystem::path& file) {
     }
     c.transitionAckSeconds = j.num("transitionAckSeconds", c.transitionAckSeconds);
 
-    if (const Json& a = j["ats"]; a.isObject()) {
-        AtsConfig& ats = c.ats;
+    if (const JSON& a = j["ats"]; a.isObject()) {
+        ATSConfig& ats = c.ats;
         ats.ackSeconds = a.num("ackSeconds", ats.ackSeconds);
         ats.tolerance = kmh(a["toleranceKmh"], ats.tolerance);
         ats.minBrake = int(a.num("minBrake", ats.minBrake));
         ats.afterStop = kmh(a["afterStopKmh"], ats.afterStop);
-        if (const Json& codes = a["codes"]; codes.isArray()) {
+        if (const JSON& codes = a["codes"]; codes.isArray()) {
             ats.codes.clear();
-            for (const Json& k : codes.items())
+            for (const JSON& k : codes.items())
                 ats.codes.push_back({k.str("name"), kmh(k["kmh"], kInf), k.flag("stop", false)});
             if (ats.codes.empty()) return Unexpected("ats.codes is empty");
             ats.aspectCodes.clear();
@@ -119,7 +139,7 @@ Expected<SafetyConfig> loadConfig(const std::filesystem::path& file) {
                 if (iequals(ats.codes[i].name, name)) return i;
             return std::nullopt;
         };
-        if (const Json& map = a["aspects"]; map.isObject()) {
+        if (const JSON& map = a["aspects"]; map.isObject()) {
             ats.aspectCodes.clear();
             for (const auto& [key, value] : map.members()) {
                 int aspect = 0;
@@ -136,19 +156,19 @@ Expected<SafetyConfig> loadConfig(const std::filesystem::path& file) {
             ats.clearCode = *code;
         }
     }
-    if (const Json& t = j["tvm430"]; t.isObject()) {
-        TvmConfig& tvm = c.tvm;
-        if (const Json& steps = t["steps"]; steps.isArray()) {
+    if (const JSON& t = j["tvm430"]; t.isObject()) {
+        TVMConfig& tvm = c.tvm;
+        if (const JSON& steps = t["steps"]; steps.isArray()) {
             tvm.steps.clear();
-            for (const Json& v : steps.items()) tvm.steps.push_back(v.number() / 3.6);
+            for (const JSON& v : steps.items()) tvm.steps.push_back(v.number() / 3.6);
             if (tvm.steps.size() < 2 || tvm.steps.back() != 0.0) return Unexpected("tvm430.steps: at least two, the last 0 (000)");
         }
         tvm.warningMargin = kmh(t["warningMarginKmh"], tvm.warningMargin);
         tvm.emergencyMargin = kmh(t["emergencyMarginKmh"], tvm.emergencyMargin);
         tvm.finalDecel = t.num("finalDecel", tvm.finalDecel);
     }
-    if (const Json& p = j["atp"]; p.isObject()) {
-        AtpConfig& atp = c.atp;
+    if (const JSON& p = j["atp"]; p.isObject()) {
+        ATPConfig& atp = c.atp;
         atp.serviceDecel = p.num("serviceDecel", atp.serviceDecel);
         atp.emergencyDecel = p.num("emergencyDecel", atp.emergencyDecel);
         atp.brakeDelay = p.num("brakeDelay", atp.brakeDelay);
@@ -168,9 +188,9 @@ Expected<SafetyConfig> loadConfig(const std::filesystem::path& file) {
 Onboard::Onboard(const SafetyConfig& config) : config_(config) {
     for (System s : config_.systems) {
         switch (s) {
-        case System::Ats: devices_.push_back(std::make_unique<Ats>(config_.ats)); break;
-        case System::Tvm430: devices_.push_back(std::make_unique<Tvm430>(config_.tvm)); break;
-        case System::Atp: devices_.push_back(std::make_unique<Atp>(config_.atp)); break;
+        case System::ATS: devices_.push_back(std::make_unique<ATS>(config_.ats)); break;
+        case System::TVM430: devices_.push_back(std::make_unique<TVM430>(config_.tvm)); break;
+        case System::ATP: devices_.push_back(std::make_unique<ATP>(config_.atp)); break;
         }
     }
 }
@@ -190,8 +210,8 @@ const Device* Onboard::device(System s) const {
 }
 
 std::size_t Onboard::atsCode() const {
-    const Device* d = device(System::Ats);
-    return d ? static_cast<const Ats*>(d)->code() : 0;
+    const Device* d = device(System::ATS);
+    return d ? static_cast<const ATS*>(d)->code() : 0;
 }
 
 std::optional<System> Onboard::active() const { return active_ ? std::optional(active_->system) : std::nullopt; }
@@ -203,12 +223,19 @@ void Onboard::acknowledge(bool down) {
 }
 
 void Onboard::update(const Trackside& track, TrainSim& t, double dt) {
-    const double previous = previousFront_.value_or(t.front);
-    previousFront_ = t.front;
-    const Context ctx{track, t, dt, previous};
+    // rail 0's track position of the leading end; off rail 0's line the train coordinate, so
+    // leaving or rejoining it starts afresh (no signals "passed" over the jump)
+    const auto onMain = t.mainPosition(t.lead()).has_value();
+    if (onMain != previousOnMain_) previousFront_.reset();
+    previousOnMain_ = onMain;
+    const double front = track.along(t.routePosition(t.lead()));
+    // after changing ends the coordinate turns around: no signals "passed" in between
+    const double previous = previousFront_ && previousDir_ == track.dir() ? *previousFront_ : front;
+    previousFront_ = front, previousDir_ = track.dir();
+    const Context ctx{track, t, dt, previous, front};
 
     // the device for the zone the train is in
-    const System want = track.zoneAt(t.front).value_or(config_.defaultSystem);
+    const System want = track.zoneAt(front).value_or(config_.defaultSystem);
     Device* wanted = find(want);
     if (!active_) {
         active_ = wanted ? wanted : devices_.empty() ? nullptr : devices_.front().get();

@@ -9,16 +9,16 @@
 
 namespace ots::safety {
 
-class Ats final : public Device {
+class ATS final : public Device {
 public:
-    explicit Ats(const AtsConfig& config) : Device(System::Ats), config_(config) {}
+    explicit ATS(const ATSConfig& config) : Device(System::ATS), config_(config) {}
     void activate(const Context& ctx) override;
     void update(const Context& ctx) override;
     void acknowledge(bool down) override;
     [[nodiscard]] std::size_t code() const { return code_; }
 
 private:
-    const AtsConfig& config_;
+    const ATSConfig& config_;
     std::size_t code_ = 0;
     bool alarm_ = false, acked_ = false, emergency_ = false;
     bool restricted_ = false; // passed a stop signal and reset: afterStop speed until the next signal

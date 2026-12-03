@@ -12,11 +12,11 @@ namespace ots {
 
 // Pace = the frame limiter's sleep (vsync), Wait = blocked on the GPU / the swapchain: both
 // idle time, not counted as CPU work.
-enum class CpuStage : std::uint8_t { Input, Simulation, Sound, Hud, Pace, Wait, Streaming, Gather, Build, Record, Submit };
+enum class CPUStage : std::uint8_t { Input, Simulation, Sound, Hud, Pace, Wait, Streaming, Gather, Build, Record, Submit };
 inline constexpr std::size_t kCpuStages = 11;
 inline constexpr std::array<std::string_view, kCpuStages> kCpuStageNames{"input", "sim", "sound", "hud", "pace", "wait",
                                                                          "stream", "gather", "build", "record", "submit"};
-[[nodiscard]] constexpr bool isIdle(CpuStage s) { return s == CpuStage::Pace || s == CpuStage::Wait; }
+[[nodiscard]] constexpr bool isIdle(CPUStage s) { return s == CPUStage::Pace || s == CPUStage::Wait; }
 
 class FrameProfiler {
 public:
@@ -39,13 +39,13 @@ public:
         frameStart_ = last_ = now;
     }
     // Charges the time since the previous lap to `stage` (ignored before the first frame).
-    void lap(CpuStage stage) {
+    void lap(CPUStage stage) {
         const auto now = Clock::now();
         if (started_) current_[std::size_t(stage)] += ms(now - last_);
         last_ = now;
     }
 
-    [[nodiscard]] float stageMs(CpuStage s) const { return smoothed_[std::size_t(s)]; }
+    [[nodiscard]] float stageMs(CPUStage s) const { return smoothed_[std::size_t(s)]; }
     [[nodiscard]] float frameMs() const { return frameMs_; }
     [[nodiscard]] std::size_t samples() const { return count_; }
     // i-th recorded frame time (ms), oldest first, i < samples().

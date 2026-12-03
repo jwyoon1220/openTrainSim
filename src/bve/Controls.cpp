@@ -52,6 +52,8 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
     {Command::MiscQuit, "MISC_QUIT"}, {Command::MiscFullscreen, "MISC_FULLSCREEN"}, {Command::MiscMute, "MISC_MUTE"},
     {Command::MiscInterface, "MISC_INTERFACE"}, {Command::MiscBackface, "MISC_BACKFACE"}, {Command::MiscCpuMode, "MISC_CPUMODE"},
     {Command::RouteInformation, "ROUTE_INFORMATION"},
+    {Command::RadioCall, "RADIO_CALL"}, {Command::RadioOption1, "RADIO_OPTION1"}, {Command::RadioOption2, "RADIO_OPTION2"}, {Command::RadioPtt, "RADIO_PTT"},
+    {Command::SwitchToggle, "SWITCH_TOGGLE"}, {Command::CameraControlCenter, "CAMERA_CTC"}, {Command::PlayerInteract, "PLAYER_INTERACT"}, {Command::ChangeEnds, "CHANGE_ENDS"},
 });
 
 const std::unordered_map<std::string, int>& keyTable() {
@@ -198,6 +200,14 @@ MISC_MUTE, keyboard, M, 2
 MISC_INTERFACE, keyboard, F10, 0
 MISC_BACKFACE, keyboard, F11, 0
 ROUTE_INFORMATION, keyboard, F8, 0
+RADIO_CALL, keyboard, Y, 0
+RADIO_OPTION1, keyboard, U, 0
+RADIO_OPTION2, keyboard, I, 0
+RADIO_PTT, keyboard, G, 0
+SWITCH_TOGGLE, keyboard, K, 0
+CAMERA_CTC, keyboard, F7, 0
+PLAYER_INTERACT, keyboard, E, 0
+CHANGE_ENDS, keyboard, C, 0
 )";
     bindings_.clear();
     for (const std::string& line : splitLines(kDefault)) {
@@ -238,6 +248,12 @@ bool Controls::loadFile(const std::filesystem::path& file) {
     int unknownKeys = 0;
     std::vector<KeyBinding> b = parse(*text, &unknownKeys);
     if (b.empty()) return false;
+    // commands an openBVE file doesn't know (radio, ...) keep their default key, unless the file uses that key
+    for (const KeyBinding& d : bindings_) {
+        const bool named = std::ranges::any_of(b, [&](const KeyBinding& k) { return k.command == d.command; });
+        const bool taken = std::ranges::any_of(b, [&](const KeyBinding& k) { return k.glfwKey == d.glfwKey && k.modifiers == d.modifiers; });
+        if (!named && !taken) b.push_back(d);
+    }
     bindings_ = std::move(b);
     if (unknownKeys) phx::log::warn("{}: {} bindings with unknown key names ignored", file.string(), unknownKeys);
     return true;

@@ -2,7 +2,7 @@
 
 #include "bve/MeshBuilder.hpp"
 #include "phx/core/Log.hpp"
-#include "phx/core/Png.hpp"
+#include "phx/core/PNG.hpp"
 #include "phx/render/PostSlots.hpp"
 #include "util/Platform.hpp"
 
@@ -20,7 +20,7 @@ namespace {
 
 constexpr f32 kNear = 0.05f;
 constexpr VkDeviceSize kFrameHeader = 1024;
-static_assert(sizeof(GpuFrame) <= kFrameHeader);
+static_assert(sizeof(GPUFrame) <= kFrameHeader);
 
 glm::mat3 axisRot(const glm::vec3& axis, double angle) { return axisRotation(axis, float(angle)); }
 
@@ -50,8 +50,8 @@ phx::Image createTarget(phx::VulkanContext& ctx, VkExtent2D e, VkFormat fmt, VkS
     return img;
 }
 
-GpuInstance makeInstance(const glm::dmat3& r, const glm::dvec3& t, glm::vec2 shift, f32 brightness) {
-    GpuInstance g;
+GPUInstance makeInstance(const glm::dmat3& r, const glm::dvec3& t, glm::vec2 shift, f32 brightness) {
+    GPUInstance g;
     g.row0 = glm::vec4(float(r[0][0]), float(r[1][0]), float(r[2][0]), float(t.x));
     g.row1 = glm::vec4(float(r[0][1]), float(r[1][1]), float(r[2][1]), float(t.y));
     g.row2 = glm::vec4(float(r[0][2]), float(r[1][2]), float(r[2][2]), float(t.z));
@@ -85,67 +85,67 @@ constexpr auto kColorOut = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 constexpr auto kColorWrite = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
 constexpr auto kColorAspect = VK_IMAGE_ASPECT_COLOR_BIT;
 
-struct AaInfo {
+struct AAInfo {
     u32 samples;
     phx::UpscaleMode up;
 };
-AaInfo aaInfo(AaMode m) {
+AAInfo aaInfo(AAMode m) {
     using U = phx::UpscaleMode;
     switch (m) {
-    case AaMode::Msaa2: return {2, U::Native};
-    case AaMode::Msaa4: return {4, U::Native};
-    case AaMode::Msaa8: return {8, U::Native};
-    case AaMode::Fxaa: return {1, U::FXAA};
-    case AaMode::Taa: return {1, U::TAA};
-    case AaMode::Ssaa: return {1, U::SSAA};
-    case AaMode::FsrQuality: return {1, U::FsrQuality};
-    case AaMode::FsrBalanced: return {1, U::FsrBalanced};
-    case AaMode::FsrPerformance: return {1, U::FsrPerformance};
-    case AaMode::FsrUltra: return {1, U::FsrUltraPerformance};
-    case AaMode::Dlaa: return {1, U::DLAA};
-    case AaMode::DlssQuality: return {1, U::Quality};
-    case AaMode::DlssBalanced: return {1, U::Balanced};
-    case AaMode::DlssPerformance: return {1, U::Performance};
-    case AaMode::DlssUltra: return {1, U::UltraPerformance};
+    case AAMode::Msaa2: return {2, U::Native};
+    case AAMode::Msaa4: return {4, U::Native};
+    case AAMode::Msaa8: return {8, U::Native};
+    case AAMode::Fxaa: return {1, U::FXAA};
+    case AAMode::Taa: return {1, U::TAA};
+    case AAMode::Ssaa: return {1, U::SSAA};
+    case AAMode::FsrQuality: return {1, U::FsrQuality};
+    case AAMode::FsrBalanced: return {1, U::FsrBalanced};
+    case AAMode::FsrPerformance: return {1, U::FsrPerformance};
+    case AAMode::FsrUltra: return {1, U::FsrUltraPerformance};
+    case AAMode::Dlaa: return {1, U::DLAA};
+    case AAMode::DlssQuality: return {1, U::Quality};
+    case AAMode::DlssBalanced: return {1, U::Balanced};
+    case AAMode::DlssPerformance: return {1, U::Performance};
+    case AAMode::DlssUltra: return {1, U::UltraPerformance};
     default: return {1, U::Native};
     }
 }
 
-struct AaName {
-    AaMode mode;
+struct AAName {
+    AAMode mode;
     std::string_view name, key;
 };
-constexpr auto kAaNames = std::to_array<AaName>({
-    {AaMode::Off, "Off", "off"},
-    {AaMode::Msaa2, "MSAA 2x", "msaa2"},
-    {AaMode::Msaa4, "MSAA 4x", "msaa4"},
-    {AaMode::Msaa8, "MSAA 8x", "msaa8"},
-    {AaMode::Fxaa, "FXAA", "fxaa"},
-    {AaMode::Taa, "TAA", "taa"},
-    {AaMode::Ssaa, "SSAA 2.25x", "ssaa"},
-    {AaMode::FsrQuality, "FSR 1 Quality", "fsr-quality"},
-    {AaMode::FsrBalanced, "FSR 1 Balanced", "fsr-balanced"},
-    {AaMode::FsrPerformance, "FSR 1 Performance", "fsr-performance"},
-    {AaMode::FsrUltra, "FSR 1 Ultra Perf.", "fsr-ultra"},
-    {AaMode::Dlaa, "DLAA", "dlaa"},
-    {AaMode::DlssQuality, "DLSS Quality", "dlss-quality"},
-    {AaMode::DlssBalanced, "DLSS Balanced", "dlss-balanced"},
-    {AaMode::DlssPerformance, "DLSS Performance", "dlss-performance"},
-    {AaMode::DlssUltra, "DLSS Ultra Perf.", "dlss-ultra"},
+constexpr auto kAaNames = std::to_array<AAName>({
+    {AAMode::Off, "Off", "off"},
+    {AAMode::Msaa2, "MSAA 2x", "msaa2"},
+    {AAMode::Msaa4, "MSAA 4x", "msaa4"},
+    {AAMode::Msaa8, "MSAA 8x", "msaa8"},
+    {AAMode::Fxaa, "FXAA", "fxaa"},
+    {AAMode::Taa, "TAA", "taa"},
+    {AAMode::Ssaa, "SSAA 2.25x", "ssaa"},
+    {AAMode::FsrQuality, "FSR 1 Quality", "fsr-quality"},
+    {AAMode::FsrBalanced, "FSR 1 Balanced", "fsr-balanced"},
+    {AAMode::FsrPerformance, "FSR 1 Performance", "fsr-performance"},
+    {AAMode::FsrUltra, "FSR 1 Ultra Perf.", "fsr-ultra"},
+    {AAMode::Dlaa, "DLAA", "dlaa"},
+    {AAMode::DlssQuality, "DLSS Quality", "dlss-quality"},
+    {AAMode::DlssBalanced, "DLSS Balanced", "dlss-balanced"},
+    {AAMode::DlssPerformance, "DLSS Performance", "dlss-performance"},
+    {AAMode::DlssUltra, "DLSS Ultra Perf.", "dlss-ultra"},
 });
 
 } // namespace
 
-std::string_view aaModeName(AaMode m) {
-    const auto it = std::ranges::find(kAaNames, m, &AaName::mode);
+std::string_view aaModeName(AAMode m) {
+    const auto it = std::ranges::find(kAaNames, m, &AAName::mode);
     return it != kAaNames.end() ? it->name : "?";
 }
-std::string_view aaModeKey(AaMode m) {
-    const auto it = std::ranges::find(kAaNames, m, &AaName::mode);
+std::string_view aaModeKey(AAMode m) {
+    const auto it = std::ranges::find(kAaNames, m, &AAName::mode);
     return it != kAaNames.end() ? it->key : "off";
 }
-std::optional<AaMode> parseAaMode(std::string_view s) {
-    const auto it = std::ranges::find(kAaNames, s, &AaName::key);
+std::optional<AAMode> parseAaMode(std::string_view s) {
+    const auto it = std::ranges::find(kAaNames, s, &AAName::key);
     return it != kAaNames.end() ? std::optional(it->mode) : std::nullopt;
 }
 
@@ -161,11 +161,11 @@ Renderer::Renderer(phx::Window& window, const RenderSettings& s, ObjectLibrary& 
     textures_ = std::make_unique<TextureCache>(*ctx_, *bindless_, *upload_, pool, s.textures);
     materials_ = std::make_unique<MaterialTable>(*textures_);
     meshes_ = std::make_unique<MeshCache>(*ctx_, *upload_, pool, lib, *materials_, s.geometry);
-    ui_ = std::make_unique<phx::UiRenderer>(*ctx_, *bindless_, kFinalFormat, kFrames);
+    ui_ = std::make_unique<phx::UIRenderer>(*ctx_, *bindless_, kFinalFormat, kFrames);
     aa_ = std::make_unique<phx::AntiAliasing>(*ctx_, *bindless_);
-    ssao_ = std::make_unique<phx::Ssao>(*ctx_, *bindless_);
+    ssao_ = std::make_unique<phx::SSAO>(*ctx_, *bindless_);
     bloom_ = std::make_unique<phx::Bloom>(*ctx_, *bindless_);
-    gpuProfiler_ = std::make_unique<phx::GpuProfiler>(*ctx_, kFrames);
+    gpuProfiler_ = std::make_unique<phx::GPUProfiler>(*ctx_, kFrames);
 
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(ctx_->physicalDevice, &props);
@@ -277,7 +277,7 @@ void Renderer::configure() {
     upscaler_->releaseFrameGen();
 
     // mode → samples / upscaler mode (DLSS falls back to FSR / TAA without NGX)
-    AaInfo info = aaInfo(settings_.aa);
+    AAInfo info = aaInfo(settings_.aa);
     if (phx::isDlss(info.up) && !upscaler_->dlssAvailable()) info.up = phx::fallbackWithoutDlss(info.up);
     u32 n = info.samples;
     while (n > 1 && !(supportedSamples_ & n)) n /= 2;
@@ -352,8 +352,8 @@ void Renderer::configure() {
 
 void Renderer::createPipelines() {
     phx::GraphicsPipelineDesc d;
-    d.vertex = "mesh.vert";
-    d.fragment = "mesh.frag";
+    d.vertex = "Mesh.vert";
+    d.fragment = "Mesh.frag";
     d.colorFormat = kHdrFormat;
     d.colorFormat2 = motion_ ? kMotionFormat : VK_FORMAT_UNDEFINED;
     d.depthFormat = depthFormat_;
@@ -367,7 +367,7 @@ void Renderer::createPipelines() {
     opaque_[0] = phx::createGraphicsPipeline(*ctx_, *bindless_, d);
     d.cullMode = VK_CULL_MODE_NONE;
     opaque_[1] = phx::createGraphicsPipeline(*ctx_, *bindless_, d);
-    d.fragment = "mesh_blend.frag";
+    d.fragment = "MeshBlend.frag";
     d.alphaToCoverage = false;
     d.depthWrite = false;
     d.blend = phx::BlendMode::Alpha;
@@ -379,8 +379,8 @@ void Renderer::createPipelines() {
     d.blend = phx::BlendMode::Additive;
     additive_ = phx::createGraphicsPipeline(*ctx_, *bindless_, d);
     phx::GraphicsPipelineDesc b;
-    b.vertex = "background.vert";
-    b.fragment = "background.frag";
+    b.vertex = "Background.vert";
+    b.fragment = "Background.frag";
     b.colorFormat = kHdrFormat;
     b.colorFormat2 = d.colorFormat2;
     b.depthFormat = depthFormat_;
@@ -388,18 +388,18 @@ void Renderer::createPipelines() {
     b.blend = phx::BlendMode::Alpha;
     b.colorWriteMask2 = 0xF;
     background_ = phx::createGraphicsPipeline(*ctx_, *bindless_, b);
-    b.vertex = "sky.vert";
-    b.fragment = "sky.frag";
+    b.vertex = "Sky.vert";
+    b.fragment = "Sky.frag";
     b.blend = phx::BlendMode::Opaque;
     sky_ = phx::createGraphicsPipeline(*ctx_, *bindless_, b);
     phx::GraphicsPipelineDesc t;
-    t.vertex = "phx/fullscreen.vert";
-    t.fragment = "tonemap.frag";
+    t.vertex = "phx/Fullscreen.vert";
+    t.fragment = "Tonemap.frag";
     t.colorFormat = kFinalFormat;
     tonemap_ = phx::createGraphicsPipeline(*ctx_, *bindless_, t);
     phx::GraphicsPipelineDesc sh;
-    sh.vertex = "mesh_shadow.vert";
-    sh.fragment = "mesh_shadow.frag";
+    sh.vertex = "MeshShadow.vert";
+    sh.fragment = "MeshShadow.frag";
     sh.depthFormat = VK_FORMAT_D32_SFLOAT;
     sh.depthTest = true;
     sh.depthWrite = true;
@@ -429,7 +429,7 @@ void Renderer::ensureFrameCapacity(FrameData& f, std::size_t materials, std::siz
     f.materialVersion = ~0ull; // new buffer: the material table must be written again
     f.materialCapacity = std::max(materials * 3 / 2, f.materialCapacity);
     f.instanceCapacity = std::max(instances * 3 / 2, f.instanceCapacity);
-    const VkDeviceSize bytes = kFrameHeader + f.materialCapacity * sizeof(GpuMaterial) + 64 + f.instanceCapacity * sizeof(GpuInstance);
+    const VkDeviceSize bytes = kFrameHeader + f.materialCapacity * sizeof(GPUMaterial) + 64 + f.instanceCapacity * sizeof(GPUInstance);
     f.data = phx::createBuffer(*ctx_, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, phx::MemoryUsage::HostUpload);
 }
 
@@ -454,6 +454,22 @@ void Renderer::setCab(const Cab* cab) {
             if (id != kNoObject) meshes_->pin(id), pinned_.push_back(id);
     cabBodyAnim_.assign(cab->bodies().size(), {});
     cabElementAnim_.assign(cab->elementCount(), {});
+}
+
+void Renderer::setControlCenter(const ctc::ControlCenter* centre) {
+    ctc_ = centre;
+    if (!centre) return;
+    for (ObjectId id : centre->objects()) meshes_->pin(id), pinned_.push_back(id);
+}
+
+void Renderer::gatherControlCenter() {
+    if (!ctc_) return;
+    const RigidPose& f = ctc_->frame();
+    const u8 mask = emitMask_;
+    emitMask_ = kItemView; // lit by its own lamps: the roof casts no sun shadow into the room
+    for (const ctc::Drawable& d : ctc_->drawables())
+        if (d.object != kNoObject) emitStatic(d.object, f.rotation * d.pose.rotation, f.position + f.rotation * d.pose.position, d.brightness);
+    emitMask_ = mask;
 }
 
 void Renderer::prefetch(const Route& route, double tp) {
@@ -482,7 +498,8 @@ bool Renderer::streaming(JobPriority upTo) const {
 }
 
 bool Renderer::visible(const glm::dvec3& center, f32 radius) const {
-    const glm::vec3 c(center - camPos_);
+    glm::vec3 c(center - camPos_);
+    c.y -= curvatureDrop() * (c.x * c.x + c.z * c.z); // where the vertex shader draws it
     const float r = std::max(radius, 0.5f);
     if (glm::length(c) - r > settings_.viewDistance) return false;
     for (const glm::vec4& p : planes_)
@@ -502,14 +519,14 @@ bool Renderer::casterVisible(const glm::dvec3& center, f32 radius) const {
 }
 
 void Renderer::emitStatic(ObjectId id, const glm::dmat3& rot, const glm::dvec3& pos, f32 brightness, glm::vec2 shift) {
-    const GpuMesh* mesh = meshes_->drawable(id, frameNumber_, streamPriority(pos));
+    const GPUMesh* mesh = meshes_->drawable(id, frameNumber_, streamPriority(pos));
     if (!mesh || mesh->draws.empty()) return;
     u8 flags = 0;
     if ((emitMask_ & kItemView) && visible(pos, mesh->radius)) flags |= kItemView;
     if ((emitMask_ & kItemCaster) && cascadeCount_ && casterVisible(pos, mesh->radius + glm::length(mesh->center))) flags |= kItemCaster;
     if (!flags) return;
     const glm::dvec3 rel = pos - camPos_;
-    GpuInstance inst = makeInstance(rot, rel, shift, brightness);
+    GPUInstance inst = makeInstance(rot, rel, shift, brightness);
     // previous camera-relative position − current: camera motion plus the object's own motion
     inst.prev = glm::vec4(glm::vec3(havePrev_ ? (camPos_ - prevCamPos_) + objectMotion_ : glm::dvec3(0.0)), 0.0f);
     items_.push_back({id, mesh, inst, float(glm::length(rel + rot * glm::dvec3(mesh->center))), 0, flags});
@@ -593,7 +610,7 @@ void Renderer::gatherRoute(const Simulation& sim, const CameraState& cam, Script
     const Route& route = sim.route;
     if (route.blocks.empty()) return;
     const double d = settings_.viewDistance;
-    const int b0 = route.blockAt(cam.trackPosition - d - 50.0), b1 = route.blockAt(cam.trackPosition + d + 300.0);
+    int b0 = route.blockAt(cam.trackPosition - d - 50.0), b1 = route.blockAt(cam.trackPosition + d + 300.0);
     ctx.trainObject = false;
     for (int b = b0; b <= b1; ++b) {
         const RouteBlock& blk = route.blocks[std::size_t(b)];
@@ -615,7 +632,14 @@ void Renderer::gatherRoute(const Simulation& sim, const CameraState& cam, Script
                 ctx.section = p.section;
                 emitAnimated(p.object, rot, pos, routeAnim_[pi], ctx, dt, 1.0f);
             } else {
-                emitStatic(p.object, rot, pos, 1.0f);
+                const double dist = glm::length(pos - camPos_);
+                emitStatic(rec.lod != kNoObject && dist > double(rec.lodDistance) ? rec.lod : p.object, rot, pos, 1.0f);
+                if (rec.detail != kNoObject && dist < double(rec.detailDistance)) {
+                    const u8 mask = emitMask_;
+                    emitMask_ &= kItemView; // detail never casts shadows
+                    emitStatic(rec.detail, rot, pos, 1.0f);
+                    emitMask_ = mask;
+                }
             }
             ++stats_.placementsVisible;
         }
@@ -632,7 +656,7 @@ void Renderer::gatherTrain(const Simulation& sim, const CameraState& cam, Script
     if (carAnim_.size() != def.cars.size()) carAnim_.assign(def.cars.size(), {});
     ctx.trainObject = true;
     ctx.section.reset();
-    const int driver = def.spec.driverCar;
+    const int driver = t.driverCarIndex(); // the driven end (changes with 운전실 교대)
     if (prevCarPos_.size() != def.cars.size()) prevCarPos_.clear();
     for (std::size_t i = 0; i < def.cars.size(); ++i) {
         const CarPose& c = t.cars[i];
@@ -650,7 +674,8 @@ void Renderer::gatherTrain(const Simulation& sim, const CameraState& cam, Script
             emitMask_ = kItemView | kItemCaster;
         }
         if (cam.interior && int(i) == driver && cab_) {
-            const glm::dmat3 crot(c.X, c.Y, c.Z);
+            const CarPose f = t.driverFrame();
+            const glm::dmat3 crot(f.X, f.Y, f.Z);
             const f32 b = sim.cabBrightness();
             auto emit = [&](ObjectId id, const glm::dmat3& r, const glm::dvec3& p, AnimState& st, f32 br) {
                 if (id == kNoObject) return;
@@ -664,7 +689,8 @@ void Renderer::gatherTrain(const Simulation& sim, const CameraState& cam, Script
                 emit(cab_->elementObject(k), crot * er, c.position + crot * et, cabElementAnim_[k], hb);
             }
         } else if (cam.interior && int(i) == driver && def.cab != kNoObject) {
-            const glm::dmat3 crot(c.X, c.Y, c.Z);
+            const CarPose f = t.driverFrame();
+            const glm::dmat3 crot(f.X, f.Y, f.Z);
             const f32 b = sim.cabBrightness();
             if (lib_[def.cab].kind == ObjectKind::Animated) emitAnimated(def.cab, crot, c.position, cabAnim_, ctx, dt, b);
             else emitStatic(def.cab, crot, c.position, b);
@@ -679,14 +705,7 @@ void Renderer::gatherTraffic(const Simulation& sim, ScriptContext& ctx, double d
     if (traffic_.size() != sim.traffic.size()) traffic_.resize(sim.traffic.size());
     ctx.trainObject = true;
     ctx.section.reset();
-    for (std::size_t k = 0; k < sim.traffic.size(); ++k) {
-        const TrafficTrain& tt = sim.traffic[k];
-        TrafficState& ts = traffic_[k];
-        if (!tt.active()) {
-            ts.prev.clear();
-            continue;
-        }
-        const TrainSim& t = tt.train();
+    auto draw = [&](const TrainSim& t, TrafficState& ts) {
         const TrainDef& def = t.def();
         if (ts.cars.size() != def.cars.size()) ts.cars.assign(def.cars.size(), {});
         if (ts.prev.size() != def.cars.size()) ts.prev.clear();
@@ -704,7 +723,16 @@ void Renderer::gatherTraffic(const Simulation& sim, ScriptContext& ctx, double d
         }
         ts.prev.resize(def.cars.size());
         for (std::size_t i = 0; i < def.cars.size(); ++i) ts.prev[i] = t.cars[i].position;
+    };
+    for (std::size_t k = 0; k < sim.traffic.size(); ++k) {
+        const TrafficTrain& tt = sim.traffic[k];
+        if (tt.active()) draw(tt.train(), traffic_[k]);
+        else traffic_[k].prev.clear();
     }
+    // other players' trains (multiplayer)
+    std::erase_if(playerTrains_, [&](const auto& kv) { return !std::ranges::any_of(sim.players, [&](const PlayerTrain& p) { return p.id == kv.first; }); });
+    for (const PlayerTrain& p : sim.players)
+        if (p.present) draw(*p.train, playerTrains_[p.id]);
     ctx.train = nullptr;
     ctx.car = 0;
     objectMotion_ = glm::dvec3(0.0);
@@ -765,12 +793,12 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
     const u32 generated = acquiredCount - 1; // images[0 .. generated-1] generated, images[generated] real
     VK_CHECK(vkResetFences(ctx_->device, 1, &f.fence));
     steerPace(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitStart).count());
-    profiler_.lap(CpuStage::Wait);
+    profiler_.lap(CPUStage::Wait);
 
     // streaming: textures first (they gate drawing), then geometry
     textures_->update();
     meshes_->update(frameNumber_, frameSeconds);
-    profiler_.lap(CpuStage::Streaming);
+    profiler_.lap(CPUStage::Streaming);
 
     // camera: unjittered projection, then the temporal jitter (render pixels)
     const VkExtent2D rext = renderExt_, dext = displayExt_;
@@ -840,7 +868,8 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
     gatherRoute(sim, cam, ctx, frameSeconds);
     gatherTrain(sim, cam, ctx, frameSeconds);
     gatherTraffic(sim, ctx, frameSeconds);
-    profiler_.lap(CpuStage::Gather);
+    gatherControlCenter();
+    profiler_.lap(CPUStage::Gather);
 
     if (pickRequest_) {
         pickRequest_ = false;
@@ -893,7 +922,7 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
     }
     // Instances are written list by list: the main view, then each shadow cascade. Each
     // (object, material) of a list is one instanced draw over a contiguous range.
-    std::vector<GpuInstance>& instances = scratchInstances_;
+    std::vector<GPUInstance>& instances = scratchInstances_;
     instances.clear();
     instances.reserve(items_.size() * 2);
     std::vector<Cmd>& opaque = scratchOpaque_;
@@ -914,7 +943,7 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
             const u32 first = u32(instances.size());
             for (u32 k : group) instances.push_back(items_[k].instance);
             const u32 count = u32(group.size());
-            for (const GpuDraw& d : items_[i].mesh->draws) {
+            for (const GPUDraw& d : items_[i].mesh->draws) {
                 const AlphaMode m = materials_->mode(d.material);
                 if (m == AlphaMode::Opaque || m == AlphaMode::AlphaTest) {
                     opaque.push_back({&d, first, count, 0.0f, m});
@@ -936,7 +965,7 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
             }
             const u32 count = u32(instances.size()) - first;
             if (!count) continue;
-            for (const GpuDraw& d : items_[i].mesh->draws)
+            for (const GPUDraw& d : items_[i].mesh->draws)
                 if (materials_->mode(d.material) != AlphaMode::Additive) shadowCmds[c].push_back({&d, first, count, 0.0f, AlphaMode::Opaque});
         }
         i = j;
@@ -962,19 +991,19 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
     ensureFrameCapacity(f, materials_->size() + 16, instances.size() + 16);
     auto* base = static_cast<u8*>(f.data.mapped);
     const VkDeviceSize matOffset = kFrameHeader;
-    const VkDeviceSize instOffset = (matOffset + f.materialCapacity * sizeof(GpuMaterial) + 63) / 64 * 64;
+    const VkDeviceSize instOffset = (matOffset + f.materialCapacity * sizeof(GPUMaterial) + 63) / 64 * 64;
     // The material table only changes when a material or texture changes state: rewrite this
     // slot's copy only then (and after the buffer was reallocated).
     const u64 matVersion = materials_->version();
     const bool matDirty = f.materialVersion != matVersion;
     if (matDirty) {
-        materials_->write(reinterpret_cast<GpuMaterial*>(base + matOffset), u32(f.materialCapacity));
+        materials_->write(reinterpret_cast<GPUMaterial*>(base + matOffset), u32(f.materialCapacity));
         f.materialVersion = matVersion;
     }
-    auto* inst = reinterpret_cast<GpuInstance*>(base + instOffset);
+    auto* inst = reinterpret_cast<GPUInstance*>(base + instOffset);
     std::ranges::copy(instances, inst);
 
-    GpuFrame fr{};
+    GPUFrame fr{};
     fr.viewProj = viewProjJ;
     fr.viewProjNoJitter = viewProj;
     fr.prevViewProj = havePrev_ ? prevViewProj_ : viewProj;
@@ -1022,18 +1051,18 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
         fr.shadow[k] = cascades_[k].viewProj;
         fr.shadowCascade[k] = glm::vec4(cascades_[k].texelWorld, cascades_[k].farSplit, 0.0f, 0.0f);
     }
-    fr.lighting = glm::vec4(settings_.hemisphere, settings_.specular, 0.0f, 0.0f);
+    fr.lighting = glm::vec4(settings_.hemisphere, settings_.specular, curvatureDrop(), 0.0f);
     fr.post = glm::vec4(settings_.bloom, settings_.saturation, settings_.contrast, settings_.vignette);
     fr.shadowParams = glm::vec4(float(cascadeCount_), float(shadowAtlasSize_), float(shadowSlot_), std::clamp(settings_.shadowStrength * (physicalSky ? skyLight_.shadowStrength : 1.0f), 0.0f, 1.0f));
     std::memcpy(base, &fr, sizeof(fr));
     // flush only what was written (a no-op on coherent memory)
-    if (matDirty) vmaFlushAllocation(ctx_->allocator, f.data.allocation, 0, instOffset + instances.size() * sizeof(GpuInstance));
+    if (matDirty) vmaFlushAllocation(ctx_->allocator, f.data.allocation, 0, instOffset + instances.size() * sizeof(GPUInstance));
     else {
         vmaFlushAllocation(ctx_->allocator, f.data.allocation, 0, sizeof(fr));
-        if (!instances.empty()) vmaFlushAllocation(ctx_->allocator, f.data.allocation, instOffset, instances.size() * sizeof(GpuInstance));
+        if (!instances.empty()) vmaFlushAllocation(ctx_->allocator, f.data.allocation, instOffset, instances.size() * sizeof(GPUInstance));
     }
     ui_->upload(slot_, hud);
-    profiler_.lap(CpuStage::Build);
+    profiler_.lap(CPUStage::Build);
 
     // ---------------------------------------------------------------- record
     VkCommandBuffer cmd = f.cmd;
@@ -1197,7 +1226,7 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
         barrier(cmd, scene.image, kColorAspect, kColorOut, kColorWrite, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                 VK_IMAGE_LAYOUT_GENERAL);
-        phx::SsaoParams sp;
+        phx::SSAOParams sp;
         sp.nearPlane = kNear;
         sp.projX = proj[0][0];
         sp.projY = proj[1][1];
@@ -1408,7 +1437,7 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
         screenshotFence_ = f.fence;
     }
     VK_CHECK(vkEndCommandBuffer(cmd));
-    profiler_.lap(CpuStage::Record);
+    profiler_.lap(CPUStage::Record);
 
     // ---------------------------------------------------------------- submit + present
     std::array<VkSemaphoreSubmitInfo, 4> waits{}, signals{};
@@ -1442,7 +1471,7 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
         outOfDate |= r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR;
     }
     if (outOfDate) recreateSwapchain();
-    profiler_.lap(CpuStage::Submit);
+    profiler_.lap(CPUStage::Submit);
     slot_ = (slot_ + 1) % kFrames;
     finishScreenshots();
 
@@ -1461,9 +1490,9 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
     stats_.textureRawBytes = textures_->uncompressedBytes();
     stats_.textureCount = textures_->residentCount();
     stats_.texturesPending = textures_->pendingCount();
-    stats_.vertexBytes = meshes_->vertexHeap().used() * sizeof(GpuVertex);
+    stats_.vertexBytes = meshes_->vertexHeap().used() * sizeof(GPUVertex);
     stats_.indexBytes = meshes_->indexHeap().used() * sizeof(u16);
-    stats_.vertexCapacity = meshes_->vertexHeap().capacity() * sizeof(GpuVertex);
+    stats_.vertexCapacity = meshes_->vertexHeap().capacity() * sizeof(GPUVertex);
     stats_.indexCapacity = meshes_->indexHeap().capacity() * sizeof(u16);
     stats_.meshesResident = meshes_->residentCount();
     stats_.meshesPending = meshes_->pendingCount();

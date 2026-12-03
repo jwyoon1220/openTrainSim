@@ -15,11 +15,11 @@
 
 namespace ots {
 
-std::optional<RgbImage> loadRgbImage(const std::filesystem::path& file) {
+std::optional<RGBImage> loadRgbImage(const std::filesystem::path& file) {
     int w = 0, h = 0, n = 0;
     const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> px(stbi_load(pathString(file).c_str(), &w, &h, &n, 3), &stbi_image_free);
     if (!px) return std::nullopt;
-    RgbImage img;
+    RGBImage img;
     img.width = phx::u32(w), img.height = phx::u32(h);
     img.pixels.assign(px.get(), px.get() + std::size_t(w) * std::size_t(h) * 3);
     return img;

@@ -55,15 +55,15 @@ set(OTS_CORE_SOURCES
     src/util/Text.cpp
     src/util/Paths.cpp
     src/util/Config.cpp
-    src/util/Json.cpp
+    src/util/JSON.cpp
     src/util/Platform.cpp
     src/util/Image.cpp
     src/util/ThreadPool.cpp
     src/bve/FunctionScript.cpp
-    src/bve/CsvB3dParser.cpp
+    src/bve/CSVB3DParser.cpp
     src/bve/XParser.cpp
     src/bve/AnimatedParser.cpp
-    src/bve/Gltf.cpp
+    src/bve/GLTF.cpp
     src/bve/ObjectLibrary.cpp
     src/bve/RouteParser.cpp
     src/bve/TrainParser.cpp
@@ -73,10 +73,34 @@ set(OTS_CORE_SOURCES
     src/sim/World.cpp
     src/sim/Traffic.cpp
     src/safety/Safety.cpp
-    src/safety/Ats.cpp
-    src/safety/Tvm430.cpp
-    src/safety/Atp.cpp
+    src/safety/ATS.cpp
+    src/safety/TVM430.cpp
+    src/safety/ATP.cpp
     src/route/NativeRoute.cpp
+    src/route/WorldRoute.cpp
+    src/route/TrackBuilder.cpp
+    src/route/DesignRules.cpp
+    src/bve/TrackNetwork.cpp
+    src/bve/LegacyRouteAdapter.cpp
+    src/rail/Topology.cpp
+    src/rail/Frame.cpp
+    src/rail/Alignment.cpp
+    src/rail/LRS.cpp
+    src/rail/Compiler.cpp
+    src/rail/RailSnapshot.cpp
+    src/rail/Cache.cpp
+    src/rail/MacroRouting.cpp
+    src/rail/PathFinder.cpp
+    src/rail/Interlocking.cpp
+    src/rail/Save.cpp
+    src/rail/Schematic.cpp
+    src/content/Address.cpp
+    src/content/Source.cpp
+    src/content/Package.cpp
+    src/content/Macro.cpp
+    src/content/PackageSet.cpp
+    src/i18n/Catalog.cpp
+    src/content/Zip.cpp
     src/terrain/Geo.cpp
     src/terrain/Track.cpp
     src/terrain/Model.cpp
@@ -84,8 +108,8 @@ set(OTS_CORE_SOURCES
     src/terrain/Terrain.cpp
     src/sky/Astronomy.cpp
     src/sky/Atmosphere.cpp
-    src/audio/SoundCfg.cpp
-    src/audio/Vvvf.cpp
+    src/audio/SoundCFG.cpp
+    src/audio/VVVF.cpp
 )
 add_library(ots_core STATIC ${OTS_CORE_SOURCES})
 target_include_directories(ots_core PUBLIC src)
@@ -102,8 +126,16 @@ target_compile_options(ots_core PRIVATE ${OTS_WARNINGS})
 include(FetchContent)
 FetchContent_Declare(tinyexr URL https://github.com/syoyo/tinyexr/archive/refs/tags/v1.0.9.tar.gz SOURCE_SUBDIR _none)
 FetchContent_MakeAvailable(tinyexr)
-add_library(ots_tinyexr STATIC src/sky/TinyExr.cpp ${tinyexr_SOURCE_DIR}/deps/miniz/miniz.c)
-target_include_directories(ots_tinyexr SYSTEM PUBLIC ${tinyexr_SOURCE_DIR} ${tinyexr_SOURCE_DIR}/deps/miniz)
+# miniz on its own: tinyexr's inflate, and the .otspkg content packages (src/content/Zip.cpp)
+add_library(ots_miniz STATIC ${tinyexr_SOURCE_DIR}/deps/miniz/miniz.c)
+target_include_directories(ots_miniz SYSTEM PUBLIC ${tinyexr_SOURCE_DIR}/deps/miniz)
+if (NOT MSVC)
+    target_compile_options(ots_miniz PRIVATE -w)
+endif ()
+target_link_libraries(ots_core PRIVATE ots_miniz)
+add_library(ots_tinyexr STATIC src/sky/TinyEXR.cpp)
+target_include_directories(ots_tinyexr SYSTEM PUBLIC ${tinyexr_SOURCE_DIR})
+target_link_libraries(ots_tinyexr PUBLIC ots_miniz)
 if (NOT MSVC)
     target_compile_options(ots_tinyexr PRIVATE -w)
 endif ()
@@ -113,13 +145,72 @@ add_library(ots_game STATIC
     src/render/TextureCache.cpp
     src/render/MeshCache.cpp
     src/render/Renderer.cpp
-    src/render/Hud.cpp
+    src/render/HUD.cpp
     src/audio/TrainSounds.cpp
     src/audio/SoundManager.cpp
+    src/audio/Mic.cpp
     src/cab/Cab.cpp
-    src/game/Game.cpp)
+    src/ctc/ControlCenter.cpp
+    src/game/Game.cpp
+    src/game/Autopilot.cpp
+    src/game/Camera.cpp
+    src/game/ControlDesk.cpp
+    src/game/DispatcherConsole.cpp
+    src/game/FrameBenchmark.cpp
+    src/game/Player.cpp
+    src/game/RadioLink.cpp
+    src/game/SettingsWindow.cpp
+    src/game/Setup.cpp
+    src/game/TestHooks.cpp
+    src/game/Catalogue.cpp
+    src/game/Menu.cpp)
 target_link_libraries(ots_game PUBLIC ots_core phx::engine phx::audio)
 target_link_libraries(ots_game PRIVATE ots_tinyexr)
+
+include(cmake/Net.cmake)
+# Opus (BSD) for radio voice: the system's, else built from source
+find_package(PkgConfig QUIET)
+if (PkgConfig_FOUND)
+    pkg_check_modules(OPUS IMPORTED_TARGET opus)
+endif ()
+if (TARGET PkgConfig::OPUS)
+    add_library(ots_opus INTERFACE)
+    target_link_libraries(ots_opus INTERFACE PkgConfig::OPUS)
+else ()
+    set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(opus URL https://github.com/xiph/opus/archive/refs/tags/v1.6.1.tar.gz EXCLUDE_FROM_ALL SYSTEM)
+    FetchContent_MakeAvailable(opus)
+    add_library(ots_opus INTERFACE)
+    target_link_libraries(ots_opus INTERFACE opus)
+endif ()
+add_library(ots_net STATIC src/net/TLS.cpp src/net/QUIC.cpp src/net/Protocol.cpp src/net/Session.cpp src/net/Voice.cpp)
+target_link_libraries(ots_net PUBLIC ots_core ots_ngtcp2 PRIVATE ots_opus)
+target_compile_options(ots_net PRIVATE ${OTS_WARNINGS})
+add_executable(ots_server tools/Server.cpp ${OTS_WIN_RESOURCES})
+target_link_libraries(ots_server PRIVATE ots_net)
+target_link_libraries(ots_game PRIVATE ots_net)
+
+# Radio: procedures, phrase composition, rule-based Korean NLP (content/radio, content/nlp)
+add_library(ots_radio STATIC src/voice/NLP.cpp src/voice/TTS.cpp src/radio/Radio.cpp)
+target_link_libraries(ots_radio PUBLIC ots_core ${CMAKE_DL_LIBS})
+target_include_directories(ots_radio SYSTEM PRIVATE third_party) # sherpa-onnx C API (loaded at run time)
+target_compile_definitions(ots_radio PUBLIC OTS_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/content")
+target_compile_options(ots_radio PRIVATE ${OTS_WARNINGS})
+target_link_libraries(ots_game PRIVATE ots_radio)
+
+include(cmake/Voice.cmake)
+add_library(ots_stt STATIC src/voice/STT.cpp)
+target_link_libraries(ots_stt PUBLIC ots_core ${CMAKE_DL_LIBS})
+target_include_directories(ots_stt SYSTEM PRIVATE $<TARGET_PROPERTY:whisper,INTERFACE_INCLUDE_DIRECTORIES>)
+add_dependencies(ots_stt whisper)
+target_compile_definitions(ots_stt PRIVATE OTS_WHISPER_LIB="$<TARGET_FILE:whisper>")
+target_compile_definitions(ots_stt PRIVATE OTS_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/content")
+target_compile_options(ots_stt PRIVATE ${OTS_WARNINGS})
+if (NOT TARGET OpenAL::OpenAL)
+    find_package(OpenAL REQUIRED) # imported in engine/ (directory scope): look it up here too
+endif ()
+target_link_libraries(ots_game PRIVATE ots_stt OpenAL::OpenAL)
 target_compile_options(ots_game PRIVATE ${OTS_WARNINGS})
 
 # Windows: the manifest makes UTF-8 the process code page, so the UTF-8 std::string paths used
@@ -133,7 +224,7 @@ if (WIN32)
     endif ()
 endif ()
 
-add_executable(openTrainSim src/main.cpp ${OTS_WIN_RESOURCES})
+add_executable(openTrainSim src/Main.cpp ${OTS_WIN_RESOURCES})
 target_link_libraries(openTrainSim PRIVATE ots_game)
 phx_engine_executable(openTrainSim)
 if (MINGW)
@@ -143,15 +234,29 @@ phx_audio_executable(openTrainSim)
 
 file(GLOB OTS_SHADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vert ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.frag)
 phx_add_shaders(ots_shaders SOURCES ${OTS_SHADERS} INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/shaders
-                DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mesh_body.glsl
-                        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.glsl)
+                DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/Common.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/MeshBody.glsl
+                        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/Sky.glsl)
 add_dependencies(openTrainSim ots_shaders)
 
 # Headless route / train / object checker: parses everything and prints statistics.
-add_executable(ots_check tools/check.cpp ${OTS_WIN_RESOURCES})
-target_link_libraries(ots_check PRIVATE ots_core)
+add_executable(ots_check tools/Check.cpp tools/CheckWorld.cpp ${OTS_WIN_RESOURCES})
+target_link_libraries(ots_check PRIVATE ots_core ots_net ots_radio ots_stt)
 if (MINGW)
     target_link_options(ots_check PRIVATE -static)
+endif ()
+
+# GIS survey: OpenStreetMap track centre lines + DEM → native route and terrain files (docs/survey.md).
+add_executable(ots_survey tools/Survey.cpp)
+target_link_libraries(ots_survey PRIVATE ots_core)
+if (MINGW)
+    target_link_options(ots_survey PRIVATE -static)
+endif ()
+
+# OpenStreetMap extract → macroscopic railway package (docs/osm-import.md).
+add_executable(ots_osm_import tools/OSMImport.cpp)
+target_link_libraries(ots_osm_import PRIVATE ots_core)
+if (MINGW)
+    target_link_options(ots_osm_import PRIVATE -static)
 endif ()
 
 # .NET train plugins (openBVE OpenBveApi.Runtime.IRuntime, e.g. ATS / ATC / ATP) run in a host

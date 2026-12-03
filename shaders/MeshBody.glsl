@@ -1,6 +1,6 @@
-// Fragment body shared by mesh.frag (BLEND_PASS 0: opaque / alpha-tested) and
-// mesh_blend.frag (BLEND_PASS 1: blended, sorted).
-#include "common.glsl"
+// Fragment body shared by Mesh.frag (BLEND_PASS 0: opaque / alpha-tested) and
+// MeshBlend.frag (BLEND_PASS 1: blended, sorted).
+#include "Common.glsl"
 layout(location = 0) in vec2 vUv;
 layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec3 vView;

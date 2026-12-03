@@ -1,4 +1,4 @@
-#include "safety/Ats.hpp"
+#include "safety/ATS.hpp"
 
 #include "sim/Train.hpp"
 
@@ -7,20 +7,20 @@
 
 namespace ots::safety {
 
-void Ats::activate(const Context& ctx) {
+void ATS::activate(const Context& ctx) {
     // the code of the last signal passed: the one at the start of the section the train is in
-    const auto s = ctx.track.sectionAt(ctx.train.front);
+    const auto s = ctx.track.sectionAt(ctx.front);
     code_ = s ? config_.codeFor(ctx.track.aspect(*s)) : config_.clearCode;
     alarm_ = acked_ = false;
     alarmTime_ = 0.0;
 }
 
-void Ats::update(const Context& ctx) {
+void ATS::update(const Context& ctx) {
     const TrainSim& t = ctx.train;
     speed_ = std::abs(t.speed);
     // ground coils at the signals passed since the last step
-    if (t.front > ctx.previousFront) {
-        const auto [first, last] = ctx.track.signalsBetween(ctx.previousFront, t.front);
+    if (ctx.front > ctx.previousFront) {
+        const auto [first, last] = ctx.track.signalsBetween(ctx.previousFront, ctx.front);
         for (std::size_t i = first; i < last; ++i) {
             code_ = config_.codeFor(ctx.track.aspect(i));
             restricted_ = false;
@@ -30,7 +30,7 @@ void Ats::update(const Context& ctx) {
             }
         }
     }
-    const AtsCode& code = config_.codes[code_];
+    const ATSCode& code = config_.codes[code_];
     const double limit = restricted_ ? config_.afterStop : code.speed;
     const bool over = speed_ > limit + config_.tolerance;
     if (emergency_) {
@@ -59,7 +59,7 @@ void Ats::update(const Context& ctx) {
     else if (alarm_) display.message = "속도초과: 제동 유지";
 }
 
-void Ats::acknowledge(bool down) {
+void ATS::acknowledge(bool down) {
     if (!down) return;
     if (emergency_) {
         if (speed_ < 0.01) { // reset at a standstill

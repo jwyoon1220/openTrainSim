@@ -2,7 +2,7 @@
 // Physically based sky: single scattering through a Rayleigh + Mie + ozone atmosphere over a
 // spherical Earth (the Earth's shadow gives the twilight sequence: golden sunset, the pink
 // Belt of Venus over the dark blue shadow, civil → nautical → astronomical twilight, night).
-// The same model runs in shaders/sky.glsl; this CPU copy derives the scene lighting, fog
+// The same model runs in shaders/Sky.glsl; this CPU copy derives the scene lighting, fog
 // colour and exposure from it so objects and sky agree.
 #include "phx/core/Types.hpp"
 #include "sky/Astronomy.hpp"

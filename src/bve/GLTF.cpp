@@ -1,4 +1,4 @@
-#include "bve/Gltf.hpp"
+#include "bve/GLTF.hpp"
 
 #include "util/Paths.hpp"
 #include "util/Platform.hpp"
@@ -170,26 +170,26 @@ Expected<SubMesh> readPrimitive(const cgltf_primitive& p) {
 
 } // namespace
 
-std::optional<std::size_t> GltfScene::find(std::string_view name) const {
-    const auto it = std::ranges::find(nodes, name, &GltfNode::name);
+std::optional<std::size_t> GLTFScene::find(std::string_view name) const {
+    const auto it = std::ranges::find(nodes, name, &GLTFNode::name);
     return it != nodes.end() ? std::optional(std::size_t(it - nodes.begin())) : std::nullopt;
 }
 
-Expected<GltfScene> loadGltf(const std::filesystem::path& path) {
+Expected<GLTFScene> loadGltf(const std::filesystem::path& path) {
     cgltf_options opt{};
     cgltf_data* raw = nullptr;
     const std::string file = path.string();
     if (cgltf_parse_file(&opt, file.c_str(), &raw) != cgltf_result_success) return Unexpected("not a glTF 2.0 file");
     const std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data(raw, &cgltf_free);
     if (cgltf_load_buffers(&opt, data.get(), file.c_str()) != cgltf_result_success) return Unexpected("cannot read the glTF buffers");
-    GltfScene out;
+    GLTFScene out;
 
     std::vector<std::string> images(data->images_count);
     // meshes are per node (a glTF mesh can be shared by several nodes; each gets its copy)
     out.nodes.assign(data->nodes_count, {});
     for (cgltf_size i = 0; i < data->nodes_count; ++i) {
         const cgltf_node& n = data->nodes[i];
-        GltfNode& g = out.nodes[i];
+        GLTFNode& g = out.nodes[i];
         g.name = n.name ? n.name : (n.mesh && n.mesh->name ? n.mesh->name : std::format("node{}", i));
         if (n.parent) g.parent = std::size_t(n.parent - data->nodes);
         for (cgltf_size c = 0; c < n.children_count; ++c) g.children.push_back(std::size_t(n.children[c] - data->nodes));
@@ -227,7 +227,7 @@ RigidPose gltfFrame(const glm::dmat4& w) {
     return {glm::dmat3(x, y, z), glm::dvec3(w[3])};
 }
 
-void gltfBake(const GltfScene& scene, std::span<const std::size_t> roots, const std::vector<bool>* skip, const glm::dmat4& frame, StaticMesh& out) {
+void gltfBake(const GLTFScene& scene, std::span<const std::size_t> roots, const std::vector<bool>* skip, const glm::dmat4& frame, StaticMesh& out) {
     std::vector<std::size_t> stack(roots.begin(), roots.end());
     if (stack.empty())
         for (std::size_t i = 0; i < scene.nodes.size(); ++i)
@@ -236,7 +236,7 @@ void gltfBake(const GltfScene& scene, std::span<const std::size_t> roots, const 
         const std::size_t n = stack.back();
         stack.pop_back();
         if (skip && (*skip)[n]) continue;
-        const GltfNode& g = scene.nodes[n];
+        const GLTFNode& g = scene.nodes[n];
         stack.insert(stack.end(), g.children.begin(), g.children.end());
         if (!g.mesh) continue;
         const glm::dmat4 t = frame * g.world;

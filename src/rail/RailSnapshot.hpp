@@ -1,0 +1,155 @@
+#pragma once
+// The compiled railway (docs/railway-world-architecture-spec.md §6.1): one track topology for the
+// whole world, with every edge's alignment and attributes, the named boundary ports, signals,
+// platforms, blocks, interlocking routes and linear referencing, plus where each part came
+// from. Made by rail::compile() from content packages, or loaded from a .otscache; read only.
+//
+// Handles index the tables here; persistent keys (saves, scenarios, other packages) are the
+// addresses (`edges[i]` is the address of edge i: <facility>:edge.<local name>).
+#include "content/Address.hpp"
+#include "rail/Alignment.hpp"
+#include "rail/Frame.hpp"
+#include "rail/LRS.hpp"
+#include "rail/Topology.hpp"
+
+#include <array>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace ots::rail {
+
+using content::Address;
+using phx::i8;
+using phx::i32;
+using phx::i64;
+using phx::u16;
+using phx::u64;
+
+// Component files of a facility or section detail (spec §5.2), in this order everywhere.
+inline constexpr std::array<const char*, 9> kComponents{"ports", "topology", "geometry", "signals", "blocks", "interlocking", "platforms", "attributes", "references"};
+enum class Completeness : u8 { None, Schematic, Approximate, Detailed };
+
+// Plan coordinates of a part: a transverse Mercator map centred on `origin` (k0 = 1), heights
+// ellipsoidal. A rigid tangent plane would rise 2 m above the ellipsoid 5 km out, too much for
+// the 5 cm boundary-port check (§7.3); the map follows the Earth, with a scale error of 1.2e-6
+// at 10 km from the centre.
+struct PartFrame {
+    Geodetic origin;
+    [[nodiscard]] TransverseMercator map() const { return TransverseMercator(origin.lat, origin.lon); }
+};
+
+// How an edge's alignment was written (kept to rebuild it, e.g. from a cache).
+struct EdgeGeometry {
+    u32 frame = 0;           // index into RailSnapshot::frames
+    glm::dvec3 start{0.0};   // east, north (map), ellipsoidal height
+    double azimuth = 0.0;    // rad, clockwise from map north
+    std::vector<HorizontalElement> horizontal;
+    std::vector<VerticalElement> vertical;
+    std::vector<glm::dvec2> cant; // (plan length x, m)
+    [[nodiscard]] Alignment alignment() const { return Alignment({start.x, start.y}, start.z, azimuth, horizontal, vertical, cant); }
+};
+
+enum class AllowedDirection : u8 { Both, Forward, Backward };
+
+// What a vehicle needs to know to run on an edge (spec §7.4). Empty strings and zero limits are
+// unknown or none, as noted.
+struct EdgeAttributes {
+    std::array<u16, 2> gauges{0, 0};   // mm; a second for dual gauge; 0: none (both 0: unknown)
+    std::string electrification;        // e.g. "ac25k", "dc1500"; "" = not electrified
+    std::string signalling;             // e.g. "ats", "atp"; "" = none (spec D18)
+    AllowedDirection allowed = AllowedDirection::Both;
+    double maxSpeed = 0.0;              // m/s, 0 = none given
+    double axleLoad = 0.0;              // t, 0 = unknown
+    double maxHeight = 0.0, maxWidth = 0.0; // loading gauge, m, 0 = unknown
+    friend bool operator==(const EdgeAttributes&, const EdgeAttributes&) = default;
+};
+
+struct NamedPort {
+    Address id;         // <part>:port.<name>
+    PortHandle port;    // the edge end
+    PortHandle joined;  // the port of another part it is connected to (invalid: open)
+};
+
+struct SignalDef {
+    Address id;
+    TrackPosition at;
+    Direction facing = Direction::Forward; // trains running this way see it
+    std::string kind;                      // home, starting, block, shunt …
+    u8 aspects = 2;
+};
+
+struct PlatformDef {
+    Address id;
+    EdgeHandle edge;
+    double from = 0.0, to = 0.0; // offsets along the edge
+    i8 side = 0;                 // -1 left, 1 right (of the edge's forward direction), 0 both
+    u32 part = 0;
+};
+
+struct BlockDef {
+    Address id;
+    std::vector<EdgeHandle> edges;
+};
+
+// An interlocking route (진로): from an entry signal along a fixed path with the switches it needs.
+struct RouteDef {
+    Address id;
+    u32 entry = 0;                         // signal index
+    std::optional<u32> exit;               // signal index; none: to the end of the path
+    std::vector<Step> path;
+    std::vector<SwitchCond> switches;      // every switch the path runs through facing or trailing, set
+    std::vector<u32> conflicts;            // routes that cannot be set at the same time (derived)
+};
+
+struct Part {
+    Address id;
+    std::string uuid;
+    Address package;       // the implementation chosen
+    bool section = false;  // a section (between facilities), else a facility
+    u32 frame = 0;
+    u32 firstEdge = 0, edgeCount = 0;
+    std::array<Completeness, kComponents.size()> completeness{};
+};
+
+struct RailSnapshot {
+    Topology topology;
+    std::vector<Address> nodes, edges, switches; // addresses by handle
+    std::vector<PartFrame> frames;
+    std::vector<EdgeGeometry> geometry;          // per edge
+    std::vector<EdgeAttributes> attributes;      // per edge
+    std::vector<u32> edgePart;                   // per edge: index into parts
+    std::vector<NamedPort> ports;
+    std::vector<SignalDef> signals;
+    std::vector<PlatformDef> platforms;
+    std::vector<BlockDef> blocks;
+    std::vector<RouteDef> routes;
+    std::vector<Part> parts;
+    LRS lrs;
+    u64 infraHash = 0;
+
+    // Lookups by address (an offset in the key is ignored), through tables built by finish().
+    [[nodiscard]] std::optional<EdgeHandle> findEdge(const Address& a) const;
+    [[nodiscard]] std::optional<u32> findPart(const Address& a) const;
+    [[nodiscard]] std::optional<SwitchHandle> findSwitch(const Address& a) const;
+    [[nodiscard]] std::optional<u32> findRoute(const Address& a) const;
+    [[nodiscard]] std::optional<u32> findSignal(const Address& a) const;
+    [[nodiscard]] std::optional<u32> findPort(const Address& a) const;
+    // The alignment of an edge (built by finish()).
+    [[nodiscard]] const Alignment& alignment(EdgeHandle e) const { return alignments_[e.index()]; }
+    // A point on the track: geodetic, and ECEF.
+    [[nodiscard]] Geodetic geodetic(TrackPosition p) const;
+    [[nodiscard]] glm::dvec3 ecef(TrackPosition p) const;
+    // Unit tangent in ECEF in the edge's forward direction.
+    [[nodiscard]] glm::dvec3 tangent(TrackPosition p) const;
+    // After the tables are filled: builds the alignments, the frames' maps and the address
+    // lookups, and derives every route's conflicts (shared edges, or one switch in two states).
+    void finish();
+
+private:
+    std::vector<Alignment> alignments_;
+    std::vector<TransverseMercator> maps_; // per frame
+    content::AddressTable edgeIdx_, partIdx_, switchIdx_, routeIdx_, signalIdx_, portIdx_;
+};
+
+} // namespace ots::rail

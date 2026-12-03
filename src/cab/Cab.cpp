@@ -1,9 +1,9 @@
 #include "cab/Cab.hpp"
 
-#include "bve/Gltf.hpp"
+#include "bve/GLTF.hpp"
 #include "phx/core/Log.hpp"
 #include "sim/World.hpp"
-#include "util/Json.hpp"
+#include "util/JSON.hpp"
 #include "util/Paths.hpp"
 #include "util/Text.hpp"
 
@@ -91,7 +91,7 @@ struct LoadError {
 };
 [[noreturn]] void fail(std::string what) { throw LoadError{std::move(what)}; }
 
-glm::dvec3 vec3(const Json& v, glm::dvec3 def) {
+glm::dvec3 vec3(const JSON& v, glm::dvec3 def) {
     if (v.isString()) { // axis names
         const std::string& s = v.string();
         if (s == "x") return {1, 0, 0};
@@ -109,14 +109,14 @@ glm::dvec3 vec3(const Json& v, glm::dvec3 def) {
     return out;
 }
 
-std::vector<double> numbers(const Json& v) {
+std::vector<double> numbers(const JSON& v) {
     std::vector<double> out;
     if (v.isNumber()) out.push_back(v.number());
-    for (const Json& x : v.items()) out.push_back(x.number());
+    for (const JSON& x : v.items()) out.push_back(x.number());
     return out;
 }
 
-std::shared_ptr<Function> expression(const Json& v, const std::string& where) {
+std::shared_ptr<Function> expression(const JSON& v, const std::string& where) {
     if (!v.isString()) return nullptr;
     std::string err;
     auto f = Function::compile(v.string(), &err);
@@ -142,7 +142,7 @@ struct Cab::Impl {
     // A 3D cab model (glTF) placed in the car. Its nodes become elements by name; what no
     // element takes is drawn as the cab body.
     struct Model {
-        std::shared_ptr<GltfScene> scene;
+        std::shared_ptr<GLTFScene> scene;
         glm::dmat4 place{1.0};     // model -> car
         std::vector<bool> claimed; // node taken by an element (or a hit volume / hidden)
         std::string file, key;
@@ -183,14 +183,14 @@ struct Cab::Impl {
         return *n;
     }
 
-    void loadModel(const Json& j) {
+    void loadModel(const JSON& j) {
         Model m;
         const std::string file = j.isString() ? j.string() : j.str("file");
         if (file.empty()) fail("model: \"file\" is missing");
         const std::filesystem::path p = resolve(file);
         auto scene = loadGltf(p);
         if (!scene) fail(std::format("cannot load model {}: {}", pathString(p), scene.error()));
-        m.scene = std::make_shared<GltfScene>(std::move(*scene));
+        m.scene = std::make_shared<GLTFScene>(std::move(*scene));
         m.file = file;
         m.key = pathString(p);
         if (j.isObject()) {
@@ -200,14 +200,14 @@ struct Cab::Impl {
             const std::string origin = lower(j.str("origin", "car"));
             if (origin == "driver") at += driverEye();
             else if (origin != "car") fail(std::format("model {}: origin must be \"car\" or \"driver\"", file));
-            const Json& sc = j["scale"];
+            const JSON& sc = j["scale"];
             const glm::dvec3 s = sc.isNumber() ? glm::dvec3(sc.number()) : vec3(sc, glm::dvec3(1.0));
             m.place = glm::dmat4(eulerRotation(vec3(j["rotation"], glm::dvec3(0.0))) * glm::dmat3(glm::scale(glm::dmat4(1.0), s)));
             m.place[3] = glm::dvec4(at, 1.0);
             m.body = j.flag("body", true);
         }
         m.claimed.assign(m.scene->nodes.size(), false);
-        for (const Json& h : j["hide"].items())
+        for (const JSON& h : j["hide"].items())
             if (h.isString()) m.claimed[findNode(m, h.string())] = true;
         phx::log::info("cab: model {} ({} nodes)", m.key, m.scene->nodes.size());
         models.push_back(std::move(m));
@@ -254,14 +254,14 @@ struct Cab::Impl {
 
     // node / nodes / hit naming parts of a model; "from" (index or file) picks the model,
     // default: the first one that has the node.
-    void elementNodes(const Json& j, Element& e) {
+    void elementNodes(const JSON& j, Element& e) {
         std::vector<std::string> names;
         if (j["node"].isString()) names.push_back(j["node"].string());
-        for (const Json& n : j["nodes"].items()) names.push_back(n.isString() ? n.string() : std::string()); // null = nothing
+        for (const JSON& n : j["nodes"].items()) names.push_back(n.isString() ? n.string() : std::string()); // null = nothing
         const std::string hit = j["hit"].isString() ? j["hit"].string() : "";
         if (names.empty() && hit.empty()) return;
         std::optional<std::size_t> mi;
-        if (const Json& from = j["from"]; from.isNumber()) {
+        if (const JSON& from = j["from"]; from.isNumber()) {
             if (from.number() < 0 || std::size_t(from.number()) >= models.size()) fail(std::format("{}: no model #{}", e.name, from.number()));
             mi = std::size_t(from.number());
         } else if (from.isString()) {
@@ -298,7 +298,7 @@ struct Cab::Impl {
         }
     }
 
-    void addElement(const Json& j, std::size_t index) {
+    void addElement(const JSON& j, std::size_t index) {
         static constexpr auto kKinds = std::to_array<std::pair<std::string_view, CabKind>>({{"button", CabKind::Button}, {"switch", CabKind::Switch},
                                                                   {"lever", CabKind::Lever},   {"gauge", CabKind::Gauge},
                                                                   {"lamp", CabKind::Lamp},     {"part", CabKind::Part}});
@@ -317,10 +317,10 @@ struct Cab::Impl {
         elementNodes(j, e);
         if (j.has("pivot")) e.pos = vec3(j["pivot"], e.pos);
         // separate model files (csv / b3d / x / glb): one, or one per state (null = nothing)
-        if (const Json& mdl = j["model"]; mdl.isString()) {
+        if (const JSON& mdl = j["model"]; mdl.isString()) {
             e.states.push_back(loadObject(mdl.string()));
         } else if (mdl.isArray()) {
-            for (const Json& s : mdl.items()) e.states.push_back(s.isString() ? loadObject(s.string()) : kNoObject);
+            for (const JSON& s : mdl.items()) e.states.push_back(s.isString() ? loadObject(s.string()) : kNoObject);
         }
         switch (e.kind) {
         case CabKind::Button:
@@ -354,14 +354,14 @@ struct Cab::Impl {
         e.dragPixels = std::max(4.0, j.num("drag_pixels", e.dragPixels));
         const std::string dd = j.str("drag", "up");
         e.dragDir = dd == "down" ? glm::dvec2(0, 1) : dd == "left" ? glm::dvec2(-1, 0) : dd == "right" ? glm::dvec2(1, 0) : glm::dvec2(0, -1);
-        if (const Json& h = j["hit"]; h.isObject()) {
+        if (const JSON& h = j["hit"]; h.isObject()) {
             const glm::dvec3 size = vec3(h["size"], glm::dvec3(0.04)), at = vec3(h["at"], glm::dvec3(0.0));
             e.hitMin = at - 0.5 * size, e.hitMax = at + 0.5 * size, e.hitSet = true;
         }
         if (const std::string s = j.str("sound"); !s.empty()) e.sound = resolve(s);
         if (const std::string s = j.str("sound_release"); !s.empty()) e.soundRelease = resolve(s);
         // value: openBVE function script ("abs[speedometer] * 3.6", "pluginState[73]") or a number
-        if (const Json& v = j["value"]; v.isString()) e.expr = expression(v, e.name + ": value");
+        if (const JSON& v = j["value"]; v.isString()) e.expr = expression(v, e.name + ": value");
         else e.value = v.number(e.min);
         e.value = clampValue(e, e.bind != Bind::None && e.bind != Bind::Key && e.bind != Bind::Command ? readBind(e) : e.value);
         e.shown = e.value;
@@ -389,22 +389,22 @@ struct Cab::Impl {
         }
     }
 
-    void build(const Json& root) {
+    void build(const JSON& root) {
         if (!root.isObject()) fail("the file must contain a JSON object");
         name = root.str("name", name);
         // "model": one model, "models": several
-        if (const Json& m = root["model"]; !m.isNull()) loadModel(m);
-        for (const Json& m : root["models"].items()) loadModel(m);
+        if (const JSON& m = root["model"]; !m.isNull()) loadModel(m);
+        for (const JSON& m : root["models"].items()) loadModel(m);
         // extra openBVE objects drawn with the body (.animated ones animate as in panel.animated)
-        for (const Json& b : root["body"].items())
+        for (const JSON& b : root["body"].items())
             if (b.isString()) bodies.push_back(loadObject(b.string()));
-        if (const Json& ey = root["eye"]; !ey.isNull()) {
+        if (const JSON& ey = root["eye"]; !ey.isNull()) {
             // [x, y, z] in car coordinates, or {"offset": [..]} from train.dat's driver position
             eye = ey.isObject() ? driverEye() + vec3(ey["offset"], glm::dvec3(0.0)) : vec3(ey, driverEye());
         }
-        const Json& els = root["elements"];
+        const JSON& els = root["elements"];
         for (std::size_t i = 0; i < els.size(); ++i) addElement(els[i], i);
-        for (const Json& a : root["alerts"].items()) {
+        for (const JSON& a : root["alerts"].items()) {
             Alert al;
             al.when = expression(a["when"], "alert when");
             if (!al.when) fail("alert: \"when\" (a function script) is missing");
@@ -618,7 +618,7 @@ Cab::Cab() = default;
 Cab::~Cab() = default;
 
 Expected<std::unique_ptr<Cab>> Cab::load(const std::filesystem::path& file, ObjectLibrary& lib, Simulation& sim) {
-    const auto root = Json::parseFile(file);
+    const auto root = JSON::parseFile(file);
     if (!root) return Unexpected(pathString(file) + ": " + root.error());
     std::unique_ptr<Cab> cab(new Cab());
     cab->impl_ = std::make_unique<Impl>(lib, sim);

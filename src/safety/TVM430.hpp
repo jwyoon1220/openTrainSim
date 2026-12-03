@@ -9,16 +9,16 @@
 
 namespace ots::safety {
 
-class Tvm430 final : public Device {
+class TVM430 final : public Device {
 public:
-    explicit Tvm430(const TvmConfig& config) : Device(System::Tvm430), config_(config) {}
+    explicit TVM430(const TVMConfig& config) : Device(System::TVM430), config_(config) {}
     void activate(const Context& ctx) override;
     void update(const Context& ctx) override;
     void acknowledge(bool down) override;
 
 private:
     [[nodiscard]] double stepFor(int freeBlocks) const;
-    const TvmConfig& config_;
+    const TVMConfig& config_;
     bool emergency_ = false, overspeed_ = false, tripped_ = false;
     double speed_ = 0.0;
     std::string reason_;

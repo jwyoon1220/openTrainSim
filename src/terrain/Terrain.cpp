@@ -5,12 +5,13 @@
 #include "terrain/Mesh.hpp"
 #include "terrain/Model.hpp"
 #include "terrain/Track.hpp"
-#include "util/Json.hpp"
+#include "util/JSON.hpp"
 #include "util/Paths.hpp"
 #include "util/Text.hpp"
 
 #include <algorithm>
 #include <climits>
+#include <limits>
 #include <cmath>
 #include <format>
 #include <set>
@@ -21,7 +22,7 @@ namespace {
 using namespace terrain;
 
 // ------------------------------------------------------------------ settings
-Expected<double> stationTrackPos(const Route& route, const Json& station) {
+Expected<double> stationTrackPos(const Route& route, const JSON& station) {
     if (station.isNumber()) {
         const double k = station.number();
         if (k < 0 || std::size_t(k) >= route.stations.size()) return Unexpected(std::format("no station {}", k));
@@ -33,7 +34,7 @@ Expected<double> stationTrackPos(const Route& route, const Json& station) {
     return it->trackPos;
 }
 
-Expected<TerrainSettings::Anchor> parseAnchor(const Route& route, const Json& a) {
+Expected<TerrainSettings::Anchor> parseAnchor(const Route& route, const JSON& a) {
     TerrainSettings::Anchor an;
     if (a.has("track")) {
         an.track = a.num("track", 0.0);
@@ -50,7 +51,7 @@ Expected<TerrainSettings::Anchor> parseAnchor(const Route& route, const Json& a)
     return an;
 }
 
-Expected<TerrainSettings::ZoneOverride> parseZone(const Json& z) {
+Expected<TerrainSettings::ZoneOverride> parseZone(const JSON& z) {
     using ZT = TerrainSettings::ZoneType;
     static constexpr std::pair<std::string_view, ZT> kTypes[] = {{"open", ZT::Open}, {"tunnel", ZT::Tunnel}, {"routetunnel", ZT::RouteTunnel}, {"bridge", ZT::Bridge}};
     const std::string type = lower(z.str("type"));
@@ -153,7 +154,8 @@ std::size_t addTiles(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& 
         const glm::dvec2 centre = spec.corner + glm::dvec2(0.5 * ts);
         const auto hit = track.nearest(centre, model->reach());
         if (!hit) continue;
-        spec.spacing = std::abs(hit->lateral) - 0.71 * ts < s.nearDistance ? s.nearSpacing : s.farSpacing;
+        const double gap = std::abs(hit->lateral) - 0.71 * ts; // nearest edge of the tile
+        spec.spacing = gap < s.nearDistance ? s.nearSpacing : gap < s.midDistance ? s.midSpacing : s.farSpacing;
         spec.origin = {centre.x, hit->railY, centre.y};
         const ObjectId id = procedural(lib, std::format("terrain/{}/{}_{}", tag, x, z), [model, tex, spec] { return buildTile(*model, *tex, spec); });
         out.add(id, spec.origin, hit->trackPos);
@@ -185,19 +187,26 @@ void addTunnels(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& model
 std::filesystem::path findTerrainFile(const std::filesystem::path& routeFile) {
     std::string base = routeFile.stem().string();
     if (base.ends_with(".route")) base.resize(base.size() - 6); // native "<name>.route.json" → <name>.terrain.json
+    else if (base.ends_with(".world")) base.resize(base.size() - 6); // a world's drive "<name>.world.json" → <name>.terrain.json
     return resolvePath(routeFile.parent_path(), base + ".terrain.json");
 }
 
 Expected<TerrainSettings> loadTerrainSettings(const std::filesystem::path& file, const Route& route) {
-    const auto parsed = Json::parseFile(file);
+    const auto parsed = JSON::parseFile(file);
     if (!parsed) return Unexpected(parsed.error());
-    const Json& j = *parsed;
+    const JSON& j = *parsed;
     TerrainSettings out;
     for (std::size_t i = 0; i < j["anchors"].size(); ++i) {
         const auto a = parseAnchor(route, j["anchors"][i]);
         if (!a) return Unexpected(std::format("anchors[{}]: {}", i, a.error()));
         out.anchors.push_back(*a);
     }
+    // a route that knows where it lies (a compiled world's drive) needs no anchors written: its
+    // own are exact. Their heights are ellipsoidal: rail altitudes only with the geoid's height
+    // there (Route::geoidHeight, spec D26), else the height fit stays the DEM median
+    if (out.anchors.empty())
+        for (const Route::MapAnchor& m : route.mapAnchors)
+            out.anchors.push_back({m.trackPos, m.lat, m.lon, std::isnan(route.geoidHeight) ? std::numeric_limits<double>::quiet_NaN() : m.height - route.geoidHeight});
     if (out.anchors.empty()) return Unexpected("needs at least one anchor");
     std::ranges::sort(out.anchors, {}, &TerrainSettings::Anchor::track);
     if (j["heading"].isNumber()) out.heading = j.num("heading", 0.0);
@@ -206,14 +215,14 @@ Expected<TerrainSettings> loadTerrainSettings(const std::filesystem::path& file,
     out.zoom = std::clamp(int(j.num("zoom", out.zoom)), 8, 15);
     out.width = std::clamp(j.num("width", out.width), 100.0, 10000.0);
     out.verticalWindow = std::max(500.0, j.num("verticalWindow", out.verticalWindow));
-    const Json& f = j["formation"];
+    const JSON& f = j["formation"];
     out.formationWidth = f.num("width", out.formationWidth);
     out.formationDepth = f.num("depth", out.formationDepth);
     out.objectWidth = std::max(0.0, f.num("objectWidth", out.objectWidth));
     out.cutSlope = std::max(0.1, f.num("cutSlope", out.cutSlope));
     out.fillSlope = std::max(0.1, f.num("fillSlope", out.fillSlope));
     out.bridgeHeight = j.num("bridgeHeight", out.bridgeHeight);
-    const Json& t = j["tunnels"]; // an object, or just true / false
+    const JSON& t = j["tunnels"]; // an object, or just true / false
     out.tunnels = t.isBool() ? t.boolean() : t.flag("enabled", true);
     out.tunnelCover = t.num("cover", out.tunnelCover);
     out.tunnelMinLength = t.num("minLength", out.tunnelMinLength);
@@ -223,10 +232,12 @@ Expected<TerrainSettings> loadTerrainSettings(const std::filesystem::path& file,
         if (!z) return Unexpected(std::format("zones[{}]: {}", i, z.error()));
         out.zones.push_back(*z);
     }
-    const Json& m = j["mesh"];
+    const JSON& m = j["mesh"];
     out.nearSpacing = std::clamp(m.num("nearSpacing", out.nearSpacing), 1.0, 64.0);
-    out.farSpacing = std::clamp(m.num("farSpacing", out.farSpacing), out.nearSpacing, 128.0);
+    out.midSpacing = std::clamp(m.num("midSpacing", out.midSpacing), out.nearSpacing, 128.0);
+    out.farSpacing = std::clamp(m.num("farSpacing", out.farSpacing), out.midSpacing, 128.0);
     out.nearDistance = m.num("nearDistance", out.nearDistance);
+    out.midDistance = std::max(out.nearDistance, m.num("midDistance", out.midDistance));
     return out;
 }
 
@@ -242,7 +253,7 @@ Expected<TerrainStats> buildTerrain(Route& route, ObjectLibrary& lib, const Terr
     const DemSource source(settings.dem, settings.zoom, settingsDir);
     stats.demTiles = tiles.size();
     stats.demDownloaded = source.fetchMissing(tiles).fetched;
-    Dem dem(settings.zoom, tiles);
+    DEM dem(settings.zoom, tiles);
     stats.demMissing = std::size_t(std::ranges::count_if(tiles, [&](TileId t) { return !dem.load(t, source.file(t)); }));
     if (stats.demMissing == tiles.size()) return Unexpected(std::format("no DEM tiles could be read ({})", settings.dem));
     if (stats.demMissing) phx::log::warn("Terrain: {} of {} DEM tiles missing (flat there)", stats.demMissing, tiles.size());

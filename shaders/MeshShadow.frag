@@ -1,5 +1,5 @@
 #version 460
-#include "common.glsl"
+#include "Common.glsl"
 layout(location = 0) in vec2 vUv;
 layout(location = 1) flat in float vRepeat;
 

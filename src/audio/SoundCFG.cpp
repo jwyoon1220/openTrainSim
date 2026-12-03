@@ -1,4 +1,4 @@
-#include "audio/SoundCfg.hpp"
+#include "audio/SoundCFG.hpp"
 
 #include "util/Paths.hpp"
 #include "util/Text.hpp"

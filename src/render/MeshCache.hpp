@@ -12,16 +12,16 @@
 
 namespace ots {
 
-struct GpuDraw {
+struct GPUDraw {
     u32 vertexOffset = 0, firstIndex = 0, indexCount = 0;
     MaterialId material = kNone;
     bool doubleSided = false;
 };
 
-struct GpuMesh {
-    std::vector<GpuDraw> draws;
+struct GPUMesh {
+    std::vector<GPUDraw> draws;
     std::vector<MaterialId> materials; // one reference each (released on eviction)
-    phx::GpuHeap::Range vertices, indices;
+    phx::GPUHeap::Range vertices, indices;
     f32 radius = 0.0f;
     glm::vec3 center{0.0f};
 };
@@ -42,7 +42,7 @@ public:
     void request(ObjectId id, JobPriority priority = JobPriority::View);
     // Static object: resident and all its textures settled → drawable. Marks it used and
     // requests it at `priority` if it is not.
-    const GpuMesh* drawable(ObjectId id, u64 frame, JobPriority priority = JobPriority::View);
+    const GPUMesh* drawable(ObjectId id, u64 frame, JobPriority priority = JobPriority::View);
     // Animated object definition, once loaded (its states are requested automatically, at
     // Idle: the state on show is raised when drawn).
     const AnimatedDef* animated(ObjectId id, u64 frame, JobPriority priority = JobPriority::View);
@@ -51,14 +51,15 @@ public:
     // Marks all objects referenced by permanent things (train, cab) as never evicted.
     void pin(ObjectId id);
 
-    [[nodiscard]] const phx::GpuHeap& vertexHeap() const { return vertices_; }
-    [[nodiscard]] const phx::GpuHeap& indexHeap() const { return indices_; }
+    [[nodiscard]] const phx::GPUHeap& vertexHeap() const { return vertices_; }
+    [[nodiscard]] const phx::GPUHeap& indexHeap() const { return indices_; }
     [[nodiscard]] std::size_t residentCount() const { return resident_; }
     [[nodiscard]] std::size_t pendingCount() const { return inFlight_; }
     // Loads still pending at `upTo` or more urgent (a scan: for the loading screen).
     [[nodiscard]] std::size_t pendingCount(JobPriority upTo) const;
 
 private:
+    bool heapFullWarned_ = false;
     enum class State : u8 { None, Loading, Resident, Failed };
     struct Entry {
         State state = State::None;
@@ -69,7 +70,7 @@ private:
         u64 lastUsed = 0;
         u64 readyVersion = 0; // MaterialTable::version() when `ready` was computed (0 = never)
         bool ready = false;
-        GpuMesh mesh;
+        GPUMesh mesh;
     };
     struct PackedDraw {
         u32 vertexBase, indexBase, indexCount, material;
@@ -78,7 +79,7 @@ private:
     struct Packed {
         ObjectId id;
         bool ok = false, animated = false;
-        std::vector<GpuVertex> vertices;
+        std::vector<GPUVertex> vertices;
         std::vector<u16> indices;
         std::vector<PackedDraw> draws;
         std::vector<Material> materials;
@@ -96,8 +97,8 @@ private:
     ObjectLibrary& lib_;
     MaterialTable& materials_;
     GeometrySettings settings_;
-    phx::GpuHeap vertices_, indices_;
-    std::deque<Entry> entries_; // deque: growing keeps references (draw lists hold GpuDraw*)
+    phx::GPUHeap vertices_, indices_;
+    std::deque<Entry> entries_; // deque: growing keeps references (draw lists hold GPUDraw*)
     std::mutex doneMutex_;
     std::vector<Packed> done_, waiting_;
     std::size_t resident_ = 0, inFlight_ = 0;

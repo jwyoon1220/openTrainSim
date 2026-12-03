@@ -1,0 +1,35 @@
+# Speech recognition for the radio: whisper.cpp (MIT), GPU through ggml's Vulkan backend.
+option(OTS_WHISPER_VULKAN "whisper.cpp on the GPU (ggml Vulkan backend)" ON)
+include(FetchContent)
+# Shared libraries, loaded at run time with their own symbol scope: ggml's Vulkan backend calls
+# libvulkan directly, while the renderer's volk defines variables of the same names.
+set(OTS_SAVED_SHARED ${BUILD_SHARED_LIBS})
+set(BUILD_SHARED_LIBS ON)
+set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE ${OTS_NATIVE} CACHE BOOL "" FORCE)
+if (NOT OTS_NATIVE AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    # x86-64-v3 (2013+ CPUs): the CPU path stays usable without -march=native
+    set(GGML_AVX ON CACHE BOOL "" FORCE)
+    set(GGML_AVX2 ON CACHE BOOL "" FORCE)
+    set(GGML_FMA ON CACHE BOOL "" FORCE)
+    set(GGML_F16C ON CACHE BOOL "" FORCE)
+endif ()
+set(GGML_VULKAN ${OTS_WHISPER_VULKAN} CACHE BOOL "" FORCE)
+if (OTS_WHISPER_VULKAN)
+    find_package(SPIRV-Headers CONFIG QUIET)
+    if (NOT SPIRV-Headers_FOUND) # header-only; ggml's Vulkan shaders need it
+        set(SPIRV_HEADERS_SKIP_EXAMPLES ON CACHE BOOL "" FORCE)
+        set(SPIRV_HEADERS_SKIP_INSTALL ON CACHE BOOL "" FORCE)
+        FetchContent_Declare(SPIRV-Headers URL https://github.com/KhronosGroup/SPIRV-Headers/archive/refs/tags/vulkan-sdk-1.4.357.0.tar.gz
+            OVERRIDE_FIND_PACKAGE EXCLUDE_FROM_ALL SYSTEM)
+        FetchContent_MakeAvailable(SPIRV-Headers)
+    endif ()
+endif ()
+FetchContent_Declare(whisper URL https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.5.tar.gz EXCLUDE_FROM_ALL SYSTEM)
+FetchContent_MakeAvailable(whisper)
+set(BUILD_SHARED_LIBS ${OTS_SAVED_SHARED})
+if (OTS_WHISPER_VULKAN AND TARGET ggml-vulkan AND DEFINED spirv-headers_SOURCE_DIR)
+    target_include_directories(ggml-vulkan SYSTEM PRIVATE ${spirv-headers_SOURCE_DIR}/include)
+endif ()

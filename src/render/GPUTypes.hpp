@@ -1,5 +1,5 @@
 #pragma once
-// Structures shared with the shaders (shaders/common.glsl), scalar layout.
+// Structures shared with the shaders (shaders/Common.glsl), scalar layout.
 #include "phx/core/Types.hpp"
 
 #include <glm/glm.hpp>
@@ -10,37 +10,37 @@ namespace ots {
 using namespace phx;
 
 // 24 bytes: position, octahedral normal (2×snorm16), uv.
-struct GpuVertex {
+struct GPUVertex {
     f32 px, py, pz;
     u32 normal;
     f32 u, v;
 };
-static_assert(sizeof(GpuVertex) == 24);
+static_assert(sizeof(GPUVertex) == 24);
 
 // Camera-relative 3×4 transform (rows) + per-instance parameters.
-struct GpuInstance {
+struct GPUInstance {
     glm::vec4 row0, row1, row2;
     glm::vec4 params; // xy: texture shift (in [0, 1)), z: brightness, w: 1 = sample repeating (shifted)
     glm::vec4 prev;   // xyz: previous camera-relative position − current (motion vectors)
 };
-static_assert(sizeof(GpuInstance) == 80);
+static_assert(sizeof(GPUInstance) == 80);
 
-// GpuMaterial::flags bits (shaders/common.glsl reads the same values)
+// GPUMaterial::flags bits (shaders/Common.glsl reads the same values)
 inline constexpr u32 kMatTextured = 1u << 0;
 inline constexpr u32 kMatAlphaTest = 1u << 1;
 inline constexpr u32 kMatBlend = 1u << 2;
 inline constexpr u32 kMatAdditive = 1u << 3;
 inline constexpr u32 kMatGlowShift = 16; // bits 16..31: glow half distance (m)
 
-struct GpuMaterial {
+struct GPUMaterial {
     u32 texture; // bindless slot (0 = white fallback)
     u32 color;   // RGBA8
     u32 emissive;
     u32 flags;
 };
-static_assert(sizeof(GpuMaterial) == 16);
+static_assert(sizeof(GPUMaterial) == 16);
 
-struct GpuFrame {
+struct GPUFrame {
     glm::mat4 viewProj;     // camera at the origin (instances are camera-relative), jittered
     glm::mat4 viewProjNoJitter;
     glm::mat4 prevViewProj; // previous frame, unjittered, relative to the previous camera
@@ -56,7 +56,7 @@ struct GpuFrame {
     glm::vec4 shadowParams;      // x: cascades (0 = off), y: atlas texels, z: atlas slot, w: strength
     glm::vec4 lighting;          // x: hemisphere ambient 0..1, y: sun specular
     glm::vec4 post;              // x: bloom, y: saturation, z: contrast, w: vignette
-    // physical sky (sky.glsl)
+    // physical sky (Sky.glsl)
     glm::mat4 invViewProj;         // clip → camera-relative world (jittered, matches viewProj)
     glm::mat4 equatorialFromWorld; // world direction → J2000 equatorial (upper 3×3)
     glm::vec4 sunDir;              // xyz: towards the sun, w: moon lit fraction
@@ -67,10 +67,10 @@ struct GpuFrame {
 };
 
 struct PushConstants {
-    u64 frame;     // GpuFrame*
-    u64 vertices;  // GpuVertex*
-    u64 instances; // GpuInstance*
-    u64 materials; // GpuMaterial*
+    u64 frame;     // GPUFrame*
+    u64 vertices;  // GPUVertex*
+    u64 instances; // GPUInstance*
+    u64 materials; // GPUMaterial*
     u32 material;
     u32 cascade; // shadow pass
     std::array<u32, 2> pad;

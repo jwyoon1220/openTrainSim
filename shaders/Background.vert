@@ -1,5 +1,5 @@
 #version 460
-#include "common.glsl"
+#include "Common.glsl"
 // openBVE static background: 32-segment cylinder (radius, y0, y1), texture repeated around it,
 // plus top / bottom caps that take the texture's edge rows.
 layout(location = 0) out vec2 vUv;

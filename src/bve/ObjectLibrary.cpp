@@ -1,6 +1,6 @@
 #include "bve/ObjectLibrary.hpp"
 
-#include "bve/Gltf.hpp"
+#include "bve/GLTF.hpp"
 #include "bve/MeshBuilder.hpp"
 #include "phx/core/Log.hpp"
 #include "util/Text.hpp"
@@ -67,7 +67,7 @@ bool ObjectLibrary::load(ObjectId id) {
             }
             return ext == ".x" ? loadX(r.path) : loadCsvB3d(r.path);
         }();
-        ok = loaded.has_value();
+        ok = loaded.hasValue();
         if (!ok) err = loaded.error();
         if (ok) {
             auto mesh = std::make_shared<StaticMesh>(std::move(*loaded));

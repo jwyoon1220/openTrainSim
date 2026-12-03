@@ -1,0 +1,67 @@
+// 교신 절차. 노드: speaker(driver/dispatcher), options[{intent, next, action, when}], timeout(초), onTimeout.
+// action: proceed(출발 허가: 출발신호 보류 해제) hold stop slow release. when: AI 관제가 고르는 조건.
+{
+  "procedures": {
+    "departure": {
+      "title": "출발 허가 요청",
+      "start": "call",
+      "nodes": {
+        "call":     {"speaker": "driver", "options": [{"intent": "call_dispatch", "next": "answer"}, {"intent": "request_departure", "next": "decide"}]},
+        "answer":   {"speaker": "dispatcher", "options": [{"intent": "answer_call", "next": "request"}]},
+        "request":  {"speaker": "driver", "timeout": 30, "options": [{"intent": "request_departure", "next": "decide"}]},
+        "decide":   {"speaker": "dispatcher", "options": [
+                       {"intent": "grant_departure", "next": "readback", "action": "proceed", "when": "clear"},
+                       {"intent": "hold_departure", "next": "readback_hold", "action": "hold", "when": "blocked"}]},
+        "readback": {"speaker": "driver", "timeout": 20, "onTimeout": "remind", "options": [{"intent": "readback_departure", "next": "confirm"}]},
+        "remind":   {"speaker": "dispatcher", "options": [{"intent": "grant_departure", "next": "readback"}]},
+        "confirm":  {"speaker": "dispatcher", "options": [{"intent": "confirm"}]},
+        "readback_hold": {"speaker": "driver", "timeout": 20, "options": [{"intent": "readback_hold", "next": "hold_ack"}]},
+        "hold_ack": {"speaker": "dispatcher", "options": [{"intent": "confirm"}]}
+      }
+    },
+    "signal": {
+      "title": "신호 확인",
+      "start": "report",
+      "nodes": {
+        "report":  {"speaker": "driver", "options": [{"intent": "report_signal", "next": "confirm"}]},
+        "confirm": {"speaker": "dispatcher", "options": [{"intent": "confirm"}]}
+      }
+    },
+    "stop_order": {
+      "title": "정지 지시",
+      "start": "order",
+      "nodes": {
+        "order":    {"speaker": "dispatcher", "options": [{"intent": "order_stop", "next": "readback", "action": "stop"}]},
+        "readback": {"speaker": "driver", "timeout": 10, "onTimeout": "order", "options": [{"intent": "readback_stop", "next": "confirm"}]},
+        "confirm":  {"speaker": "dispatcher", "options": [{"intent": "confirm"}]}
+      }
+    },
+    "slow_order": {
+      "title": "서행 지시",
+      "start": "order",
+      "nodes": {
+        "order":    {"speaker": "dispatcher", "options": [{"intent": "order_slow", "next": "readback", "action": "slow"}]},
+        "readback": {"speaker": "driver", "timeout": 15, "onTimeout": "order", "options": [{"intent": "readback_slow", "next": "confirm"}]},
+        "confirm":  {"speaker": "dispatcher", "options": [{"intent": "confirm"}]}
+      }
+    },
+    "release_order": {
+      "title": "지시 해제",
+      "start": "order",
+      "nodes": {
+        "order":    {"speaker": "dispatcher", "options": [{"intent": "release", "next": "readback", "action": "release"}]},
+        "readback": {"speaker": "driver", "timeout": 15, "options": [{"intent": "confirm"}]}
+      }
+    },
+    "fault": {
+      "title": "고장 보고",
+      "start": "report",
+      "nodes": {
+        "report":   {"speaker": "driver", "options": [{"intent": "report_fault", "next": "order"}]},
+        "order":    {"speaker": "dispatcher", "options": [{"intent": "order_stop", "next": "readback", "action": "stop"}]},
+        "readback": {"speaker": "driver", "timeout": 15, "options": [{"intent": "readback_stop", "next": "confirm"}]},
+        "confirm":  {"speaker": "dispatcher", "options": [{"intent": "confirm"}]}
+      }
+    }
+  }
+}

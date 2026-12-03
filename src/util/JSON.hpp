@@ -12,14 +12,14 @@
 
 namespace ots {
 
-class Json {
+class JSON {
 public:
     enum class Type : unsigned char { Null, Bool, Number, String, Array, Object };
 
     // Syntax errors read "line N: message".
-    static Expected<Json> parse(std::string_view text);
+    static Expected<JSON> parse(std::string_view text);
     // Reads a file (UTF-8 / UTF-16 with BOM, else the content code page) and parses it.
-    static Expected<Json> parseFile(const std::filesystem::path& file);
+    static Expected<JSON> parseFile(const std::filesystem::path& file);
 
     [[nodiscard]] Type type() const { return type_; }
     [[nodiscard]] bool isNull() const { return type_ == Type::Null; }
@@ -35,31 +35,31 @@ public:
 
     // Arrays
     [[nodiscard]] std::size_t size() const { return items_.size(); }
-    [[nodiscard]] const Json& operator[](std::size_t i) const { return i < items_.size() ? items_[i] : null(); }
-    [[nodiscard]] const std::vector<Json>& items() const { return items_; }
+    [[nodiscard]] const JSON& operator[](std::size_t i) const { return i < items_.size() ? items_[i] : null(); }
+    [[nodiscard]] const std::vector<JSON>& items() const { return items_; }
     // Objects (member order is kept)
-    [[nodiscard]] const Json& operator[](std::string_view key) const;
+    [[nodiscard]] const JSON& operator[](std::string_view key) const;
     [[nodiscard]] bool has(std::string_view key) const { return !(*this)[key].isNull(); }
-    [[nodiscard]] const std::vector<std::pair<std::string, Json>>& members() const { return members_; }
+    [[nodiscard]] const std::vector<std::pair<std::string, JSON>>& members() const { return members_; }
 
     // Convenience lookups with defaults.
     [[nodiscard]] double num(std::string_view key, double def) const { return (*this)[key].number(def); }
     [[nodiscard]] bool flag(std::string_view key, bool def) const { return (*this)[key].boolean(def); }
     [[nodiscard]] std::string str(std::string_view key, std::string def = {}) const {
-        const Json& v = (*this)[key];
+        const JSON& v = (*this)[key];
         return v.isString() ? v.string_ : def;
     }
 
-    static const Json& null();
+    static const JSON& null();
 
 private:
-    friend class JsonParser;
+    friend class JSONParser;
     Type type_ = Type::Null;
     bool bool_ = false;
     double number_ = 0.0;
     std::string string_;
-    std::vector<Json> items_;
-    std::vector<std::pair<std::string, Json>> members_;
+    std::vector<JSON> items_;
+    std::vector<std::pair<std::string, JSON>> members_;
 };
 
 } // namespace ots

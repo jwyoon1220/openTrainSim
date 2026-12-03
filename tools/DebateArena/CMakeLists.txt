@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(DebateArena LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(JSONC REQUIRED IMPORTED_TARGET json-c)
+find_package(Threads REQUIRED)
+add_executable(DebateArena Server.cpp)
+target_link_libraries(DebateArena PRIVATE PkgConfig::JSONC Threads::Threads)

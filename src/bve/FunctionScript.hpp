@@ -23,7 +23,9 @@ enum class Var : unsigned short {
     Section, Klaxon, PrimaryKlaxon, SecondaryKlaxon, MusicKlaxon, PassAlarm, PilotLamp, StationAdjustAlarm,
     Headlights, WiperPosition, RouteLimit, NextStation, NextStationStop, TerminalStation, DistanceNextStation,
     StopsNextStation, DistanceStation, TimetableVisible, Brightness, FrontAxleCurveRadius, RearAxleCurveRadius,
-    PantographState, MainBreaker, Safety, Count
+    PantographState, MainBreaker, Safety,
+    SwitchPosition, // openTrainSim: throw of the placement's switch, 0 normal … 1 reverse
+    Count
 };
 
 class FunctionContext {

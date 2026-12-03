@@ -294,13 +294,15 @@ void TextureCache::update() {
             continue;
         }
         if (!upload_.canFit(d.tex.data.size())) {
-            waiting_[keep++] = std::move(d);
+            if (keep != i) waiting_[keep] = std::move(d); // self-move would empty the texels
+            ++keep;
             continue;
         }
         e.image = phx::createTextureImage(ctx_, d.tex);
         if (!upload_.uploadImage(e.image.image, d.tex)) {
             phx::destroyImage(ctx_, e.image);
-            waiting_[keep++] = std::move(d);
+            if (keep != i) waiting_[keep] = std::move(d); // self-move would empty the texels
+            ++keep;
             continue;
         }
         e.hasAlpha = d.tex.hasAlpha;
@@ -430,11 +432,11 @@ AlphaMode MaterialTable::mode(MaterialId id) const {
     return AlphaMode::Opaque;
 }
 
-u32 MaterialTable::write(GpuMaterial* dst, u32 capacity) {
+u32 MaterialTable::write(GPUMaterial* dst, u32 capacity) {
     const u32 n = std::min<u32>(capacity, u32(entries_.size()));
     for (u32 i = 0; i < n; ++i) {
         const Entry& e = entries_[i];
-        GpuMaterial g{0, e.m.color, e.m.emissive, 0};
+        GPUMaterial g{0, e.m.color, e.m.emissive, 0};
         if (e.refs && e.texture != kNone) {
             g.texture = textures_.slot(e.texture, e.m.wrap == WrapMode::Clamp);
             if (g.texture) g.flags |= kMatTextured;

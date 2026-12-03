@@ -1,5 +1,5 @@
 #version 460
-#include "common.glsl"
+#include "Common.glsl"
 // Physical sky: one full-screen triangle at the far plane; the fragment shader rebuilds the
 // view direction from Frame.invViewProj.
 layout(location = 0) out vec2 vNdc;

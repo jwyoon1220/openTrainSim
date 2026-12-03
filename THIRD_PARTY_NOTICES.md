@@ -16,6 +16,12 @@ It uses the following third-party components, each under its own license. Compon
 | [NVIDIA DLSS SDK](https://github.com/NVIDIA/DLSS) | 310.9.16 (fetched, optional: `PHX_DLSS`) | DLSS, frame generation | NVIDIA RTX SDK license (proprietary) |
 | [OpenAL Soft](https://openal-soft.org/) | system, or 1.25.2 fetched (Windows: OpenAL32.dll); dynamically linked | sound output | LGPL-2.0-or-later |
 | [tinyexr](https://github.com/syoyo/tinyexr) (with its bundled miniz) | 1.0.9 (fetched) | OpenEXR decoding (NASA star map) | BSD-3-Clause / MIT |
+| [ngtcp2](https://github.com/ngtcp2/ngtcp2) | 1.25.0 (fetched) | QUIC transport (multiplayer) | MIT |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (with ggml) | 1.9.5 (fetched; shared library loaded at run time) | radio speech recognition | MIT |
+| [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers) | vulkan-sdk-1.4.357.0 (fetched if not installed) | ggml Vulkan build | MIT |
+| [Opus](https://opus-codec.org/) | system, or 1.6.1 fetched | radio voice chat | BSD-3-Clause |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) C API header | 2.0.3 (vendored: `third_party/sherpa-onnx`; library loaded at run time from `data/voice/`) | radio speech synthesis | Apache-2.0 |
+| [BoringSSL](https://boringssl.googlesource.com/boringssl) | 0.20261020.0 (fetched) | TLS 1.3, ECH, certificates | ISC / OpenSSL / SSLeay (see its LICENSE) |
 | [cgltf](https://github.com/jkuhlmann/cgltf) | 1.14 (vendored: `third_party/cgltf`) | glTF 2.0 models (3D cabs) | MIT |
 | iconv (glibc) | system (Linux; Windows uses its own code page API) | legacy code page decoding | LGPL-2.1-or-later |
 | [Mono](https://www.mono-project.com/) | system (Linux: build + run time; Windows uses the .NET Framework) | train plugin host | MIT |
@@ -32,10 +38,23 @@ It uses the following third-party components, each under its own license. Compon
   `-DPHX_DLSS=OFF` removes it entirely; FSR / TAA are used instead.
 - **OpenAL Soft** is LGPL: keep it dynamically linked; if you ship its library, include its
   license and allow users to replace it.
-- **Sky maps** (downloaded by `tools/fetch_sky.sh` into `data/sky/`, not part of this
+- **Sky maps** (downloaded by `tools/FetchSky.sh` into `data/sky/`, not part of this
   repository): NASA/Goddard Space Flight Center Scientific Visualization Studio, *Deep Star Maps
   2020* (https://svs.gsfc.nasa.gov/4851), visualizations by Ernie Wright; ESA/Gaia/DPAC, *The
   colour of the sky from Gaia's Early Data Release 3*, acknowledgement A. Moitinho, licensed
   CC BY-SA 3.0 IGO.
+- **Voice models** (downloaded by `tools/FetchVoice.sh` into `data/voice/`, not part of this
+  repository): Supertonic-3 by Supertone Inc. (model: OpenRAIL-M, use restrictions apply; code:
+  MIT); whisper large-v3-turbo by OpenAI (MIT), ggml conversion; sherpa-onnx shared library with
+  onnxruntime (Apache-2.0 / MIT).
+- **Map data** (`examples/routes/gyeongbu-sema-hwaseo/osm.json`,
+  `examples/routes/gyeongbu-byeongjeom-seoul/osm.json`, the route and terrain files `ots_survey`
+  makes from them, and the macro package `examples/world/GyeongbuOSM` that `ots_osm_import`
+  makes): © OpenStreetMap contributors, Open Database License (ODbL,
+  https://opendatacommons.org/licenses/odbl/). Anything derived from it must credit
+  OpenStreetMap and stay under the ODbL.
+- **Elevation tiles** (downloaded at run time into the cache, not part of this repository): AWS
+  Open Data *Terrain Tiles* (https://registry.opendata.aws/terrain-tiles/), a composite of SRTM,
+  GMTED and national DEMs; follow the attribution notes on that page.
 - **Content.** Routes, trains and plugins (e.g. the `data/` add-on) belong to their authors and
   are not covered by this project's license.

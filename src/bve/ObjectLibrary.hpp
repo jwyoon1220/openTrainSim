@@ -42,6 +42,12 @@ struct ObjectRecord {
     // needed, and dropped / rebuilt like a file object.
     std::function<StaticMesh()> build;
     std::string error;
+    // Near detail drawn with this object when the camera is within detailDistance (no shadow).
+    ObjectId detail = kNoObject;
+    f32 detailDistance = 0.0f;
+    // Simpler stand-in drawn instead of this object beyond lodDistance (with shadows).
+    ObjectId lod = kNoObject;
+    f32 lodDistance = 0.0f;
 };
 
 class ObjectLibrary {

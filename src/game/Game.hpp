@@ -25,10 +25,15 @@ struct LaunchOptions {
     std::string cabClick;             // "u,v[,frame]": scripted click on a cab element (tests)
     std::filesystem::path traffic;    // AI traffic (default <route>.traffic.json), "none" = no AI trains
     std::filesystem::path terrain;    // terrain definition (default <route>.terrain.json), "none" = off
+    std::string lang;                 // names from content packages in this language (ko_kr, en_us …); empty: the route's
     bool autopilot = false;           // test drive: release brakes, full power, obey limits loosely
     double timeFactor = 0.0;          // > 0: override the simulation speed
     std::optional<double> startTime;  // clock at the start (seconds since midnight; default: the route's)
     std::filesystem::path safety;     // built-in train protection config (default <train>/safety.json), "none" = plugin
+    std::string connect;              // multiplayer: ots:// invite link of the server
+    std::string playerName = "driver";
+    bool dispatcher = false;          // join as the human dispatcher (no train of one's own)
+    std::string password;
 };
 
 int runGame(const LaunchOptions& options, Config& config);

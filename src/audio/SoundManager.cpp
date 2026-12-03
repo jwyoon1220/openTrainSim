@@ -28,7 +28,7 @@ bool SoundManager::start(const SoundSettings& s, const Simulation& sim) {
     std::filesystem::path vvvf = s.vvvf;
     if (vvvf.empty()) vvvf = resolvePath(def.folder, "vvvf.json");
     if (!vvvf.empty() && vvvf != "none") {
-        if (auto preset = VvvfPreset::load(vvvf)) train_->setVvvf(std::move(*preset));
+        if (auto preset = VVVFPreset::load(vvvf)) train_->setVvvf(std::move(*preset));
         else phx::log::warn("sound: VVVF preset {}: {}", pathString(vvvf), preset.error());
     }
     return true;
@@ -52,6 +52,33 @@ void SoundManager::playOnCar(const std::filesystem::path& file, int car, const g
     audio_->play(audio_->load(file), phx::SoundAnchor{car, position}, radius, pitch, volume, false);
 }
 
+void SoundManager::playRadio(std::vector<short> pcm, int rate) {
+    if (!available() || pcm.empty()) return;
+    radioQueue_.push_back(std::move(pcm));
+    if (radioStream_) return;
+    // the cab radio: near the driver's position, a small radius (heard in the cab)
+    radioStream_ = audio_->playStream(
+        rate,
+        [this](std::span<int16_t> out) {
+            std::size_t i = 0;
+            while (i < out.size() && !radioQueue_.empty()) {
+                const std::vector<short>& cur = radioQueue_.front();
+                const std::size_t n = std::min(out.size() - i, cur.size() - radioPos_);
+                std::copy_n(cur.begin() + std::ptrdiff_t(radioPos_), n, out.begin() + std::ptrdiff_t(i));
+                i += n, radioPos_ += n;
+                if (radioPos_ == cur.size()) radioQueue_.erase(radioQueue_.begin()), radioPos_ = 0;
+            }
+            std::fill(out.begin() + std::ptrdiff_t(i), out.end(), int16_t(0));
+        },
+        phx::SoundAnchor{driverCar_, glm::dvec3(0.4, 1.8, 0.0)}, 3.0, 1.0);
+}
+
+void SoundManager::startLiveRadio(std::function<void(std::span<short>)> fill, int rate) {
+    if (!available()) return;
+    audio_->playStream(rate, [f = std::move(fill)](std::span<int16_t> out) { f({reinterpret_cast<short*>(out.data()), out.size()}); },
+                       phx::SoundAnchor{driverCar_, glm::dvec3(0.4, 1.8, 0.0)}, 3.0, 1.0);
+}
+
 void SoundManager::update(Simulation& sim, double dt, const SoundListener& l) {
     if (!available() || !train_) return;
     train_->update(sim, sim.paused ? 0.0 : dt * sim.timeFactor);
@@ -64,7 +91,7 @@ void SoundManager::update(Simulation& sim, double dt, const SoundListener& l) {
 std::string SoundManager::status() const {
     if (!available()) return {};
     std::string s = std::format("sound {} playing, {} audible{}", audio_->activeSounds(), audio_->audibleVoices(), audio_->muted ? " (muted)" : "");
-    if (const VvvfSynth* v = train_ ? train_->vvvf() : nullptr) s += std::format(" | VVVF {:.1f} Hz {}", v->fundamentalHz(), v->stageName());
+    if (const VVVFSynth* v = train_ ? train_->vvvf() : nullptr) s += std::format(" | VVVF {:.1f} Hz {}", v->fundamentalHz(), v->stageName());
     return s;
 }
 

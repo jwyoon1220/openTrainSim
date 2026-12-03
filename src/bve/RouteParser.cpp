@@ -166,6 +166,15 @@ struct Parser {
     }
 
     Parser(ObjectLibrary& l, Route& r, RouteLoadStats& s) : lib(l), route(r), stats(s) {}
+    bool builtinTrack = false;
+    ObjectId builtinTrackId = kNoObject;
+    ObjectId railObject(int type) {
+        const ObjectId id = objectFrom(railObj, type);
+        if (!builtinTrack || id == kNoObject) return id; // no rail object stays no track
+        if (builtinTrackId == kNoObject)
+            builtinTrackId = registerBuiltinTrack(lib, std::format("builtin-track-{}-{}", route.blockLength, route.gauge), route.blockLength, route.gauge, false);
+        return builtinTrackId;
+    }
 
     // -------------------------------------------------------------- splitting
 
@@ -1284,7 +1293,7 @@ struct Parser {
                 }
                 const glm::dmat3 railM = toMat(railT);
                 // rail object
-                if (railKey >= 0 && railKey < int(B.railType.size())) place(i, objectFrom(railObj, B.railType[std::size_t(railKey)]), pos, railM, startDist);
+                if (railKey >= 0 && railKey < int(B.railType.size())) place(i, railObject(B.railType[std::size_t(railKey)]), pos, railM, startDist);
                 // poles
                 if (railKey >= 0 && railKey < int(B.poles.size())) {
                     const PPole& pl = B.poles[std::size_t(railKey)];
@@ -1444,10 +1453,10 @@ int Route::blockAt(double trackPos) const {
     return std::clamp(i, 0, int(blocks.size()) - 1);
 }
 
-TrackPose Route::poseAt(double trackPos) const {
+TrackPose poseInBlocks(const std::vector<RouteBlock>& blocks, double blockLength, double trackPos) {
     TrackPose out;
     if (blocks.empty()) return out;
-    const int i = blockAt(trackPos);
+    const int i = std::clamp(int(std::floor(trackPos / blockLength)), 0, int(blocks.size()) - 1);
     const RouteBlock& b = blocks[std::size_t(i)];
     const double delta = trackPos - i * blockLength;
     const double p = b.pitch;
@@ -1473,6 +1482,15 @@ TrackPose Route::poseAt(double trackPos) const {
     out.pitch = p;
     out.cant = b.cant;
     return out;
+}
+
+TrackPose Route::poseAt(double trackPos) const { return poseInBlocks(blocks, blockLength, trackPos); }
+
+TrackPose RouteBranch::poseAt(double s) const { return poseInBlocks(blocks, blockLength, s); }
+
+std::string Route::lineName(u32 line) const {
+    if (line == 0 || line > branches.size()) return "본선";
+    return branches[line - 1].name;
 }
 
 double Route::speedLimitAt(double trackPos) const {
@@ -1509,14 +1527,42 @@ std::optional<std::size_t> Route::backgroundAt(double t) const {
     return blocks[std::size_t(blockAt(t))].background;
 }
 
-std::optional<std::size_t> Route::sectionAt(double t) const {
-    // sections are in track order: the last one starting at or before t
-    const auto after = std::ranges::upper_bound(sections, t, {}, &Section::trackPos);
-    if (after == sections.begin()) return std::nullopt;
+std::pair<std::size_t, std::size_t> Route::lineSections(std::size_t line, int dir) const {
+    if (signalLines.empty()) return {0, line == 0 && dir > 0 ? sections.size() : 0};
+    if (line >= signalLines.size()) return {0, 0};
+    const SignalLine& l = signalLines[line];
+    return (dir < 0) == (l.dir < 0) ? std::pair{l.first, l.first + l.count} : std::pair{l.rfirst, l.rfirst + l.rcount};
+}
+
+std::optional<std::size_t> Route::sectionAt(double t, std::size_t line, int dir) const {
+    // in travel order: the last section whose signal the train has passed (dir · position)
+    const auto [a, e] = lineSections(line, dir);
+    const double d = dir < 0 ? -1.0 : 1.0;
+    const auto first = sections.begin() + std::ptrdiff_t(a), last = sections.begin() + std::ptrdiff_t(e);
+    const auto after = std::upper_bound(first, last, d * t, [d](double v, const Section& s) { return v < d * s.trackPos; });
+    if (after == first) return std::nullopt;
     return std::size_t(after - sections.begin()) - 1;
 }
 
-Expected<LoadedRoute> loadRoute(const std::filesystem::path& file, ObjectLibrary& lib) {
+std::optional<std::size_t> Route::signalAhead(double t, std::size_t line, int dir) const {
+    const auto [a, e] = lineSections(line, dir);
+    const double d = dir < 0 ? -1.0 : 1.0;
+    const auto first = sections.begin() + std::ptrdiff_t(a), last = sections.begin() + std::ptrdiff_t(e);
+    const auto next = std::upper_bound(first, last, d * t + 0.1, [d](double v, const Section& s) { return v < d * s.trackPos; });
+    if (next == last) return std::nullopt;
+    return std::size_t(next - sections.begin());
+}
+
+double Route::sectionEnd(std::size_t i) const {
+    if (i >= sections.size()) return std::numeric_limits<double>::infinity();
+    const auto [a, e] = lineSections(sections[i].line, sections[i].dir);
+    // the block runs to the next signal in travel order (infinity / −infinity after the last)
+    return i + 1 < e ? sections[i + 1].trackPos : sections[i].dir < 0 ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
+}
+
+double SignalLine::offsetAt(double s) const { return path ? path->offsetAt(s) : offset; }
+
+Expected<LoadedRoute> loadRoute(const std::filesystem::path& file, ObjectLibrary& lib, const RouteLoadOptions& opt) {
     const auto t0 = std::chrono::steady_clock::now();
     LoadedRoute result;
     Route& out = result.route;
@@ -1533,6 +1579,7 @@ Expected<LoadedRoute> loadRoute(const std::filesystem::path& file, ObjectLibrary
     out.sections.push_back(Section{.trackPos = 0.0, .aspects = {0, 4}, .type = SectionType::IndexBased, .currentAspect = 4});
 
     Parser p(lib, out, stats);
+    p.builtinTrack = opt.builtinTrack;
     const auto text = p.readFile(file);
     if (!text) return Unexpected("cannot read route file " + file.string());
     p.files.push_back(file);

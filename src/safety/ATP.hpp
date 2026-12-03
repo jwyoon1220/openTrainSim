@@ -14,9 +14,9 @@
 
 namespace ots::safety {
 
-class Atp final : public Device {
+class ATP final : public Device {
 public:
-    explicit Atp(const AtpConfig& config) : Device(System::Atp), config_(config) {}
+    explicit ATP(const ATPConfig& config) : Device(System::ATP), config_(config) {}
     void activate(const Context& ctx) override;
     void update(const Context& ctx) override;
     void acknowledge(bool down) override;
@@ -31,12 +31,12 @@ public:
     struct Curves {
         double permitted, warning, service, emergency;
     };
-    [[nodiscard]] static Curves curves(const AtpConfig& c, double serviceDecel, double emergencyDecel, double speed, double distance,
+    [[nodiscard]] static Curves curves(const ATPConfig& c, double serviceDecel, double emergencyDecel, double speed, double distance,
                                        double targetSpeed, bool endOfAuthority);
 
 private:
     void receive(const Context& ctx); // balise: new authority and speed profile
-    const AtpConfig& config_;
+    const ATPConfig& config_;
     Mode mode_ = Mode::FullSupervision;
     std::vector<Target> targets_;
     std::optional<double> eoa_;

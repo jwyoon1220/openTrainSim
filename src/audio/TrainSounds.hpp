@@ -2,8 +2,8 @@
 // Player train and route sounds with openBVE behaviour (TrainManager RunSounds / Flange /
 // BVEMotorSound / CarBrake / Doors / Horn / handle sounds, NetPlugin sound handles,
 // RouteManager2 SoundEvent / PointSoundEvent, station arrival / departure sounds).
-#include "audio/SoundCfg.hpp"
-#include "audio/Vvvf.hpp"
+#include "audio/SoundCFG.hpp"
+#include "audio/VVVF.hpp"
 #include "phx/audio/AudioSystem.hpp"
 
 #include <array>
@@ -24,10 +24,10 @@ public:
     // Once per frame after the simulation step. Consumes the plugin's sound commands.
     void update(Simulation& sim, double dt);
     void hornMusic(); // toggles the music horn (openBVE HORN_MUSIC)
-    // Synthesised inverter sound from a preset (audio/Vvvf.hpp), played from the motor car
+    // Synthesised inverter sound from a preset (audio/VVVF.hpp), played from the motor car
     // nearest the cab; replaces train.dat's motor sound tables unless the preset says otherwise.
-    void setVvvf(const VvvfPreset& preset);
-    [[nodiscard]] const VvvfSynth* vvvf() const { return vvvf_.get(); }
+    void setVvvf(const VVVFPreset& preset);
+    [[nodiscard]] const VVVFSynth* vvvf() const { return vvvf_.get(); }
 
 private:
     struct Loop {
@@ -80,7 +80,7 @@ private:
     std::map<std::pair<int, int>, int> pluginSlotHandle_;
 
     // VVVF synthesis (the stream owns a reference too)
-    std::shared_ptr<VvvfSynth> vvvf_;
+    std::shared_ptr<VVVFSynth> vvvf_;
     SoundId vvvfStream_ = 0;
     // built-in train protection alarm (synthesised in the cab)
     struct AlarmSynth;

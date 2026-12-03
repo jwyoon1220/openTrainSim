@@ -1,6 +1,6 @@
 #version 460
-#include "common.glsl"
-#include "sky.glsl"
+#include "Common.glsl"
+#include "Sky.glsl"
 // Physical sky + NASA star map (J2000 equatorial) + ESA Gaia Milky Way (galactic), sun and
 // moon discs; everything scene-referred, then one exposure for the eye's adaptation.
 layout(location = 0) in vec2 vNdc;

@@ -15,7 +15,6 @@
 namespace ots::terrain {
 namespace {
 
-constexpr double kEarthRadius = 6378137.0;
 constexpr double kDeg = std::numbers::pi / 180.0;
 constexpr int kTilePixels = 256;
 
@@ -35,15 +34,13 @@ glm::dvec2 GeoMapping::Span::apply(glm::dvec2 p) const {
     return map0 + glm::dvec2(c * d.x - s * d.y, s * d.x + c * d.y);
 }
 
-glm::dvec2 GeoMapping::metricOf(LatLon p) const {
-    return {(p.lon - origin_.lon) * kDeg * kEarthRadius * std::cos(p.lat * kDeg), (p.lat - origin_.lat) * kDeg * kEarthRadius};
-}
+glm::dvec2 GeoMapping::metricOf(LatLon p) const { return map_.forward(p.lat, p.lon); }
 
 Expected<GeoMapping> GeoMapping::fit(const Route& route, const TerrainSettings& settings) {
     const auto& anchors = settings.anchors;
     if (anchors.empty()) return Unexpected("needs at least one anchor");
     GeoMapping m;
-    m.origin_ = {anchors.front().lat, anchors.front().lon};
+    m.map_ = rail::TransverseMercator(anchors.front().lat, anchors.front().lon);
     auto worldAt = [&](double s) { return horizontal(route.poseAt(s).position); };
 
     if (anchors.size() == 1) {
@@ -87,9 +84,8 @@ glm::dvec2 GeoMapping::toMetric(glm::dvec2 world, double s) const {
 }
 
 LatLon GeoMapping::toLatLon(glm::dvec2 world, double trackPos) const {
-    const glm::dvec2 m = toMetric(world, trackPos);
-    const double lat = origin_.lat + m.y / kEarthRadius / kDeg;
-    return {lat, origin_.lon + m.x / (kEarthRadius * std::cos(lat * kDeg)) / kDeg};
+    const rail::Geodetic g = map_.inverse(toMetric(world, trackPos));
+    return {g.lat, g.lon};
 }
 
 // ------------------------------------------------------------------ tiles
@@ -150,9 +146,9 @@ DemSource::FetchResult DemSource::fetchMissing(std::span<const TileId> tiles) co
     return result;
 }
 
-// ------------------------------------------------------------------ Dem
+// ------------------------------------------------------------------ DEM
 
-Dem::Dem(int zoom, std::span<const TileId> tiles) : scale_(std::ldexp(double(kTilePixels), zoom)) {
+DEM::DEM(int zoom, std::span<const TileId> tiles) : scale_(std::ldexp(double(kTilePixels), zoom)) {
     if (tiles.empty()) return;
     min_ = max_ = tiles.front();
     for (TileId t : tiles) {
@@ -162,7 +158,7 @@ Dem::Dem(int zoom, std::span<const TileId> tiles) : scale_(std::ldexp(double(kTi
     grid_.resize(std::size_t(max_.x - min_.x + 1) * std::size_t(max_.y - min_.y + 1));
 }
 
-bool Dem::load(TileId t, const std::filesystem::path& file) {
+bool DEM::load(TileId t, const std::filesystem::path& file) {
     if (t.x < min_.x || t.x > max_.x || t.y < min_.y || t.y > max_.y) return false;
     const auto img = loadRgbImage(file);
     if (!img || img->width != kTilePixels || img->height != kTilePixels) return false;
@@ -176,19 +172,19 @@ bool Dem::load(TileId t, const std::filesystem::path& file) {
     return true;
 }
 
-const std::vector<std::int16_t>* Dem::tile(std::int64_t tx, std::int64_t ty) const {
+const std::vector<std::int16_t>* DEM::tile(std::int64_t tx, std::int64_t ty) const {
     if (tx < min_.x || tx > max_.x || ty < min_.y || ty > max_.y) return nullptr;
     const auto& t = grid_[std::size_t(ty - min_.y) * std::size_t(max_.x - min_.x + 1) + std::size_t(tx - min_.x)];
     return t.empty() ? nullptr : &t;
 }
 
-std::optional<double> Dem::pixel(std::int64_t px, std::int64_t py) const {
+std::optional<double> DEM::pixel(std::int64_t px, std::int64_t py) const {
     const auto* t = tile(px >> 8, py >> 8);
     if (!t) return std::nullopt;
     return (*t)[std::size_t((py & 255) * kTilePixels + (px & 255))] * 0.25;
 }
 
-std::optional<double> Dem::height(LatLon p) const {
+std::optional<double> DEM::height(LatLon p) const {
     const double fx = (p.lon + 180.0) / 360.0 * scale_ - 0.5, fy = mercatorY(p.lat) * scale_ - 0.5;
     const double x0 = std::floor(fx), y0 = std::floor(fy), ax = fx - x0, ay = fy - y0;
     std::array<std::optional<double>, 4> v;

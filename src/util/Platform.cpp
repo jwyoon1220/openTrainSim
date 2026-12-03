@@ -1,3 +1,8 @@
+#if defined(__SANITIZE_ADDRESS__)
+#include <sanitizer/lsan_interface.h>
+#endif
+#include <cstdio>
+#include <cstdlib>
 #include "util/Platform.hpp"
 
 #include <cstdlib>
@@ -135,6 +140,15 @@ int runProcess(const std::vector<std::string>& args) {
     if (waitpid(pid, &status, 0) < 0) return -1;
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 #endif
+}
+
+void finishProcess(int code) {
+#if defined(__SANITIZE_ADDRESS__)
+    __lsan_do_leak_check(); // _Exit skips LeakSanitizer's own exit check
+#endif
+    std::fflush(stdout);
+    std::fflush(stderr);
+    std::_Exit(code);
 }
 
 } // namespace ots

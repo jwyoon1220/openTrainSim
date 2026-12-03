@@ -28,6 +28,16 @@ enum class Command : unsigned short {
     TimetableToggle, MenuActivate,
     MiscClock, MiscSpeed, MiscGradient, MiscDistNextStation, MiscTimeFactor, MiscFps, MiscAi, MiscPause, MiscQuit,
     MiscFullscreen, MiscMute, MiscInterface, MiscBackface, MiscCpuMode, RouteInformation,
+    // radio with the dispatcher (openTrainSim): call, answer by choice (no microphone), talk
+    RadioCall, RadioOption1, RadioOption2, RadioPtt,
+    // the next facing switch on the train's way: normal ↔ reverse (openTrainSim)
+    SwitchToggle,
+    // CTC: walk into the control centre and back to the cab (openTrainSim)
+    CameraControlCenter,
+    // the player (on foot): board / leave the train, enter / leave the control centre (openTrainSim)
+    PlayerInteract,
+    // the driver walks to the cab at the other end (운전실 교대) to drive the other way
+    ChangeEnds,
     Count
 };
 

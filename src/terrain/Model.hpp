@@ -31,7 +31,7 @@ struct GroundPoint {
 
 class TerrainModel {
 public:
-    TerrainModel(const TerrainSettings& settings, const Route& route, const ObjectLibrary& lib, TrackIndex track, GeoMapping geo, Dem dem);
+    TerrainModel(const TerrainSettings& settings, const Route& route, const ObjectLibrary& lib, TrackIndex track, GeoMapping geo, DEM dem);
 
     [[nodiscard]] GroundPoint ground(glm::dvec2 p) const;
     [[nodiscard]] GroundPoint ground(glm::dvec2 p, const TrackIndex::Neighbourhood& near) const;
@@ -61,7 +61,7 @@ private:
     const Route& route_;
     TrackIndex track_;
     GeoMapping geo_;
-    Dem dem_;
+    DEM dem_;
     // per track sample
     std::vector<float> halfWidth_; // flat formation half width (route objects stand on it)
     std::vector<float> offset_;    // DEM altitude − route height

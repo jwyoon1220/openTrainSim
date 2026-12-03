@@ -1,7 +1,7 @@
 #include "terrain/Mesh.hpp"
 
 #include "phx/core/Log.hpp"
-#include "phx/core/Png.hpp"
+#include "phx/core/PNG.hpp"
 #include "util/Paths.hpp"
 #include "util/Platform.hpp"
 

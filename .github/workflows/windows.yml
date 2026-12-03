@@ -29,7 +29,35 @@ jobs:
         run: cmake --preset windows-msvc
 
       - name: Build
-        run: cmake --build --preset windows-msvc --target openTrainSim ots_check
+        run: cmake --build --preset windows-msvc --target openTrainSim ots_check ots_osm_import
+
+      # 선로 그래프 회귀 기록: 같은 입력을 두 번 기록해 다르면 실패 (docs/railway-world-architecture-spec.md A0).
+      # bash(-e): 명령 하나라도 실패하면 단계가 실패합니다 (pwsh는 마지막 명령의 종료 코드만 봅니다).
+      - name: Track graph regression
+        shell: bash
+        run: |
+          build-windows/ots_check.exe --graph examples/routes/GraphTest.route.json examples/trains/test-emu 14 graph-record.txt
+          build-windows/ots_check.exe --turnouts examples/routes/GraphTest.route.json examples/trains/test-emu
+          build-windows/ots_check.exe --rail-selftest
+          build-windows/ots_check.exe --net-selftest
+          build-windows/ots_check.exe --content-selftest
+          build-windows/ots_check.exe --geometry-selftest
+          build-windows/ots_check.exe --macro examples/world/ExampleMacro examples/world/ExampleMacroEast
+          build-windows/ots_check.exe --pack examples/world/ExampleMacro example-macro.otspkg
+          build-windows/ots_check.exe --macro example-macro.otspkg examples/world/ExampleMacroEast
+          # OSM 가져오기: 저장소의 견본과 같은 결과가 나와야 함 (이름·UUID는 견본의 provenance.json에서 재사용)
+          build-windows/ots_osm_import.exe examples/routes/gyeongbu-byeongjeom-seoul/osm.json --out osm-import --previous examples/world/GyeongbuOSM --country kr --ns osm --package gyeongbu_osm
+          diff -r --strip-trailing-cr examples/world/GyeongbuOSM osm-import
+          build-windows/ots_check.exe --macro examples/world/GyeongbuOSM
+          # 측량 노선의 역이 지형 기준점으로 옮긴 지도 위치에서 OSM 시설과 맞아야 함 (A7)
+          build-windows/ots_check.exe --georef examples/routes/gyeongbu-byeongjeom-seoul/gyeongbu-byeongjeom-seoul.route.json examples/routes/gyeongbu-byeongjeom-seoul/gyeongbu-byeongjeom-seoul.terrain.json examples/world/GyeongbuOSM
+          # 세계 컴파일 (C1–C5): §16 시험, 예제 세계 + 캐시 왕복, 두 번째는 캐시에서 읽음
+          build-windows/ots_check.exe --world-selftest
+          build-windows/ots_check.exe --compile examples/world/ExampleWorld.world.json --cache world-cache --schematic board.svg --ref zz.example.line.main/main
+          build-windows/ots_check.exe --compile examples/world/ExampleWorld.world.json --cache world-cache
+          build-windows/ots_check.exe --compile examples/world/ExampleWorld.world.json --select zz.example.station.bravo=zz.example.package.detail_alt --path "zz.example.station.alpha:edge.e2@100" "zz.example.station.bravo:edge.e4@100" --signalling ats
+          build-windows/ots_check.exe --world-route examples/world/ExampleWorld.world.json world-route.route.json
+          build-windows/ots_check.exe examples/world/ExampleWorld.world.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -37,5 +65,6 @@ jobs:
           path: |
             build-windows/openTrainSim.exe
             build-windows/ots_check.exe
+            build-windows/ots_osm_import.exe
             build-windows/*.dll
             build-windows/shaders/

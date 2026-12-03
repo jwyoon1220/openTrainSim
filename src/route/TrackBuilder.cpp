@@ -1,0 +1,607 @@
+#include "route/TrackBuilder.hpp"
+
+#include "bve/Route.hpp"
+#include "route/MeshMaker.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <functional>
+
+namespace ots::track {
+
+// ---------------------------------------------------------------- block keys / registry
+
+double Catenary::zig(double s) const {
+    const double n = std::floor(s / span), phase = s / span - n;
+    return ((long long)n % 2 == 0 ? 1.0 : -1.0) * stagger * (1.0 - 2.0 * phase);
+}
+
+std::string BlockSpec::key(bool withCatenary) const {
+    bool local = fittings.empty();
+    for (const Strand& s : strands) local = local && !s.path && s.s0 <= start && s.s1 >= start + length;
+    std::string k = std::format("trk{:.3f}_{:.7f}_{:.5f}_{:.4f}_{:.4f}_{:.4f}_{:.4f}_{:.7f}_{:.7f}_{:.4f}_{:d}", length, this->k, pitch, cant0,
+                                cant1, slack0, slack1, k0, k1, gauge, ground);
+    for (const Strand& s : strands) k += std::format("_{:.3f}", s.offset);
+    for (const RailGap& g : gaps) k += std::format("|gap{:.3f},{},{:.3f},{:.3f}", g.offset, g.side, g.s0, g.s1);
+    if (withCatenary && catenary.on)
+        k += std::format("|ocs{:.2f},{:.2f},{:.1f},{:.2f},{:.1f}", catenary.height, catenary.system, catenary.span, catenary.stagger,
+                         std::fmod(start, 2.0 * catenary.span)); // the zigzag repeats every two spans
+    if (!local) { // turnouts, track ends: this block only
+        k += std::format("@{:.3f}", start);
+        for (const Strand& s : strands) k += std::format("|{:.3f},{:.3f},{}", s.s0, s.s1, static_cast<const void*>(s.path.get()));
+    }
+    return k;
+}
+
+ObjectId Registry::get(const BlockSpec& spec) {
+    const std::string key = spec.key();
+    if (auto it = ids_.find(key); it != ids_.end()) return it->second;
+    auto shared = std::make_shared<const BlockSpec>(spec);
+    const ObjectId full = lib_.addProcedural(key, [shared] { return buildBlock(*shared, Detail::Full); });
+    // stones and the mid LOD carry no wires: shared by every catenary phase
+    const std::string bare = spec.key(false);
+    auto [it, added] = shared_.try_emplace(bare);
+    if (added)
+        it->second = {lib_.addProcedural(bare + "-stones", [shared] { return buildBlock(*shared, Detail::Stones); }),
+                      lib_.addProcedural(bare + "-lod1", [shared] { return buildBlock(*shared, Detail::Simple); })};
+    const auto [stones, simple] = it->second;
+    lib_[full].detail = stones;
+    lib_[full].detailDistance = kBallastDetailDistance;
+    lib_[full].lod = simple;
+    lib_[full].lodDistance = kTrackLODDistance;
+    ids_.emplace(key, full);
+    return full;
+}
+
+// ---------------------------------------------------------------- block mesh
+
+namespace {
+
+// KS 60 kg rail cross-section (right half, x from the rail centre line, y from the rail top), metres.
+constexpr std::array<glm::vec2, 14> kRailHalfProfile{{
+    {0.0f, 0.0f}, {0.020f, -0.001f}, {0.029f, -0.005f}, {0.0325f, -0.013f}, {0.0335f, -0.037f}, {0.031f, -0.047f},
+    {0.010f, -0.053f}, {0.0085f, -0.062f}, {0.0085f, -0.128f}, {0.012f, -0.140f}, {0.058f, -0.158f},
+    {0.0725f, -0.162f}, {0.0725f, -0.174f}, {0.0f, -0.174f},
+}};
+// The closed outline, clockwise seen from behind (+z): top centre → right → bottom → left.
+std::vector<glm::vec2> railRing(bool detailed) {
+    if (!detailed) return {{-0.0325f, 0.0f}, {0.0325f, 0.0f}, {0.0325f, -0.05f}, {0.0725f, -0.174f}, {-0.0725f, -0.174f}, {-0.0325f, -0.05f}};
+    std::vector<glm::vec2> ring(kRailHalfProfile.begin(), kRailHalfProfile.end());
+    for (int i = int(kRailHalfProfile.size()) - 2; i >= 1; --i) ring.push_back({-kRailHalfProfile[std::size_t(i)].x, kRailHalfProfile[std::size_t(i)].y});
+    return ring;
+}
+
+constexpr f32 kRailBase = -0.174f, kPad = 0.008f;
+constexpr f32 kSleeperTop = kRailBase - kPad, kSleeperH = 0.20f;
+constexpr f32 kBedTop = kSleeperTop - 0.13f;   // ballast surface in the cribs
+constexpr f32 kRailCentre = 0.0325f;            // gauge face → rail centre line
+constexpr double kRailSpan = 1.5;               // rail centre distance used for cant (m)
+constexpr double kSleeperPitch = 0.6, kSleeperFirst = 0.3;
+constexpr double kClusterGap = 3.2;             // tracks closer than this share long sleepers (turnouts)
+
+struct Frame {
+    glm::dvec3 c, side, fwd;
+    [[nodiscard]] glm::vec3 at(double x, double y, double z = 0.0) const { return glm::vec3(c + side * x + glm::dvec3(0.0, y, 0.0) + fwd * z); }
+};
+
+class BlockBuilder {
+public:
+    BlockBuilder(const BlockSpec& b, Detail detail) : b_(b), detail_(detail) {
+        const bool tight = !b.fittings.empty() || b.cant0 != b.cant1 || b.slack0 != b.slack1 ||
+                           std::ranges::any_of(b.strands, [&](const Strand& s) { return s.connecting() || s.s0 > b.start || s.s1 < b.start + b.length; });
+        double step = b.length;
+        if (std::ranges::any_of(b.strands, [](const Strand& s) { return s.path && !s.connecting(); })) step = std::min(step, 5.0); // surveyed offsets
+        if (std::abs(b.k) > 1e-9) step = std::min(step, std::sqrt(0.04 / std::abs(b.k))); // chord sagitta ≤ 5 mm
+        if (tight) step = std::min(step, 1.0);
+        const int n = std::max(1, int(std::ceil(b.length / step)));
+        for (int i = 0; i <= n; ++i) samples_.push_back(b.length * i / n);
+        const bool withGround = b.ground;
+        shoulder_ = withGround ? 1.75 : 1.55, toe_ = withGround ? 3.0 : 1.98, toeY_ = withGround ? -0.80 : -0.55;
+    }
+
+    StaticMesh build() {
+        if (detail_ == Detail::Stones) {
+            stones();
+        } else {
+            bed();
+            if (detail_ == Detail::Full) sleepers();
+            for (const Strand& s : b_.strands) rails(s);
+            if (detail_ == Detail::Full) fittings(), wires();
+        }
+        return m_.take();
+    }
+
+private:
+    const BlockSpec& b_;
+    Detail detail_;
+    MeshMaker m_;
+    std::vector<double> samples_;
+    double shoulder_ = 1.75, toe_ = 3.0, toeY_ = -0.8;
+
+    [[nodiscard]] double t(double d) const { return std::clamp(d / b_.length, 0.0, 1.0); }
+    [[nodiscard]] double kAt(double d) const { return b_.k0 + (b_.k1 - b_.k0) * t(d); }
+    [[nodiscard]] double cantAt(double d) const { return b_.cant0 + (b_.cant1 - b_.cant0) * t(d); }
+    [[nodiscard]] double slackAt(double d) const { return b_.slack0 + (b_.slack1 - b_.slack0) * t(d); }
+
+    [[nodiscard]] Frame frame(double d) const {
+        const double u = d / std::sqrt(1.0 + b_.pitch * b_.pitch), th = b_.k * u;
+        Frame f;
+        const double x = std::abs(b_.k) > 1e-12 ? (1.0 - std::cos(th)) / b_.k : 0.0;
+        const double z = std::abs(b_.k) > 1e-12 ? std::sin(th) / b_.k : u;
+        f.c = {x, u * b_.pitch, z};
+        f.side = {std::cos(th), 0.0, -std::sin(th)};
+        f.fwd = {std::sin(th), 0.0, std::cos(th)};
+        return f;
+    }
+
+    // Centre line of a strand at d (block-local), with curve spacing widening for parallel tracks.
+    [[nodiscard]] double offset(const Strand& s, double d) const {
+        if (s.path) return s.path->offsetAt(b_.start + d);
+        if (s.offset == 0.0) return 0.0;
+        const double k = kAt(d);
+        if (std::abs(k) < 1e-9) return s.offset;
+        return s.offset + (s.offset > 0.0 ? 1.0 : -1.0) * curveSpacingWidening(1.0 / k, cantAt(d), slackAt(d), (s.offset > 0.0) == (k > 0.0));
+    }
+    [[nodiscard]] bool active(const Strand& s, double d) const { return s.covers(b_.start + d); }
+    // Cant: the track rolls about its centre line, the outer rail rises.
+    [[nodiscard]] double lift(const Strand& s, double x, double xc, double d) const { return s.connecting() ? 0.0 : -(x - xc) * cantAt(d) / kRailSpan; }
+
+    // Lateral extent of all tracks at d (false: none).
+    bool extent(double d, double& lo, double& hi) const {
+        lo = 1e9, hi = -1e9;
+        for (const Strand& s : b_.strands)
+            if (active(s, d)) {
+                const double o = offset(s, d);
+                lo = std::min(lo, o), hi = std::max(hi, o);
+            }
+        return lo <= hi;
+    }
+
+    // Groups of tracks standing together (a gap above kClusterApart starts a new group, e.g.
+    // the platform tracks of a big station): the lateral extent of each, left to right.
+    static constexpr double kClusterApart = 12.0;
+    [[nodiscard]] std::vector<std::pair<double, double>> clusters(double d) const {
+        std::vector<double> o;
+        for (const Strand& s : b_.strands)
+            if (active(s, d)) o.push_back(offset(s, d));
+        std::ranges::sort(o);
+        std::vector<std::pair<double, double>> out;
+        for (const double v : o) {
+            if (out.empty() || v - out.back().second > kClusterApart) out.emplace_back(v, v);
+            else out.back().second = v;
+        }
+        return out;
+    }
+
+    // Sweeps a cross-section (traversed left to right over its top) between two sample positions.
+    void sweep(SubMesh& part, const Frame& f0, const Frame& f1, std::initializer_list<glm::dvec2> a, std::initializer_list<glm::dvec2> c) {
+        auto i = a.begin(), j = c.begin();
+        for (; i + 1 != a.end(); ++i, ++j) m_.quad(part, f0.at(i->x, i->y), f1.at(j->x, j->y), f1.at((j + 1)->x, (j + 1)->y), f0.at((i + 1)->x, (i + 1)->y));
+    }
+
+    void bed() {
+        SubMesh& bedPart = m_.part(rgb(112, 107, 100));
+        SubMesh& ground = m_.part(rgb(96, 120, 70));
+        for (std::size_t i = 0; i + 1 < samples_.size(); ++i) {
+            auto c0 = clusters(samples_[i]), c1 = clusters(samples_[i + 1]);
+            if (c0.empty() || c1.empty()) continue;
+            if (c0.size() != c1.size()) { // groups merge or split between the samples: one bed across
+                c0 = {{c0.front().first, c0.back().second}};
+                c1 = {{c1.front().first, c1.back().second}};
+            }
+            const Frame f0 = frame(samples_[i]), f1 = frame(samples_[i + 1]);
+            const double sb = kBedTop, ty = toeY_;
+            for (std::size_t k = 0; k < c0.size(); ++k) {
+                const double lo0 = c0[k].first, hi0 = c0[k].second, lo1 = c1[k].first, hi1 = c1[k].second;
+                sweep(bedPart, f0, f1, {{lo0 - toe_, ty}, {lo0 - shoulder_, sb}, {hi0 + shoulder_, sb}, {hi0 + toe_, ty}},
+                      {{lo1 - toe_, ty}, {lo1 - shoulder_, sb}, {hi1 + shoulder_, sb}, {hi1 + toe_, ty}});
+            }
+            if (!b_.ground) continue;
+            // ground to the horizon (and between the groups); blocks overlap by 1 m to hide seams
+            const Frame g0 = i == 0 ? frame(-1.0) : f0, g1 = i + 2 == samples_.size() ? frame(b_.length + 1.0) : f1;
+            sweep(ground, g0, g1, {{c0.front().first - toe_ - 3000.0, ty - 0.01}, {c0.front().first - toe_, ty}},
+                  {{c1.front().first - toe_ - 3000.0, ty - 0.01}, {c1.front().first - toe_, ty}});
+            sweep(ground, g0, g1, {{c0.back().second + toe_, ty}, {c0.back().second + toe_ + 3000.0, ty - 0.01}},
+                  {{c1.back().second + toe_, ty}, {c1.back().second + toe_ + 3000.0, ty - 0.01}});
+            for (std::size_t k = 0; k + 1 < c0.size(); ++k)
+                sweep(ground, g0, g1, {{c0[k].second + toe_, ty}, {c0[k + 1].first - toe_, ty}}, {{c1[k].second + toe_, ty}, {c1[k + 1].first - toe_, ty}});
+        }
+    }
+
+    // Both rails of a strand, swept along the samples where it exists.
+    void rails(const Strand& s) {
+        std::vector<double> ds;
+        for (double d : samples_)
+            if (active(s, d)) ds.push_back(d);
+        const double a = std::max(0.0, s.s0 - b_.start), e = std::min(b_.length, s.s1 - b_.start);
+        if (a > 0.0 && a < b_.length) ds.insert(ds.begin(), a);
+        if (e > 0.0 && e < b_.length) ds.push_back(e);
+        // cut exactly where a switch blade ends, so the fixed rail meets the blade's heel
+        auto cut = [&](double sAbs) {
+            const double d = sAbs - b_.start;
+            if (d > a && d < e) ds.push_back(d);
+        };
+        if (s.connecting()) cut(s.path->s0 + s.path->bladeStart), cut(s.path->s1() - s.path->bladeEnd);
+        for (const BlockSpec::RailGap& g : b_.gaps) cut(g.s0), cut(g.s1);
+        std::ranges::sort(ds);
+        ds.erase(std::unique(ds.begin(), ds.end(), [](double x, double y) { return y - x < 1e-4; }), ds.end());
+        if (ds.size() < 2) return;
+        const bool detailed = detail_ == Detail::Full;
+        const std::vector<glm::vec2> ring = railRing(detailed);
+        SubMesh& head = m_.part(rgb(196, 198, 202));
+        SubMesh& sideP = m_.part(rgb(122, 104, 92));
+        SubMesh& rust = m_.part(rgb(88, 62, 46));
+        const double half = 0.5 * b_.gauge + kRailCentre;
+        for (const int lr : {-1, 1}) {
+            // gauge widening: the inner rail of a curve moves inwards
+            auto railX = [&](double d) {
+                const double o = offset(s, d), k = kAt(d);
+                double x = o + lr * half;
+                if (!s.connecting() && ((lr > 0 && k > 0.0) || (lr < 0 && k < 0.0))) x += lr * slackAt(d);
+                return std::pair{x, o};
+            };
+            for (std::size_t i = 0; i + 1 < ds.size(); ++i) {
+                // the curved switch blade near a toe is an animated part (switch objects)
+                const double mid = b_.start + 0.5 * (ds[i] + ds[i + 1]);
+                if (s.connecting()) {
+                    const double sg = s.path->to > s.path->from ? 1.0 : -1.0;
+                    if ((lr == -sg && mid - s.path->s0 < s.path->bladeStart) || (lr == sg && s.path->s1() - mid < s.path->bladeEnd)) continue;
+                } else if (std::ranges::any_of(b_.gaps, [&](const BlockSpec::RailGap& g) {
+                               return g.side == lr && std::abs(g.offset - s.offset) < 1e-3 && mid > g.s0 && mid < g.s1;
+                           })) {
+                    continue;
+                }
+                const Frame f0 = frame(ds[i]), f1 = frame(ds[i + 1]);
+                const auto [x0, o0] = railX(ds[i]);
+                const auto [x1, o1] = railX(ds[i + 1]);
+                for (std::size_t r = 0; r < ring.size(); ++r) {
+                    const glm::vec2 p = ring[r], q = ring[(r + 1) % ring.size()];
+                    const bool top = p.y > -0.006f && q.y > -0.006f;
+                    SubMesh& part = top ? head : (p.y > -0.05f && q.y > -0.05f) ? sideP : rust;
+                    auto at = [&](const Frame& f, double x, double o, double d, glm::vec2 c) { return f.at(x + c.x, c.y + lift(s, x + c.x, o, d)); };
+                    m_.quad(part, at(f0, x0, o0, ds[i], p), at(f1, x1, o1, ds[i + 1], p), at(f1, x1, o1, ds[i + 1], q), at(f0, x0, o0, ds[i], q));
+                }
+            }
+        }
+    }
+
+    // An oriented box in the frame at d: x / y / z ranges in the frame's axes, y lifted by `lift`.
+    void obox(SubMesh& part, const Frame& f, double x0, double x1, double y0, double y1, double z0, double z1, auto&& liftFn) {
+        auto P = [&](double x, double y, double z) { return f.at(x, y + liftFn(x), z); };
+        m_.box8(part, {{P(x0, y0, z0), P(x1, y0, z0), P(x1, y1, z0), P(x0, y1, z0), P(x0, y0, z1), P(x1, y0, z1), P(x1, y1, z1), P(x0, y1, z1)}});
+    }
+
+    void sleepers() {
+        SubMesh& concrete = m_.part(rgb(176, 173, 165));
+        SubMesh& pad = m_.part(rgb(30, 30, 32));
+        SubMesh& shoulderP = m_.part(rgb(120, 118, 112));
+        SubMesh& clip = m_.part(rgb(46, 46, 48));
+        const double half = 0.5 * b_.gauge + kRailCentre;
+        const double first = std::ceil((b_.start - kSleeperFirst) / kSleeperPitch) * kSleeperPitch + kSleeperFirst;
+        for (double s = first; s < b_.start + b_.length; s += kSleeperPitch) {
+            const double d = s - b_.start;
+            struct Track {
+                double o;
+                const Strand* s;
+            };
+            std::vector<Track> at;
+            for (const Strand& st : b_.strands)
+                if (active(st, d)) at.push_back({offset(st, d), &st});
+            if (at.empty()) continue;
+            std::ranges::sort(at, {}, &Track::o);
+            const Frame f = frame(d);
+            for (std::size_t i = 0; i < at.size();) {
+                std::size_t j = i + 1;
+                while (j < at.size() && at[j].o - at[j - 1].o < kClusterGap) ++j;
+                const bool single = j == i + 1 && !at[i].s->connecting();
+                if (single) { // KS concrete sleeper: trapezoidal section, waisted between the rails
+                    const Strand& st = *at[i].s;
+                    const double o = at[i].o;
+                    const double xs[4] = {o - 1.25, o - 0.35, o + 0.35, o + 1.25};
+                    const double topY[4] = {kSleeperTop, kSleeperTop - 0.03, kSleeperTop - 0.03, kSleeperTop};
+                    const double bot[4] = {0.14, 0.12, 0.12, 0.14}, topW = 0.085, yb = kSleeperTop - kSleeperH;
+                    auto P = [&](double x, double y, double z) { return f.at(x, y + lift(st, x, o, d), z); };
+                    for (int k = 0; k < 3; ++k) {
+                        const glm::vec3 t0l = P(xs[k], topY[k], -topW), t0r = P(xs[k], topY[k], topW);
+                        const glm::vec3 t1l = P(xs[k + 1], topY[k + 1], -topW), t1r = P(xs[k + 1], topY[k + 1], topW);
+                        const glm::vec3 b0l = P(xs[k], yb, -bot[k]), b0r = P(xs[k], yb, bot[k]);
+                        const glm::vec3 b1l = P(xs[k + 1], yb, -bot[k + 1]), b1r = P(xs[k + 1], yb, bot[k + 1]);
+                        m_.quad(concrete, t0l, t0r, t1r, t1l);
+                        m_.quad(concrete, b0l, t0l, t1l, b1l);
+                        m_.quad(concrete, t0r, b0r, b1r, t1r);
+                        if (k == 0) m_.quad(concrete, b0l, b0r, t0r, t0l);
+                        if (k == 2) m_.quad(concrete, b1r, b1l, t1l, t1r);
+                    }
+                } else { // turnout bearer: one long sleeper under every track of the cluster
+                    obox(concrete, f, at[i].o - 1.3, at[j - 1].o + 1.3, kSleeperTop - kSleeperH, kSleeperTop, -0.13, 0.13, [](double) { return 0.0; });
+                }
+                // fastenings: pad, two shoulders and two clips per rail
+                for (std::size_t k = i; k < j; ++k) {
+                    const Strand& st = *at[k].s;
+                    const double o = at[k].o;
+                    auto L = [&](double x) { return lift(st, x, o, d); };
+                    for (const int lr : {-1, 1}) {
+                        const double rx = o + lr * half;
+                        obox(pad, f, rx - 0.09, rx + 0.09, kSleeperTop, kRailBase, -0.09, 0.09, L);
+                        for (const double sg : {-1.0, 1.0}) {
+                            const double x = rx + sg * 0.095, xi = rx + sg * 0.072;
+                            obox(shoulderP, f, x - 0.018, x + 0.018, kSleeperTop, kSleeperTop + 0.05, -0.035, 0.035, L);
+                            obox(clip, f, std::min(xi, x) - 0.008, std::max(xi, x) + 0.008, kRailBase + 0.004, kRailBase + 0.026, -0.012, 0.012, L);
+                        }
+                    }
+                }
+                i = j;
+            }
+        }
+    }
+
+    void fittings() {
+        SubMesh& steel = m_.part(rgb(150, 148, 144));
+        SubMesh& dark = m_.part(rgb(60, 62, 66));
+        SubMesh& yellow = m_.part(rgb(200, 170, 40));
+        const double half = 0.5 * b_.gauge;
+        auto none = [](double) { return 0.0; };
+        for (const Fitting& ft : b_.fittings) {
+            const double d = ft.s - b_.start;
+            const Frame f = frame(d);
+            const double sd = ft.side, dir = ft.dir;
+            if (ft.kind == Fitting::Kind::Switch) {
+                // point machine beside the toe, drive rod across to the switch rails
+                const double mx = ft.main - sd * (half + 0.95);
+                obox(dark, f, mx - 0.3, mx + 0.3, kBedTop, kBedTop + 0.35, dir * 0.4 - 0.6, dir * 0.4 + 0.6, none);
+                obox(yellow, f, mx - 0.31, mx + 0.31, kBedTop + 0.35, kBedTop + 0.37, dir * 0.4 - 0.2, dir * 0.4 + 0.2, none);
+                obox(steel, f, std::min(mx, ft.main + sd * half) - 0.02, std::max(mx, ft.main + sd * half) + 0.02, kRailBase + 0.01, kRailBase + 0.05,
+                     dir * 0.4 - 0.02, dir * 0.4 + 0.02, none);
+            } else {
+                // cast crossing nose between the crossing rails (a movable nose is animated), check rails opposite
+                if (!ft.movable) obox(steel, f, ft.x - 0.11, ft.x + 0.11, kRailBase, -0.006, std::min(-dir * 0.5, dir * 3.5), std::max(-dir * 0.5, dir * 3.5), none);
+                const double z0 = std::min(dir * -1.5, dir * 4.5), z1 = std::max(dir * -1.5, dir * 4.5);
+                const double g1 = ft.main - sd * (half - 0.075);
+                obox(steel, f, g1 - 0.03, g1 + 0.03, kRailBase + 0.01, -0.02, z0, z1, none);
+                if (ft.path) {
+                    const double g2 = ft.path->offsetAt(ft.s + dir * 1.5) + sd * (half - 0.075);
+                    obox(steel, f, g2 - 0.03, g2 + 0.03, kRailBase + 0.01, -0.02, z0, z1, none);
+                }
+            }
+        }
+    }
+
+    // Contact wire (zigzag) and messenger (sagging between masts) over every track, droppers
+    // every 5 m.
+    void wires() {
+        const Catenary& c = b_.catenary;
+        if (!c.on) return;
+        SubMesh& contact = m_.part(rgb(150, 105, 62));
+        SubMesh& messenger = m_.part(rgb(92, 92, 95));
+        auto messengerY = [&](double s) {
+            const double phase = s / c.span - std::floor(s / c.span), q = 2.0 * phase - 1.0;
+            return c.height + c.system * (0.3 + 0.7 * q * q);
+        };
+        auto wireSeg = [&](SubMesh& part, const Frame& f0, const Frame& f1, double x0, double y0, double x1, double y1, double r) {
+            const glm::dvec2 ring[4] = {{-r, r}, {r, r}, {r, -r}, {-r, -r}};
+            for (int k = 0; k < 4; ++k) {
+                const glm::dvec2 p = ring[k], q = ring[(k + 1) % 4];
+                m_.quad(part, f0.at(x0 + p.x, y0 + p.y), f1.at(x1 + p.x, y1 + p.y), f1.at(x1 + q.x, y1 + q.y), f0.at(x0 + q.x, y0 + q.y));
+            }
+        };
+        for (const Strand& st : b_.strands) {
+            const double a = std::max(0.0, st.s0 - b_.start), e = std::min(b_.length, st.s1 - b_.start);
+            if (e - a < 0.1) continue;
+            const int n = std::max(1, int(std::ceil((e - a) / 2.5)));
+            for (int i = 0; i < n; ++i) {
+                const double d0 = a + (e - a) * i / n, d1 = a + (e - a) * (i + 1) / n;
+                const Frame f0 = frame(d0), f1 = frame(d1);
+                const double x0 = offset(st, d0) + c.zig(b_.start + d0), x1 = offset(st, d1) + c.zig(b_.start + d1);
+                wireSeg(contact, f0, f1, x0, c.height, x1, c.height, 0.012);
+                wireSeg(messenger, f0, f1, x0, messengerY(b_.start + d0), x1, messengerY(b_.start + d1), 0.01);
+            }
+            const double first = std::ceil((b_.start + a) / 5.0) * 5.0;
+            for (double s = first; s < b_.start + e; s += 5.0) {
+                const double ph = s / c.span - std::floor(s / c.span);
+                if (ph < 0.04 || ph > 0.96) continue; // no dropper at the mast
+                const Frame f = frame(s - b_.start);
+                const double x = offset(st, s - b_.start) + c.zig(s);
+                m_.rod(messenger, f.at(x, c.height), f.at(x, messengerY(s)), 0.006f, 4);
+            }
+        }
+    }
+
+    // Loose ballast stones on the bed (near detail, no shadow).
+    void stones() {
+        const std::array<u32, 5> colors{rgb(138, 134, 126), rgb(118, 114, 108), rgb(156, 150, 140), rgb(104, 100, 96), rgb(128, 120, 110)};
+        std::array<SubMesh*, 5> parts{};
+        for (std::size_t k = 0; k < parts.size(); ++k) parts[k] = &m_.part(colors[k]);
+        Rng rng{0x5EEDBA11A57ull ^ std::hash<std::string>{}(b_.key())};
+        const double half = 0.5 * b_.gauge;
+        double area = 0.0;
+        for (std::size_t i = 0; i + 1 < samples_.size(); ++i)
+            for (const auto& [lo, hi] : clusters(0.5 * (samples_[i] + samples_[i + 1]))) area += (hi - lo + 2.0 * toe_) * (samples_[i + 1] - samples_[i]);
+        const int count = int(area * 60.0);
+        for (int n = 0; n < count; ++n) {
+            const double d = rng.range(0.0f, f32(b_.length));
+            const auto groups = clusters(d);
+            if (groups.empty()) continue;
+            double total = 0.0;
+            for (const auto& [a, e] : groups) total += e - a + 2.0 * toe_;
+            double pick = rng.uni() * total, lo = groups.front().first, hi = groups.front().second;
+            for (const auto& [a, e] : groups) {
+                if (pick < e - a + 2.0 * toe_) {
+                    lo = a, hi = e;
+                    break;
+                }
+                pick -= e - a + 2.0 * toe_;
+            }
+            const double x = rng.range(f32(lo - toe_), f32(hi + toe_));
+            const f32 r = rng.range(0.028f, 0.05f);
+            double y = kBedTop;
+            if (x < lo - shoulder_) y += (toeY_ - kBedTop) * (lo - shoulder_ - x) / (toe_ - shoulder_);
+            if (x > hi + shoulder_) y += (toeY_ - kBedTop) * (x - hi - shoulder_) / (toe_ - shoulder_);
+            y += r * rng.range(0.0f, 0.5f);
+            // not inside a sleeper
+            if (y + r > kSleeperTop - kSleeperH && x > lo - 1.3 && x < hi + 1.3) {
+                const double ds = std::fmod(b_.start + d - kSleeperFirst + 6000.0, kSleeperPitch);
+                if (std::min(ds, kSleeperPitch - ds) < 0.15) continue;
+            }
+            const Frame f = frame(d);
+            SubMesh& p = *parts[rng.next() % parts.size()];
+            const f32 yaw = rng.range(0.0f, 6.2831853f), cy = std::cos(yaw), sy = std::sin(yaw);
+            glm::vec3 v[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+            for (glm::vec3& q : v) {
+                q *= r * rng.range(0.7f, 1.3f);
+                q.y *= 0.6f;
+                q += glm::vec3(rng.range(-0.25f, 0.25f), rng.range(-0.15f, 0.15f), rng.range(-0.25f, 0.25f)) * r;
+                q = f.at(x + q.x * cy - q.z * sy, y + q.y, q.x * sy + q.z * cy);
+            }
+            // shared vertices with radial normals: 6 vertices a stone (the bed holds tens of thousands)
+            const glm::vec3 centre = 0.5f * (v[0] + v[1]);
+            const u32 base = u32(p.vertices.size());
+            for (const glm::vec3& q : v) {
+                const glm::vec3 n = q - centre;
+                p.vertices.push_back({q, glm::length(n) > 1e-9f ? glm::normalize(n) : glm::vec3(0, 1, 0), glm::vec2(0.0f)});
+            }
+            for (const u32 t : {0u, 2u, 4u, 4u, 2u, 1u, 1u, 2u, 5u, 5u, 2u, 0u, 4u, 3u, 0u, 1u, 3u, 4u, 5u, 3u, 1u, 0u, 3u, 5u}) p.indices.push_back(base + t);
+        }
+        (void)half;
+    }
+};
+
+} // namespace
+
+StaticMesh buildBlock(const BlockSpec& spec, Detail detail) { return BlockBuilder(spec, detail).build(); }
+
+// ---------------------------------------------------------------- switch blades
+
+namespace {
+
+constexpr double kBladeInset = 0.068; // closed: the blade centre lies this far inside the stock rail's gauge face
+
+// One blade (curved: follows the diverging rail; straight: follows the through rail) at throw t,
+// its vertices relative to `origin` (frame of the toe).
+void addBlade(MeshMaker& m, const Fitting& f, double gauge, bool curvedBlade, double t, double throwGap, glm::vec3 origin) {
+    const double L = f.dir > 0 ? f.path->bladeStart : f.path->bladeEnd;
+    const double h = 0.5 * gauge + kRailCentre, sd = f.side;
+    const std::vector<glm::vec2> ring = railRing(false);
+    SubMesh& head = m.part(rgb(196, 198, 202));
+    SubMesh& sideP = m.part(rgb(122, 104, 92));
+    SubMesh& rust = m.part(rgb(88, 62, 46));
+    // centre line x(u) at u = d / L (0 toe, 1 heel)
+    auto x = [&](double u) {
+        if (curvedBlade) { // follows the diverging rail; open (throw 0) it stands clear of its stock rail
+            const double rail = f.path->offsetAt(f.s + f.dir * u * L) - f.main - sd * h;
+            return rail + sd * (1.0 - u) * (kBladeInset + throwGap * (1.0 - t));
+        }
+        return sd * h - sd * (1.0 - u) * (kBladeInset + throwGap * t);
+    };
+    constexpr int kSteps = 16;
+    for (int i = 0; i < kSteps; ++i) {
+        const double u0 = double(i) / kSteps, u1 = double(i + 1) / kSteps;
+        // planed down at the toe: narrow and low, the full rail at the heel
+        auto P = [&](double u, glm::vec2 c) {
+            const double w = 0.35 + 0.65 * u, hgt = 0.8 + 0.2 * u;
+            return glm::vec3(f32(x(u) + c.x * w), f32(c.y * hgt), f32(f.dir * u * L)) - origin;
+        };
+        for (std::size_t r = 0; r < ring.size(); ++r) {
+            const glm::vec2 p = ring[r], q = ring[(r + 1) % ring.size()];
+            SubMesh& part = (p.y > -0.006f && q.y > -0.006f) ? head : (p.y > -0.05f && q.y > -0.05f) ? sideP : rust;
+            if (f.dir > 0) m.quad(part, P(u0, p), P(u1, p), P(u1, q), P(u0, q));
+            else m.quad(part, P(u0, q), P(u1, q), P(u1, p), P(u0, p)); // mirrored along z: keep the faces outward
+        }
+    }
+}
+
+// Heel of a blade (centre of the rail head there) in the frame of the toe.
+glm::vec3 bladeHeel(const Fitting& f, double gauge, bool curvedBlade) {
+    const double L = f.dir > 0 ? f.path->bladeStart : f.path->bladeEnd;
+    const double h = 0.5 * gauge + kRailCentre;
+    const double x = curvedBlade ? f.path->offsetAt(f.s + f.dir * L) - f.main - f.side * h : f.side * h;
+    return {f32(x), 0.0f, f32(f.dir * L)};
+}
+
+} // namespace
+
+StaticMesh buildSwitchBlades(const Fitting& f, double gauge, double t, double throwGap) {
+    MeshMaker m;
+    addBlade(m, f, gauge, true, t, throwGap, glm::vec3(0.0f));
+    addBlade(m, f, gauge, false, t, throwGap, glm::vec3(0.0f));
+    return m.take();
+}
+
+SwitchBlade buildSwitchBlade(const Fitting& f, double gauge, bool curvedBlade, double throwGap) {
+    SwitchBlade out;
+    out.pivot = bladeHeel(f, gauge, curvedBlade);
+    MeshMaker m;
+    addBlade(m, f, gauge, curvedBlade, curvedBlade ? 1.0 : 0.0, throwGap, out.pivot); // the closed pose, about the heel
+    out.mesh = m.take();
+    // opening swings the toe `throwGap` sideways: the toe lies −dir·L from the heel along z, and a
+    // turn φ about y moves a point at z by z·φ along x. The curved blade opens towards the
+    // diverging side, the straight one away from it.
+    const double L = f.dir > 0 ? f.path->bladeStart : f.path->bladeEnd;
+    out.openAngle = (curvedBlade ? -1.0 : 1.0) * f.side * f.dir * throwGap / L;
+    return out;
+}
+
+// ---------------------------------------------------------------- masts
+
+StaticMesh buildMast(const std::vector<double>& offsets, const Catenary& c, double s) {
+    MeshMaker m;
+    if (offsets.empty()) return m.take();
+    const u32 galv = rgb(140, 144, 146), pipe = rgb(165, 168, 170), insul = rgb(120, 70, 45), concrete = rgb(165, 162, 155);
+    const f32 H = f32(c.height), sys = f32(c.system), zig = f32(c.zig(s));
+    const f32 top = H + sys + 1.1f;
+    // H-section steel mast on a concrete foundation, flanges facing along the track
+    auto mast = [&](f32 x) {
+        m.box({x - 0.4f, -1.0f, -0.4f}, {x + 0.4f, -0.5f, 0.4f}, concrete);
+        m.box({x - 0.125f, -0.5f, -0.012f}, {x + 0.125f, top, 0.012f}, galv);  // web
+        for (const f32 z : {-0.125f, 0.113f}) m.box({x - 0.125f, -0.5f, z}, {x + 0.125f, top, z + 0.012f}, galv); // flanges
+        m.box({x - 0.14f, top, -0.14f}, {x + 0.14f, top + 0.02f, 0.14f}, galv);
+    };
+    // swivel cantilever: inclined tube, stay tube, registration arm, insulators at the mast
+    auto cantilever = [&](f32 xm, f32 xt, f32 hang) {
+        const f32 sg = xt > xm ? 1.0f : -1.0f, xw = xt + zig;
+        SubMesh& p = m.part(pipe);
+        const glm::vec3 low{xm + sg * 0.15f, H - 0.45f, 0.0f}, up{xm + sg * 0.15f, hang, 0.0f};
+        const glm::vec3 support{xw, H + sys, 0.0f};
+        m.rod(m.part(insul), low, low + glm::normalize(support - low) * 0.5f, 0.055f, 10);
+        m.rod(p, low + glm::normalize(support - low) * 0.5f, support + glm::vec3(sg * 0.3f, 0.06f, 0.0f), 0.03f, 8);
+        m.rod(m.part(insul), up, up + glm::normalize(support - up) * 0.45f, 0.05f, 10);
+        m.rod(p, up + glm::normalize(support - up) * 0.45f, support + glm::vec3(0.0f, 0.05f, 0.0f), 0.022f, 8);
+        // registration arm from the cantilever tube down to the contact wire
+        const glm::vec3 onTube = low + (support - low) * 0.78f;
+        m.rod(p, onTube, {xw, H + 0.02f, 0.0f}, 0.014f, 6);
+        m.rod(m.part(rgb(60, 60, 62)), {xw, H + sys - 0.02f, 0.0f}, {xw, H + sys + 0.06f, 0.0f}, 0.03f, 6); // messenger clamp
+    };
+    // the tracks standing together are carried together (a mast each side, a portal from three
+    // tracks on); groups far apart (the platform tracks of a big station) each get their own
+    std::vector<double> sorted(offsets);
+    std::ranges::sort(sorted);
+    std::vector<std::vector<double>> groups;
+    for (const double v : sorted) {
+        if (groups.empty() || v - groups.back().back() > 12.0) groups.push_back({v});
+        else groups.back().push_back(v);
+    }
+    for (const std::vector<double>& g : groups) {
+        const f32 xl = f32(g.front()) - 3.0f, xr = f32(g.back()) + 3.0f;
+        if (g.size() >= 3) { // portal: two masts and a beam, a drop tube over every track
+            mast(xl), mast(xr);
+            m.box({xl, top - 0.55f, -0.15f}, {xr, top - 0.25f, 0.15f}, galv);
+            for (const double o : g) {
+                const f32 x = f32(o);
+                m.rod(m.part(pipe), {x, top - 0.55f, 0.0f}, {x, H + sys + 0.5f, 0.0f}, 0.05f, 8);
+                cantilever(x - 0.4f, x, H + sys + 0.5f);
+            }
+        } else {
+            mast(xl);
+            cantilever(xl, f32(g.front()), H + sys + 0.6f);
+            if (g.size() == 2) {
+                mast(xr);
+                cantilever(xr, f32(g.back()), H + sys + 0.6f);
+            }
+        }
+    }
+    return m.take();
+}
+
+// ---------------------------------------------------------------- far chunk
+
+} // namespace ots::track

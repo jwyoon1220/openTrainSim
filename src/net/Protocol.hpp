@@ -1,0 +1,92 @@
+#pragma once
+// Multiplayer messages. Reliable messages go on the QUIC stream, train state and voice in
+// datagrams. Every message is [u16 type] followed by fields [u8 tag][u16 length][bytes]: a
+// reader skips tags it does not know, so newer peers can add fields without breaking older
+// ones; the protocol version and capability bits in Hello decide what both sides use.
+#include "net/TLS.hpp"
+#include "sim/World.hpp"
+
+#include <optional>
+#include <string>
+#include <variant>
+
+namespace ots::net {
+
+inline constexpr u16 kProtocolVersion = 2; // 2: SwitchMessage
+// capability bits (Hello / Welcome: the intersection is used)
+enum Capability : u32 {
+    kCapVoice = 1u << 0,      // Opus voice datagrams
+    kCapRadioText = 1u << 1,  // recognised radio phrases as text
+    kCapDispatcher = 1u << 2, // human dispatcher
+};
+inline constexpr u32 kCapsAll = kCapVoice | kCapRadioText | kCapDispatcher;
+
+enum class Role : u8 { Driver, Dispatcher, Spectator };
+
+struct Hello {
+    u16 protocol = kProtocolVersion;
+    u32 caps = kCapsAll;
+    u64 routeHash = 0, trainHash = 0; // content must match the server's
+    std::string name;
+    Role role = Role::Driver;
+    std::string trainFolder;
+    std::string password; // empty: open server
+};
+struct Welcome {
+    u32 playerId = 0;
+    u64 tick = 0;
+    u32 caps = 0;
+    double time = 0.0; // server clock (s since midnight)
+    u32 slot = 0;      // drivers already in: start that many train lengths behind the stop
+};
+struct Reject {
+    std::string reason;
+};
+struct PlayerInfo {
+    u32 id = 0;
+    std::string name;
+    Role role = Role::Driver;
+    std::string trainFolder;
+    bool left = false;
+};
+struct DispatchMessage {
+    u32 section = 0;
+    DispatchOrder order = DispatchOrder::None;
+    std::optional<double> speedLimit;
+    u64 tick = 0;
+};
+struct RadioText {
+    u32 from = 0, to = 0; // 0: dispatcher / everyone
+    u16 intent = 0;       // recognised intent id (radio procedures), 0: free text
+    std::string text;
+};
+// A switch thrown (route.network.switches index); the server relays it and keeps the state
+// for players joining later.
+struct SwitchMessage {
+    u32 index = 0;
+    bool reverse = false;
+};
+using Message = std::variant<Hello, Welcome, Reject, PlayerInfo, DispatchMessage, RadioText, SwitchMessage>;
+
+Bytes encode(const Message& m);
+std::optional<Message> decode(std::span<const u8> data);
+
+// datagrams: [u8 kind] ...
+enum class DatagramKind : u8 { TrainState = 1, Voice = 2 };
+Bytes encodeTrainState(u32 player, const RemoteTrainState& s);
+bool decodeTrainState(std::span<const u8> d, u32& player, RemoteTrainState& s);
+
+// Server-side plausibility check of a reported state against the previous one.
+struct StateCheck {
+    double maxSpeed = 140.0;        // m/s (≈ 500 km/h)
+    double maxAcceleration = 6.0;   // m/s², emergency braking included
+    double positionSlack = 5.0;     // m
+};
+[[nodiscard]] bool plausible(const RemoteTrainState& prev, const RemoteTrainState& next, const StateCheck& limits = {});
+
+// FNV-1a of a file tree's content (route / train compatibility).
+u64 contentHash(std::span<const u8> data, u64 seed = 1469598103934665603ull);
+// contentHash of a file (0: unreadable). The route file identifies the route.
+u64 fileHash(const std::filesystem::path& file);
+
+} // namespace ots::net

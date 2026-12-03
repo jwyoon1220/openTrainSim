@@ -1,7 +1,7 @@
 #ifndef OTS_COMMON_GLSL
 #define OTS_COMMON_GLSL
-// Mirrors src/render/GpuTypes.hpp (scalar layout).
-#include "phx/bindless.glsl"
+// Mirrors src/render/GPUTypes.hpp (scalar layout).
+#include "phx/Bindless.glsl"
 
 struct Vertex { vec3 pos; uint normal; vec2 uv; };
 struct Instance { vec4 row0; vec4 row1; vec4 row2; vec4 params; vec4 prev; };
@@ -48,6 +48,10 @@ const uint MAT_TEXTURED = 1u;
 const uint MAT_ALPHATEST = 2u;
 const uint MAT_BLEND = 4u;
 const uint MAT_ADDITIVE = 8u;
+
+// The Earth's curvature: a camera-relative position sinks by k·d² (k = Frame.lighting.z,
+// 0 = flat), d its horizontal distance (Renderer::curvatureDrop).
+vec3 curved(vec3 p, float k) { return vec3(p.x, p.y - k * dot(p.xz, p.xz), p.z); }
 
 vec3 octDecode(uint packed) {
     vec2 e = unpackSnorm2x16(packed);

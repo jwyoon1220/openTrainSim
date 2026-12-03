@@ -2,7 +2,7 @@
 
 #include "phx/core/Log.hpp"
 #include "sim/World.hpp"
-#include "util/Json.hpp"
+#include "util/JSON.hpp"
 #include "util/Paths.hpp"
 
 #include <algorithm>
@@ -41,16 +41,23 @@ double signalSpeed(const Route& route, int aspect) {
 } // namespace
 
 TrafficTrain::TrafficTrain(const TrainDef& def, const Route& route, TrafficOptions options)
-    : options_(std::move(options)), route_(route), train_(std::make_unique<TrainSim>(def, route)), progress_(route.stations.size()) {}
+    : options_(std::move(options)), route_(route), train_(std::make_unique<TrainSim>(def, route)), progress_(route.stations.size()),
+      dir_(options_.direction < 0 ? -1 : 1) {}
 
-double TrafficTrain::stopPosition(std::size_t station) const { return route_.stations[station].stopPosition(int(train_->cars.size())); }
+double TrafficTrain::stopPosition(std::size_t station) const {
+    // where the leading end stops: running up, the station's stop point; running down, the
+    // other end of the same stretch of platform (the train stands where an up train would)
+    const double up = route_.stations[station].stopPosition(int(train_->cars.size()));
+    return dir_ > 0 ? up : up - train_->length();
+}
 
 double TrafficTrain::schedule(double clock, std::optional<std::size_t> playerStation) {
     startStation_ = options_.station && *options_.station < route_.stations.size() ? options_.station : playerStation;
+    if (dir_ < 0 && !options_.station && !route_.stations.empty()) startStation_ = route_.stations.size() - 1; // down trains start at the far end
     const Station* st = startStation_ ? &route_.stations[*startStation_] : nullptr;
     const double dwell = options_.dwell.value_or(st ? st->stopDuration : 30.0);
     if (options_.departure) {
-        timeOffset_ = st && st->departure ? *st->departure - *options_.departure : 0.0;
+        timeOffset_ = st && st->departure && dir_ > 0 ? *st->departure - *options_.departure : 0.0;
         spawnTime_ = *options_.departure - std::max(dwell, 30.0);
     } else {
         timeOffset_ = options_.interval;
@@ -61,24 +68,40 @@ double TrafficTrain::schedule(double clock, std::optional<std::size_t> playerSta
 }
 
 double TrafficTrain::spawnFront() const {
-    const double front = train_->length() + 1.0;
-    return startStation_ ? std::max(front, stopPosition(*startStation_)) : front;
+    // the high end (front) where it appears: up trains with their front at the stop, down trains
+    // with their leading (low) end at theirs; without a station at the route's start or end
+    const double len = train_->length();
+    if (!startStation_) return dir_ > 0 ? len + 1.0 : route_.endPosition() - 61.0;
+    return dir_ > 0 ? std::max(len + 1.0, stopPosition(*startStation_)) : std::min(route_.endPosition() - 61.0, stopPosition(*startStation_) + len);
 }
 
 void TrafficTrain::spawn(double clock) {
-    train_->placeAt(spawnFront());
+    // a down train on a double track runs on its down line (where one covers its start)
+    line_ = 0;
+    const double front = spawnFront();
+    if (dir_ < 0)
+        for (std::size_t li = 1; li < route_.signalLines.size(); ++li) {
+            const SignalLine& l = route_.signalLines[li];
+            if (l.dir < 0 && l.s0 <= front - train_->length() && front <= l.s1 && l.s1 - l.s0 > 1000.0) {
+                line_ = li;
+                break;
+            }
+        }
+    train_->placeAt(front, line_ ? route_.signalLines[line_].offsetAt(front) : 0.0);
+    train_->heading = dir_; // a down train is driven from its low end
     train_->reverser = 1;
     hold();
     state_ = State::Running;
     section_.reset();
     if (!startStation_) return;
     const std::size_t start = *startStation_;
-    for (std::size_t i = 0; i < start; ++i) progress_[i].passed = true;
+    for (std::size_t i = 0; i < route_.stations.size(); ++i)
+        if (dir_ > 0 ? i < start : i > start) progress_[i].passed = true;
     progress_[start].arrived = true;
     progress_[start].arrivalTime = clock;
     const Station& s = route_.stations[start];
     double departAt = options_.departure.value_or(clock + options_.dwell.value_or(s.stopDuration));
-    if (s.departure && !options_.departure) departAt = std::max(departAt, *s.departure - timeOffset_);
+    if (s.departure && !options_.departure && dir_ > 0) departAt = std::max(departAt, *s.departure - timeOffset_);
     stop_ = Stop{start, departAt};
 }
 
@@ -90,21 +113,25 @@ void TrafficTrain::postpone(double clock) {
 }
 
 void TrafficTrain::hold() {
+    target_ = 0.0;
     train_->powerNotch = 0;
     train_->brakeNotch = train_->maxBrake();
 }
 
 double TrafficTrain::departureAt(const Station& s, double arrival) const {
     const double earliest = arrival + options_.dwell.value_or(s.stopDuration);
-    return s.departure ? std::max(earliest, *s.departure - timeOffset_) : earliest;
+    // the station times are the up timetable's: a down train keeps its stops only
+    return s.departure && dir_ > 0 ? std::max(earliest, *s.departure - timeOffset_) : earliest;
 }
 
-void TrafficTrain::trackSignalSpeed(const Simulation& sim, std::size_t section) {
+void TrafficTrain::trackSignalSpeed(const Simulation& sim, std::optional<std::size_t> section) {
     if (section_ != section) {
-        if (section_ && section > *section_) signalSpeed_ = aheadSignalSpeed_; // passed the signal
+        if (section_ && section && *section > *section_) signalSpeed_ = aheadSignalSpeed_; // passed the signal (sections run in travel order)
         section_ = section;
     }
-    if (section + 1 < sim.sections.size()) aheadSignalSpeed_ = signalSpeed(route_, sim.sections[section + 1].currentAspect);
+    const auto [first, end] = route_.lineSections(line_, dir_);
+    const std::size_t next = section ? *section + 1 : first;
+    if (next < end) aheadSignalSpeed_ = signalSpeed(route_, sim.sections[next].currentAspect);
 }
 
 void TrafficTrain::serveStop(const Simulation& sim) {
@@ -119,7 +146,8 @@ void TrafficTrain::serveStop(const Simulation& sim) {
     }
     if (sim.time >= stop_->departAt - kDoorTime) train_->leftDoorsTarget = train_->rightDoorsTarget = false;
     if (sim.time < stop_->departAt || !train_->doorsClosed()) return;
-    if (s.terminal || stop_->station + 1 == route_.stations.size()) {
+    if (sim.lineOf(*train_) != line_ && !sim.mayLeaveSiding(*train_)) return; // on a side track: the main line must be clear first
+    if (dir_ > 0 ? s.terminal || stop_->station + 1 == route_.stations.size() : stop_->station == 0) {
         state_ = State::Done; // leaves the route at its terminal
         return;
     }
@@ -128,13 +156,21 @@ void TrafficTrain::serveStop(const Simulation& sim) {
 }
 
 std::optional<std::size_t> TrafficTrain::nextStop(const Simulation&) {
-    for (std::size_t i = 0; i < route_.stations.size(); ++i) {
+    const std::size_t n = route_.stations.size();
+    for (std::size_t k = 0; k < n; ++k) {
+        const std::size_t i = dir_ > 0 ? k : n - 1 - k; // in travel order
         StationProgress& p = progress_[i];
         if (p.passed || p.departed) continue;
         const Station& s = route_.stations[i];
         const StopPoint* sp = s.stopFor(int(train_->cars.size()));
-        const double d = stopPosition(i) - train_->front, forward = sp ? sp->forward : 5.0;
+        const double d = (stopPosition(i) - train_->lead()) * dir_, forward = sp ? sp->forward : 5.0;
         const bool stopsHere = options_.stops && s.stopsHere();
+        if (!stopsHere) {
+            // runs through: a station's departure hold (its starting signal kept at danger until
+            // the train coming may leave) is not for this train
+            p.departed = true;
+            continue;
+        }
         if (d < -forward - (stopsHere ? 10.0 : 0.0)) {
             p.passed = true; // behind us (passed through, or overran and never stopped)
             continue;
@@ -147,7 +183,7 @@ std::optional<std::size_t> TrafficTrain::nextStop(const Simulation&) {
 bool TrafficTrain::tryArrive(const Simulation& sim, std::size_t station) {
     const Station& s = route_.stations[station];
     const StopPoint* sp = s.stopFor(int(train_->cars.size()));
-    const double d = stopPosition(station) - train_->front;
+    const double d = (stopPosition(station) - train_->lead()) * dir_;
     const double backward = sp ? sp->backward : 5.0, forward = sp ? sp->forward : 5.0;
     // stopped short enough of the stop point; a small overrun still counts
     if (std::abs(train_->speed) >= kStopped || d > std::min(backward, 2.0) || d < -forward - 10.0) return false;
@@ -162,7 +198,10 @@ bool TrafficTrain::tryArrive(const Simulation& sim, std::size_t station) {
 
 void TrafficTrain::drive(const Simulation& sim) {
     TrainSim& tr = *train_;
-    const std::size_t section = route_.sectionAt(tr.front).value_or(0); // the route starts with a section at 0
+    const int d = dir_;
+    const double lead = tr.lead();
+    auto ahead = [&](double s) { return (s - lead) * d; }; // distance ahead along its way
+    const auto section = route_.sectionAt(lead, line_, d);
     trackSignalSpeed(sim, section);
     if (stop_) {
         serveStop(sim);
@@ -170,53 +209,69 @@ void TrafficTrain::drive(const Simulation& sim) {
     }
     const auto next = nextStop(sim);
     if (next && tryArrive(sim, *next)) return;
-    if (tr.front >= route_.endPosition() - 60.0 && std::abs(tr.speed) < 0.1) {
+    const double exitAt = line_ ? (d > 0 ? route_.signalLines[line_].s1 - 60.0 : route_.signalLines[line_].s0 + 60.0) // where it leaves the route
+                                : (d > 0 ? route_.endPosition() - 60.0 : 60.0);
+    if (ahead(exitAt) <= 0.0 && std::abs(tr.speed) < 0.1) {
         state_ = State::Done;
         return;
     }
 
     // target speed: limits where the train is, and braking curves to everything ahead
     const double comfortable = std::max(0.25, 0.55 * tr.def().spec.deceleration);
-    BrakingCurves curve(tr.speed, comfortable);
+    BrakingCurves curve(std::abs(tr.speed), comfortable);
     double target = std::min({options_.maxSpeed, route_.speedLimitAt(tr.front), route_.speedLimitAt(tr.rear()), signalSpeed_});
     const double horizon = curve.horizon();
     for (const SpeedLimit& l : route_.limits) {
-        if (l.trackPos <= tr.front) continue;
-        if (l.trackPos > tr.front + horizon) break;
-        target = std::min(target, curve(l.speed, l.trackPos - tr.front - 5.0));
+        const double a = ahead(l.trackPos);
+        if (a <= 0.0 || a > horizon) continue;
+        // the limit beyond that point in its direction: up, the new one; down, the one before it
+        const double v = d > 0 ? l.speed : route_.speedLimitAt(l.trackPos - 1e-6);
+        target = std::min(target, curve(v, a - 5.0));
     }
-    for (std::size_t i = section + 1; i < sim.sections.size(); ++i) {
+    const auto [first, end] = route_.lineSections(line_, d);
+    for (std::size_t i = section ? *section + 1 : first; i < end; ++i) {
         const Section& sec = sim.sections[i];
-        const double d = sec.trackPos - tr.front;
-        if (d > horizon) break;
-        if (sec.aspects.empty()) continue;
+        const double a = ahead(sec.trackPos);
+        if (a > horizon) break;
+        if (sec.aspects.empty() || a < 0.0) continue;
         if (sec.currentAspect == 0) {
-            target = std::min(target, curve(0.0, d - 8.0)); // stop in front of a red signal
+            target = std::min(target, curve(0.0, a - 8.0)); // stop in front of a red signal
             break;
         }
-        if (sec.currentAspect > 0) target = std::min(target, curve(signalSpeed(route_, sec.currentAspect), d));
+        if (sec.currentAspect > 0) target = std::min(target, curve(signalSpeed(route_, sec.currentAspect), a));
     }
-    if (next) target = std::min(target, curve(0.0, stopPosition(*next) - tr.front - 0.5));
-    target = std::min(target, curve(0.0, route_.endPosition() - 60.0 - tr.front));
+    target = std::min(target, tr.trackSpeedLimit());
+    for (const auto& [dist, v] : sim.trackLimitsAhead(tr, horizon)) target = std::min(target, curve(v, dist - 5.0)); // turnouts as set
+    if (next) target = std::min(target, curve(0.0, ahead(stopPosition(*next)) - 0.5));
+    target = std::min(target, curve(0.0, ahead(exitAt)));
+    // single track: not into the stretch to the next passing place while trains of the other
+    // way hold it (Simulation::stretchHold); it waits at the stretch's end instead
+    if (const auto hold = sim.stretchHold(*this)) target = std::min(target, curve(0.0, ahead(*hold)));
+    const std::size_t line = sim.lineOf(tr);
+    // standing on a side track (waiting there without a stop): out only once the main is clear
+    if (line != line_ && std::abs(tr.speed) < 0.1 && !sim.mayLeaveSiding(tr)) target = 0.0;
     sim.forEachTrain([&](const TrainSim& other, auto&&, bool) { // never run into another train, signals or not
-        if (&other != &tr && other.front > tr.front) target = std::min(target, curve(0.0, other.rear() - tr.front - 30.0));
+        if (&other == &tr) return;
+        const auto [lo, hi] = other.routeExtent(); // rail 0's track positions (the player may have come round another line)
+        const double gap = d > 0 ? lo - lead : lead - hi; // from our leading end to its near end
+        if (gap < -tr.length() || gap > horizon) return;  // behind us, or too far to matter
+        // one on another track (a train waiting on a side track, the main beside it) is no obstacle
+        if (sim.occupiesLine(other, line, std::min(lo, hi), std::max(lo, hi))) target = std::min(target, curve(0.0, gap - 30.0));
     });
 
     static const bool trace = std::getenv("OTS_TRAFFIC_TRACE") != nullptr;
-    if (trace && std::abs(tr.speed) < 0.1 && std::fmod(sim.time, 20.0) < 0.05) {
-        const auto ahead = std::find_if(sim.sections.begin() + std::ptrdiff_t(std::min(section + 1, sim.sections.size())), sim.sections.end(), [](const Section& s) { return !s.aspects.empty(); });
-        phx::log::info("traffic {} stopped at {:.0f} m: vt {:.1f} km/h, limit {:.0f}, sig {:.0f}, next signal {} in {:.0f} m, next stop {} ({:.0f} m)", name(),
-                       tr.front, target * 3.6, route_.speedLimitAt(tr.front) * 3.6, signalSpeed_ * 3.6, ahead != sim.sections.end() ? ahead->currentAspect : -1,
-                       ahead != sim.sections.end() ? ahead->trackPos - tr.front : -1.0, next ? int(*next) : -1, next ? stopPosition(*next) - tr.front : 0.0);
-    }
+    if (trace && std::abs(tr.speed) < 0.1 && std::fmod(sim.time, 20.0) < 0.05)
+        phx::log::info("traffic {} stopped at {:.0f} m: vt {:.1f} km/h, limit {:.0f}, sig {:.0f}, next stop {} ({:.0f} m)", name(), lead, target * 3.6,
+                       route_.speedLimitAt(lead) * 3.6, signalSpeed_ * 3.6, next ? int(*next) : -1, next ? ahead(stopPosition(*next)) : 0.0);
     setHandles(target, curve.needed(), comfortable);
+    target_ = target < 0.3 && std::abs(tr.speed) < 0.5 ? 0.0 : target;
 }
 
 void TrafficTrain::setHandles(double target, double needed, double comfortable) {
     TrainSim& tr = *train_;
     tr.reverser = 1;
     tr.emergency = false;
-    const double err = tr.speed - target;
+    const double err = std::abs(tr.speed) - target;
     // brake on the speed error, and early enough for what is ahead (handles and the brake
     // cylinder lag behind): the notch that gives the needed deceleration, with margin
     int brake = err > 0.3 ? int(std::ceil(std::min(1.0, (err - 0.3) / 2.0) * tr.maxBrake())) : 0;
@@ -266,7 +321,7 @@ std::optional<double> parseClock(std::string_view s) {
 namespace {
 
 
-Expected<TrafficEntry> parseEntry(const std::filesystem::path& file, const Json& j, std::size_t index) {
+Expected<TrafficEntry> parseEntry(const std::filesystem::path& file, const JSON& j, std::size_t index) {
     TrafficEntry e;
     if (const std::string folder = j.str("train"); !folder.empty()) {
         e.trainFolder = resolvePath(file.parent_path(), folder);
@@ -283,7 +338,10 @@ Expected<TrafficEntry> parseEntry(const std::filesystem::path& file, const Json&
     if (j["station"].isNumber() && j["station"].number() >= 0) o.station = std::size_t(j["station"].number());
     if (j.has("maxSpeed")) o.maxSpeed = j.num("maxSpeed", 0.0) / 3.6;
     o.stops = j.flag("stops", true);
+    o.direction = j.str("direction", "up") == "down" ? -1 : 1;
     if (j["dwell"].isNumber() && j["dwell"].number() >= 0) o.dwell = j["dwell"].number();
+    for (const JSON& s : j["sidings"].items())
+        if (s.isString()) o.sidings.push_back(s.string());
     return e;
 }
 
@@ -291,16 +349,16 @@ Expected<TrafficEntry> parseEntry(const std::filesystem::path& file, const Json&
 
 std::filesystem::path findTrafficFile(const std::filesystem::path& routeFile) {
     std::string base = routeFile.stem().string();
-    if (base.ends_with(".route")) base.resize(base.size() - 6); // native "<name>.route.json" → <name>.traffic.json
+    if (base.ends_with(".route") || base.ends_with(".world")) base.resize(base.size() - 6); // "<name>.route.json", "<name>.world.json" → <name>.traffic.json
     return resolvePath(routeFile.parent_path(), base + ".traffic.json");
 }
 
 Expected<TrafficConfig> loadTrafficConfig(const std::filesystem::path& file) {
-    const auto root = Json::parseFile(file);
+    const auto root = JSON::parseFile(file);
     if (!root) return Unexpected(root.error());
     TrafficConfig out;
     out.routeIntervals = root->flag("routeIntervals", true);
-    const Json& list = (*root)["trains"];
+    const JSON& list = (*root)["trains"];
     for (std::size_t i = 0; i < list.size(); ++i) {
         auto e = parseEntry(file, list[i], i);
         if (!e) return Unexpected(std::format("trains[{}]: {}", i, e.error()));

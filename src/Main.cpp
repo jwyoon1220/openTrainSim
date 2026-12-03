@@ -1,6 +1,8 @@
 // openTrainSim — openBVE-compatible train simulator on the phx Vulkan engine.
-//   openTrainSim <route.csv> [--train <folder>] [--station <n>] [--config <file>] [--frames <n>]
+//   openTrainSim                       main menu (routes and trains under data/)
+//   openTrainSim <route.csv | route.json | world.json> [--train <folder>] [--station <n>] [--config <file>] [--frames <n>]
 #include "game/Game.hpp"
+#include "game/Menu.hpp"
 #include "phx/core/Log.hpp"
 #include "phx/gpu/Resources.hpp"
 #include "sim/Traffic.hpp"
@@ -65,6 +67,8 @@ vignette = 0.12
 frameGeneration = 0
 ; metres; objects farther away are neither drawn nor kept in memory
 viewDistance = 1500
+; the Earth's curvature (with refraction): far ground sinks below the horizon, 7 m at 10 km
+earthCurvature = 1
 ; textures larger than this are downscaled (VRAM)
 textureMaxSize = 2048
 ; BC1/BC3 block compression: 4-8x less texture VRAM
@@ -72,8 +76,8 @@ textureCompression = 1
 ; keep prepared (mip-mapped, compressed) textures in the user cache: faster later loads
 textureDiskCache = 1
 ; geometry heaps (MB), shared by every object; LRU-evicted when full
-vertexHeapMB = 64
-indexHeapMB = 16
+vertexHeapMB = 512
+indexHeapMB = 128
 ; seconds an unused object stays resident
 keepSeconds = 30
 ; upload budget per frame (MB): spreads loading over frames
@@ -98,6 +102,8 @@ plugins = 1
 safety = auto
 ; AI trains: Route.RunInterval and <route>.traffic.json (docs/traffic.md)
 traffic = 1
+; metres: AI trains farther than this from yours move by their driver's target speed only (meso; 0 = off)
+mesoDistance = 0
 
 [sky]
 ; physical sky instead of the route's background images: sun and moon from the date, time and
@@ -135,9 +141,10 @@ int main(int argc, char** argv) {
     ots::initConsole();
     ots::LaunchOptions opt;
     std::string aaOverride, fgOverride;
+    bool menu = false; // --menu: the main menu even with a route given (it is preselected)
     const std::vector<std::string_view> args(argv + 1, argv + argc);
-    constexpr std::string_view usage = "usage: openTrainSim <route.csv> [--train <folder>] [--station <n>] [--time <HH:MM[:SS]>] [--safety <safety.json|none>] [--config <file>] [--frames <n>] "
-                                       "[--cab <cab.json|none>] [--vvvf <preset.json|none>] [--traffic <file.json|none>] [--terrain <file.json|none>]\n";
+    constexpr std::string_view usage = "usage: openTrainSim [<route.csv>] [--menu] [--train <folder>] [--station <n>] [--time <HH:MM[:SS]>] [--safety <safety.json|none>] [--config <file>] [--frames <n>] "
+                                       "[--cab <cab.json|none>] [--vvvf <preset.json|none>] [--traffic <file.json|none>] [--terrain <file.json|none>] [--lang <ko_kr|en_us…>]\n";
     for (auto it = args.begin(); it != args.end(); ++it) {
         const std::string_view a = *it;
         auto value = [&]() -> std::string_view { return std::next(it) != args.end() ? *++it : std::string_view(); };
@@ -149,6 +156,10 @@ int main(int argc, char** argv) {
         else if (a == "--screenshot") opt.screenshot = value();
         else if (a == "--camera") opt.camera = value();
         else if (a == "--autopilot") opt.autopilot = true;
+        else if (a == "--connect") opt.connect = value();
+        else if (a == "--name") opt.playerName = value();
+        else if (a == "--dispatcher") opt.dispatcher = true;
+        else if (a == "--menu") menu = true;
         else if (a == "--fullscreen") opt.fullscreen = true;
         else if (a == "--maximized") opt.maximized = true;
         else if (a == "--cab") opt.cab = value();
@@ -156,6 +167,7 @@ int main(int argc, char** argv) {
         else if (a == "--vvvf") opt.vvvf = value();
         else if (a == "--traffic") opt.traffic = value();
         else if (a == "--terrain") opt.terrain = value();
+        else if (a == "--lang") opt.lang = value();
         else if (a == "--aa") aaOverride = value();
         else if (a == "--fg") fgOverride = value();
         else if (a == "--pick") opt.pick = value();
@@ -172,7 +184,7 @@ int main(int argc, char** argv) {
     }
     // shaders next to the executable when deployed, else the build tree (PHX_SHADER_DIR)
     const std::filesystem::path deployed = exeDir() / "shaders";
-    if (std::filesystem::exists(deployed / "mesh.vert.spv")) phx::setShaderDirectory(deployed.string());
+    if (std::filesystem::exists(deployed / "Mesh.vert.spv")) phx::setShaderDirectory(deployed.string());
 
     ots::Config cfg;
     if (opt.configFile.empty()) opt.configFile = exeDir() / "openTrainSim.cfg";
@@ -185,12 +197,16 @@ int main(int argc, char** argv) {
     }
     if (!aaOverride.empty()) cfg.set("render", "aa", aaOverride); // e.g. dlss-quality, fsr-performance, taa
     if (!fgOverride.empty()) cfg.set("render", "frameGeneration", fgOverride);
-    if (opt.route.empty()) opt.route = cfg.get("content", "route");
-    if (opt.route.empty()) {
-        phx::log::error("No route given. Usage: openTrainSim <route.csv> [--train <folder>]  (or set [content] route = ... in {})",
-                        opt.configFile.string());
-        return 1;
+    if (!opt.route.empty() && !menu) {
+        if (opt.train.empty()) opt.train = cfg.get("content", "train");
+        ots::finishProcess(ots::runGame(opt, cfg));
     }
-    if (opt.train.empty()) opt.train = cfg.get("content", "train");
-    return ots::runGame(opt, cfg);
+    // no route on the command line: main menu, the run, then back to the menu
+    for (;;) {
+        ots::LaunchOptions run = opt;
+        if (!ots::runMenu(run, cfg)) ots::finishProcess(0);
+        if (const int rc = ots::runGame(run, cfg); rc != 0) phx::log::error("Run ended with an error ({})", rc);
+        if (opt.maxFrames > 0) ots::finishProcess(0); // scripted: one round
+        opt.route = run.route, opt.train = run.train; // the menu remembers the last choice
+    }
 }

@@ -34,6 +34,13 @@ struct TrafficOptions {
     double maxSpeed = std::numeric_limits<double>::infinity(); // m/s
     bool stops = true;                        // false: runs through every station
     std::optional<double> dwell;              // minimum stop (s), default: the station's
+    // Stations (names) where it takes the side track (대피): the facing switch before the
+    // station is thrown for it, and it leaves the side track only when the main line behind and
+    // ahead of the junction is clear (Simulation::routeSidings).
+    std::vector<std::string> sidings;
+    // +1 up (towards larger track positions, the route's own way), −1 down: driven from the
+    // other end, stations in reverse order from the last one, the down signals.
+    int direction = 1;
 };
 
 class TrafficTrain {
@@ -43,6 +50,16 @@ public:
     TrafficTrain(const TrainDef& def, const Route& route, TrafficOptions options);
 
     [[nodiscard]] const std::string& name() const { return options_.name; }
+    [[nodiscard]] const TrafficOptions& options() const { return options_; }
+    [[nodiscard]] int direction() const { return dir_; }
+    [[nodiscard]] std::size_t line() const { return line_; }
+    // The speed its driver wants now (m/s; 0 while it holds): a train run without its traction
+    // and brake model (Simulation::mesoDistance) goes by this.
+    [[nodiscard]] double targetSpeed() const { return target_; }
+    // The switch thrown for it to enter a side track (released once it has passed it).
+    std::optional<std::size_t> sidingSwitch;
+    // The single-track stretch it may run into next (Simulation::grantStretches).
+    std::optional<std::size_t> grant;
     [[nodiscard]] State state() const { return state_; }
     [[nodiscard]] bool active() const { return state_ == State::Running; }
     [[nodiscard]] const TrainSim& train() const { return *train_; }
@@ -68,7 +85,7 @@ private:
         std::size_t station;
         double departAt; // clock time the doors close and it may leave
     };
-    void trackSignalSpeed(const Simulation& sim, std::size_t section);
+    void trackSignalSpeed(const Simulation& sim, std::optional<std::size_t> section);
     void serveStop(const Simulation& sim);
     [[nodiscard]] std::optional<std::size_t> nextStop(const Simulation& sim);
     [[nodiscard]] bool tryArrive(const Simulation& sim, std::size_t station);
@@ -81,6 +98,9 @@ private:
     const Route& route_;
     std::unique_ptr<TrainSim> train_;
     std::vector<StationProgress> progress_;
+    int dir_ = 1; // options_.direction
+    double target_ = 0.0;
+    std::size_t line_ = 0; // the signalled track it runs on (a down train on a double track's down line)
     State state_ = State::Waiting;
     double timeOffset_ = 0.0; // its station times = timetable − timeOffset
     double spawnTime_ = 0.0;

@@ -10,7 +10,7 @@ artist's export would have:
     button base), named so cab.lua can find it,
   * lamps have an off and an on node, the master lever an invisible hit volume.
 
-Python standard library only. Usage: tools/example_cab_glb.py [output.glb]
+Python standard library only. Usage: tools/ExampleCabGLB.py [output.glb]
 """
 import json
 import math
@@ -337,7 +337,7 @@ def write(path):
             g["mesh"] = len(meshes) - 1
         gl_nodes.append(g)
 
-    gltf = {"asset": {"version": "2.0", "generator": "openTrainSim tools/example_cab_glb.py"},
+    gltf = {"asset": {"version": "2.0", "generator": "openTrainSim tools/ExampleCabGLB.py"},
             "scene": 0, "scenes": [{"nodes": [0]}], "nodes": gl_nodes, "meshes": meshes, "materials": materials,
             "textures": [{"source": i, "sampler": 0} for i in range(len(images))], "images": images,
             "samplers": [{"wrapS": 33071, "wrapT": 33071}],

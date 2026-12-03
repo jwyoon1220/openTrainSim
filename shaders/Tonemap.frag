@@ -1,5 +1,5 @@
 #version 460
-#include "common.glsl"
+#include "Common.glsl"
 // Output transform. openBVE lighting is display-referred already (LDR), so this is not a tone
 // curve but a light grade: bloom around bright areas (sky, lamps), a gentle S-curve, saturation
 // and a faint vignette (all from Frame.post; zero = off). TEX_HDR is the scene, or the DLSS /

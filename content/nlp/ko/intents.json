@@ -1,0 +1,20 @@
+// 의도마다 키워드 lemma와 가중치(음수는 반대 근거), 있으면 가산되는 슬롯, 인식 유도용 예문.
+{
+  "intents": {
+    "call_dispatch":      {"keywords": {"관제": 3, "여기": 1, "열차": 1, "말하다": -1, "고장": -3, "출발": -2, "요청": -2}, "slots": ["train"], "examples": ["관제실 여기 101열차"]},
+    "answer_call":        {"keywords": {"말하다": 3, "관제": 1, "확인": 1}, "slots": ["train"], "examples": ["네 101열차 말씀하십시오"]},
+    "request_departure":  {"keywords": {"출발": 3, "요청": 2, "준비": 2, "허가": 1}, "slots": ["train", "station"], "examples": ["101열차 대전역 출발 준비 완료 출발 허가 요청합니다"]},
+    "grant_departure":    {"keywords": {"출발": 2, "허가": 3, "부정": -4, "보류": -3}, "slots": ["train"], "examples": ["101열차 출발 허가합니다"]},
+    "hold_departure":     {"keywords": {"보류": 3, "부정": 3, "출발": 1, "허가": -1}, "slots": ["train"], "examples": ["101열차 출발 보류 대기하십시오"]},
+    "readback_departure": {"keywords": {"출발": 3, "확인": 2, "허가": 1, "부정": -3}, "slots": ["train"], "examples": ["101열차 출발하겠습니다"]},
+    "readback_hold":      {"keywords": {"보류": 3, "확인": 2, "출발": -1}, "slots": ["train"], "examples": ["101열차 대기하겠습니다"]},
+    "confirm":            {"keywords": {"확인": 3, "허가": 3, "부정": -3}, "examples": ["확인했습니다"]},
+    "report_signal":      {"keywords": {"신호": 3, "현시": 2, "확인": 1}, "slots": ["number"], "examples": ["출발신호 진행 현시 확인"]},
+    "order_stop":         {"keywords": {"정지": 3, "즉시": 2}, "slots": ["train"], "examples": ["101열차 즉시 정지하십시오"]},
+    "readback_stop":      {"keywords": {"정지": 3, "확인": 2}, "slots": ["train"], "examples": ["101열차 정지하겠습니다"]},
+    "order_slow":         {"keywords": {"서행": 3, "속도": 2}, "slots": ["speed", "train"], "examples": ["101열차 시속 30킬로 서행하십시오"]},
+    "readback_slow":      {"keywords": {"서행": 3, "확인": 2, "속도": 1}, "slots": ["speed"], "examples": ["시속 30킬로 서행하겠습니다"]},
+    "report_fault":       {"keywords": {"고장": 3, "보고": 2, "차량": 1, "정지": 1}, "slots": ["train"], "examples": ["101열차 차량 고장 보고합니다"]},
+    "release":            {"keywords": {"해제": 3, "정상": 1, "운전": 1}, "slots": ["train"], "examples": ["101열차 지시 해제 정상 운전하십시오"]}
+  }
+}

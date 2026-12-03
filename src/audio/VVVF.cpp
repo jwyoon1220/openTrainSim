@@ -1,6 +1,6 @@
-#include "audio/Vvvf.hpp"
+#include "audio/VVVF.hpp"
 
-#include "util/Json.hpp"
+#include "util/JSON.hpp"
 #include "util/Text.hpp"
 
 #include <algorithm>
@@ -20,29 +20,29 @@ struct Fail {
 // A stage list: [{ "until_kmh" | "until_hz": x, "async": hz | [from, to], "random": hz } |
 //                { ..., "sync": pulses } | { ..., "pulse": 1 }, ...]
 // km/h limits become fundamental frequencies at that speed (rotor ± slip).
-std::vector<VvvfStage> stages(const Json& list, double hzPerKmh, double slipHz, std::string_view what) {
+std::vector<VVVFStage> stages(const JSON& list, double hzPerKmh, double slipHz, std::string_view what) {
     if (!list.isArray() || list.size() == 0) throw Fail{std::format("\"{}\" must be a non-empty array of stages", what)};
-    std::vector<VvvfStage> out;
+    std::vector<VVVFStage> out;
     double from = 0.0;
     for (std::size_t i = 0; i < list.size(); ++i) {
-        const Json& j = list[i];
-        VvvfStage s;
+        const JSON& j = list[i];
+        VVVFStage s;
         s.fromHz = from;
         if (j.has("until_hz")) s.untilHz = j.num("until_hz", 0.0);
         else if (j.has("until_kmh")) s.untilHz = j.num("until_kmh", 0.0) * hzPerKmh + slipHz;
         else if (i + 1 < list.size()) throw Fail{std::format("{}[{}]: needs \"until_kmh\" or \"until_hz\" (only the last stage may omit it)", what, i)};
-        if (const Json& a = j["async"]; !a.isNull()) {
-            s.mode = VvvfStage::Mode::Async;
+        if (const JSON& a = j["async"]; !a.isNull()) {
+            s.mode = VVVFStage::Mode::Async;
             if (a.isArray()) s.carrierFrom = a[0].number(1000.0), s.carrierTo = a[1].number(s.carrierFrom);
             else s.carrierFrom = s.carrierTo = a.number(1000.0);
             s.random = j.num("random", 0.0);
             if (s.carrierFrom <= 0.0 || s.carrierTo <= 0.0) throw Fail{std::format("{}[{}]: carrier must be > 0 Hz", what, i)};
         } else if (j.has("sync")) {
-            s.mode = VvvfStage::Mode::Sync;
+            s.mode = VVVFStage::Mode::Sync;
             s.pulses = int(j.num("sync", 9.0));
             if (s.pulses < 1) throw Fail{std::format("{}[{}]: sync pulses must be >= 1", what, i)};
         } else if (j.has("pulse")) {
-            s.mode = VvvfStage::Mode::OnePulse;
+            s.mode = VVVFStage::Mode::OnePulse;
         } else {
             throw Fail{std::format("{}[{}]: needs \"async\", \"sync\" or \"pulse\"", what, i)};
         }
@@ -59,16 +59,16 @@ double triangle(double phase) { // -1 at 0, +1 at 0.5
 }
 } // namespace
 
-double VvvfPreset::hzPerMps() const { return gearRatio / (std::numbers::pi * wheelDiameter) * poles * 0.5; }
+double VVVFPreset::hzPerMps() const { return gearRatio / (std::numbers::pi * wheelDiameter) * poles * 0.5; }
 
-Expected<VvvfPreset> VvvfPreset::load(const std::filesystem::path& file) {
-    const auto parsed = Json::parseFile(file);
+Expected<VVVFPreset> VVVFPreset::load(const std::filesystem::path& file) {
+    const auto parsed = JSON::parseFile(file);
     if (!parsed) return Unexpected(parsed.error());
-    const Json& root = *parsed;
+    const JSON& root = *parsed;
     try {
-        VvvfPreset p;
+        VVVFPreset p;
         p.name = root.str("name", file.stem().string());
-        const Json& m = root["motor"];
+        const JSON& m = root["motor"];
         p.poles = m.num("poles", p.poles);
         p.gearRatio = m.num("gear_ratio", p.gearRatio);
         p.wheelDiameter = m.num("wheel_diameter", p.wheelDiameter);
@@ -92,9 +92,9 @@ Expected<VvvfPreset> VvvfPreset::load(const std::filesystem::path& file) {
     }
 }
 
-VvvfSynth::VvvfSynth(VvvfPreset preset, int sampleRate) : preset_(std::move(preset)), rate_(sampleRate) {}
+VVVFSynth::VVVFSynth(VVVFPreset preset, int sampleRate) : preset_(std::move(preset)), rate_(sampleRate) {}
 
-void VvvfSynth::set(double speedMps, int direction, double torque) {
+void VVVFSynth::set(double speedMps, int direction, double torque) {
     const double rotor = std::abs(speedMps) * preset_.hzPerMps();
     if (direction < 0 && std::abs(speedMps) * 3.6 < preset_.brakeCutoffKmh) direction = 0;
     target_.dir = direction;
@@ -102,26 +102,26 @@ void VvvfSynth::set(double speedMps, int direction, double torque) {
     target_.gain = direction ? 0.3 + 0.7 * std::clamp(torque, 0.0, 1.0) : 0.0;
 }
 
-const VvvfStage* VvvfSynth::stageFor(double hz, int dir) const {
+const VVVFStage* VVVFSynth::stageFor(double hz, int dir) const {
     const auto& list = dir < 0 ? preset_.brake : preset_.power;
-    for (const VvvfStage& s : list)
+    for (const VVVFStage& s : list)
         if (hz < s.untilHz) return &s;
     return list.empty() ? nullptr : &list.back();
 }
 
-std::string VvvfSynth::stageName() const {
+std::string VVVFSynth::stageName() const {
     if (!target_.dir) return "off";
-    const VvvfStage* s = stageFor(target_.hz, target_.dir);
+    const VVVFStage* s = stageFor(target_.hz, target_.dir);
     if (!s) return "-";
     switch (s->mode) {
-    case VvvfStage::Mode::Async: return std::format("async {:.0f} Hz", carrierHz_);
-    case VvvfStage::Mode::Sync: return std::format("sync {}P", s->pulses);
-    case VvvfStage::Mode::OnePulse: return "1P";
+    case VVVFStage::Mode::Async: return std::format("async {:.0f} Hz", carrierHz_);
+    case VVVFStage::Mode::Sync: return std::format("sync {}P", s->pulses);
+    case VVVFStage::Mode::OnePulse: return "1P";
     }
     return "-";
 }
 
-void VvvfSynth::render(std::span<int16_t> out) {
+void VVVFSynth::render(std::span<int16_t> out) {
     constexpr int kOversample = 8;
     const double dt = 1.0 / (double(rate_) * kOversample);
     const std::size_t n = out.size();
@@ -131,7 +131,7 @@ void VvvfSynth::render(std::span<int16_t> out) {
     const double envA = 1.0 - std::exp(-1.0 / (0.04 * rate_)); // 40 ms gate / level smoothing
     const double scale = 0.45 * 32767.0 * preset_.volume;
     const int dir = target_.dir ? target_.dir : from_.dir; // keep the last pattern while fading out
-    const VvvfStage* stage = nullptr;
+    const VVVFStage* stage = nullptr;
     double stageAt = -1.0;
 
     for (std::size_t i = 0; i < n; ++i) {
@@ -152,7 +152,7 @@ void VvvfSynth::render(std::span<int16_t> out) {
         const double amp = std::clamp(preset_.minAmplitude + (1.0 - preset_.minAmplitude) * hz / std::max(1.0, preset_.baseHz),
                                       0.0, preset_.maxAmplitude);
         double carrierHz = 0.0;
-        if (stage->mode == VvvfStage::Mode::Async) {
+        if (stage->mode == VVVFStage::Mode::Async) {
             const double span = std::isfinite(stage->untilHz) ? stage->untilHz - stage->fromHz : 0.0;
             const double k = span > 0.0 ? std::clamp((hz - stage->fromHz) / span, 0.0, 1.0) : 0.0;
             carrierHz = stage->carrierFrom + (stage->carrierTo - stage->carrierFrom) * k;
@@ -164,7 +164,7 @@ void VvvfSynth::render(std::span<int16_t> out) {
             if (theta_ >= kTau) theta_ -= kTau;
             double tri = 0.0;
             switch (stage->mode) {
-            case VvvfStage::Mode::Async:
+            case VVVFStage::Mode::Async:
                 carrier_ += carrierHz_ * dt;
                 if (carrier_ >= 1.0) {
                     carrier_ -= std::floor(carrier_);
@@ -177,8 +177,8 @@ void VvvfSynth::render(std::span<int16_t> out) {
                 }
                 tri = triangle(carrier_);
                 break;
-            case VvvfStage::Mode::Sync: tri = triangle(stage->pulses * theta_ / kTau); break;
-            case VvvfStage::Mode::OnePulse: tri = 0.0; break;
+            case VVVFStage::Mode::Sync: tri = triangle(stage->pulses * theta_ / kTau); break;
+            case VVVFStage::Mode::OnePulse: tri = 0.0; break;
             }
             const double refU = amp * std::sin(theta_);
             const double refV = amp * std::sin(theta_ - kTau / 3.0);

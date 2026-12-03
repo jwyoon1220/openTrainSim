@@ -5,6 +5,8 @@
 #include <glm/vec3.hpp>
 
 #include <filesystem>
+#include <functional>
+#include <span>
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,7 +25,7 @@ struct SoundSettings {
     bool enabled = true;
     int voices = 64;      // 8..256
     double volume = 1.0;  // master, 0..4
-    // VVVF preset (audio/Vvvf.hpp): empty = <train folder>/vvvf.json if present, "none" = off.
+    // VVVF preset (audio/VVVF.hpp): empty = <train folder>/vvvf.json if present, "none" = off.
     std::filesystem::path vvvf;
 };
 
@@ -51,6 +53,13 @@ public:
     void playOnCar(const std::filesystem::path& file, int car, const glm::dvec3& position, double pitch = 1.0, double volume = 1.0,
                    double radius = 2.0);
 
+    // A radio transmission (already filtered), heard from the cab loudspeaker; queued after the
+    // one playing.
+    void playRadio(std::vector<short> pcm, int rate);
+    [[nodiscard]] bool radioBusy() const { return !radioQueue_.empty(); }
+    // Live radio (voice chat): `fill` is read continuously from the cab loudspeaker.
+    void startLiveRadio(std::function<void(std::span<short>)> fill, int rate);
+
     // Once per frame after the simulation step. `dt` is real time; the train sounds advance by
     // simulation time (paused / time factor).
     void update(Simulation& sim, double dt, const SoundListener& listener);
@@ -63,6 +72,9 @@ private:
     std::unique_ptr<TrainSounds> train_;
     int driverCar_ = 0;
     std::vector<phx::AudioFrame> frames_; // car poses, per frame
+    std::vector<std::vector<short>> radioQueue_;
+    std::size_t radioPos_ = 0;
+    unsigned radioStream_ = 0;
 };
 
 } // namespace ots

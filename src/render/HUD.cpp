@@ -1,4 +1,4 @@
-#include "render/Hud.hpp"
+#include "render/HUD.hpp"
 
 #include "util/Text.hpp"
 
@@ -52,7 +52,7 @@ f32 drawProfiler(std::vector<phx::ui::Vertex>& out, const phx::ui::Theme& baseTh
     // summary
     float cpuSum = 0.0f, gpuSum = 0.0f;
     for (std::size_t i = 0; i < kCpuStages; ++i)
-        if (!isIdle(CpuStage(i))) cpuSum += fp.stageMs(CpuStage(i));
+        if (!isIdle(CPUStage(i))) cpuSum += fp.stageMs(CPUStage(i));
     for (const f32 v : st.gpuMs) gpuSum += v;
     const float frame = fp.frameMs(), worst = fp.worstMs();
     f32 y = y0 + pad;
@@ -110,7 +110,7 @@ f32 drawProfiler(std::vector<phx::ui::Vertex>& out, const phx::ui::Theme& baseTh
         }
         if (any) y += lh;
     };
-    bar("CPU", [&](std::size_t i) { return fp.stageMs(CpuStage(i)); }, kCpuStageNames, cpuColors, kCpuStages);
+    bar("CPU", [&](std::size_t i) { return fp.stageMs(CPUStage(i)); }, kCpuStageNames, cpuColors, kCpuStages);
     if (st.gpuTimed) bar("GPU", [&](std::size_t i) { return st.gpuMs[i]; }, kGpuPassNames, gpuColors, kGpuPassNames.size());
     else p.drawText(left, y, "GPU  timestamps not supported", dim), y += lh;
 
@@ -247,7 +247,7 @@ std::string displayName(const std::string& name) {
     return a.empty() ? name : a;
 }
 
-void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const RenderStats& st, const HudOptions& opt, f32 w, f32 h,
+void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const RenderStats& st, const HUDOptions& opt, f32 w, f32 h,
               const phx::ui::Theme& theme) {
     using phx::ui::rgba;
     phx::ui::Painter p(out, theme, {0, 0, w, h});
@@ -264,8 +264,14 @@ void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const Re
     }
     // top-right column: profiler box, then the statistics panel below it
     const f32 rightTop = opt.profiler && opt.frames ? drawProfiler(out, theme, *opt.frames, st, opt.fps, w) + 8.0f : 8.0f;
+    if (!opt.driving) {
+        const std::string c = std::format("{}   x{:g}{}", clock(sim.time), sim.timeFactor, sim.paused ? "   PAUSED" : "");
+        p.fillRoundedRect({8, 8, p.textWidth(c) + 20, lh + 8}, 8.0f, panel);
+        p.drawText(18, 12, c, white);
+    }
     const TrainSim& t = *sim.train;
     std::vector<std::pair<std::string, u32>> lines;
+    if (opt.driving) {
     lines.push_back({std::format("{}   x{:g}{}", clock(sim.time), sim.timeFactor, sim.paused ? "   PAUSED" : ""), white});
     const double kmh = std::abs(t.speed) * 3.6;
     const double lim = sim.speedLimit();
@@ -275,10 +281,20 @@ void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const Re
     lines.push_back({std::format("{}   reverser {}   BC {:.0f} kPa", notch(t), rev, t.brakeCylinder), t.emergency ? warn : white});
     if (t.leftDoors > 0 || t.rightDoors > 0 || t.leftDoorsTarget || t.rightDoorsTarget)
         lines.push_back({std::format("doors  L {:.0f}%  R {:.0f}%", t.leftDoors * 100, t.rightDoors * 100), rgba(255, 210, 90)});
+    if (sim.nextBranchStation) { // on another line
+        const Station& s = sim.route.branchStations[*sim.nextBranchStation];
+        const double d = sim.distanceToBranchStop(*sim.nextBranchStation);
+        std::string line = std::format("next {}  {}", displayName(s.shownName()), std::abs(d) >= 1000 ? std::format("{:.2f} km", d / 1000.0) : std::format("{:.0f} m", d));
+        if (s.stopsHere()) line += std::format("   arr {}  dep {}", clock(s.arrival), clock(s.departure));
+        else line += "   (pass)";
+        const StationProgress& pr = sim.branchStations[*sim.nextBranchStation];
+        if (pr.arrived) line += std::format("   stopped {:+.1f} m", pr.stopError);
+        lines.push_back({line, pr.arrived ? ok : s.stopsHere() ? white : dim});
+    }
     if (sim.nextStation) {
         const Station& s = sim.route.stations[*sim.nextStation];
         const double d = sim.distanceToStop(*sim.nextStation);
-        std::string line = std::format("next {}  {}", displayName(s.name),
+        std::string line = std::format("next {}  {}", displayName(s.shownName()),
                                        std::abs(d) >= 1000 ? std::format("{:.2f} km", d / 1000.0) : std::format("{:.0f} m", d));
         if (s.stopsHere()) line += std::format("   arr {}  dep {}", clock(s.arrival), clock(s.departure));
         else line += "   (pass)";
@@ -292,7 +308,35 @@ void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const Re
     }
     if (const auto sig = sim.signalAhead(); sig && sig->distance < 5000.0)
         lines.push_back({std::format("signal ahead {:.0f} m   aspect {}", sig->distance, sig->aspect), sig->aspect == 0 ? warn : dim});
-    lines.push_back({std::format("km {:.3f}   camera {}", t.front / 1000.0, opt.cameraName), dim});
+    if (const auto sw = sim.switchAhead(); sw && sw->distance < 2000.0) {
+        const TrackSwitch& s = sim.route.network.switches[sw->index];
+        const u8 pos = sim.switchPositions[sw->index];
+        const TrackEdge& way = sim.route.network.edges[s.options[std::min<std::size_t>(pos, s.options.size() - 1)]];
+        std::string l = std::format("switch ahead {:.0f} m   {}", sw->distance, pos ? "reverse" : "normal");
+        if (way.path && std::isfinite(way.path->speed)) l += std::format(" ({:.0f} km/h)", way.path->speed * 3.6);
+        lines.push_back({l + "   [K]", pos ? warn : dim});
+    }
+    // the signalled track the train is on and which way it runs (역방향: against its normal direction)
+    if (!t.mainPosition(t.lead())) {
+        lines.push_back({std::format("선로 {} · 신호 없음", sim.route.lineName(t.leadLine())), warn});
+    } else if (!sim.route.signalLines.empty()) {
+        const std::size_t line = sim.lineOf(t);
+        const SignalLine& l = sim.route.signalLines[line];
+        const auto [a, e] = sim.route.lineSections(line, t.routeHeading());
+        const bool reverse = (t.routeHeading() < 0) != (l.dir < 0);
+        lines.push_back({std::format("선로 {} · {} 운전{}", l.name, t.routeHeading() > 0 ? "상행" : "하행", reverse ? " · 역방향" : ""), reverse ? warn : dim});
+        if (e == a) lines.push_back({"no signals this way", warn});
+    } else if (!t.frontOnMain()) {
+        lines.push_back({"off the main line: no signals", warn});
+    }
+    {   // chainage of the line under the leading end (거리정: 기점 기준 km)
+        const auto lk = t.linkAt(t.lead());
+        const u32 ln = lk ? sim.route.network.edges[lk->edge].line : 0;
+        const Chainage& ch = sim.route.chainageOf(ln);
+        const double km = ch.km(lk ? lk->s(t.lead()) : t.lead());
+        const std::string where = ch.origin.empty() ? sim.route.lineName(ln) : std::format("{} {}기점", sim.route.lineName(ln), ch.origin);
+        lines.push_back({std::format("{} {:.3f} km   camera {}", where, km, opt.cameraName), dim});
+    }
     if (sim.plugin && sim.plugin->running()) {
         std::string l = sim.plugin->name;
         if (t.safetyActive && (t.safetyPower != t.powerNotch || t.safetyBrake != (t.emergency ? t.maxBrake() + 1 : t.brakeNotch))) {
@@ -337,8 +381,9 @@ void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const Re
         }
     }
     if (sim.onboard) drawDmi(out, sim, w, h, theme);
+    } // driving
     if (opt.help) {
-        const std::string help = "Z/A power  ,/. brake  / EB  F/V reverser  F5/F6 doors  F1-F4 camera  Esc settings  F10 HUD  Ctrl+X profiler";
+        const std::string help = !opt.helpText.empty() ? opt.helpText : "Z/A power  ,/. brake  / EB  F/V reverser  F5/F6 doors  F1-F4 camera  Esc settings  F10 HUD  Ctrl+X profiler";
         const f32 tw = p.textWidth(help);
         p.fillRoundedRect({0.5f * (w - tw) - 10, h - lh - 12, tw + 20, lh + 6}, 8.0f, panel);
         p.drawText(0.5f * (w - tw), h - lh - 8, help, dim);
