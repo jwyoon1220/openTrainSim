@@ -1,4 +1,4 @@
-#include "phx/render/UiRenderer.hpp"
+#include "phx/render/UIRenderer.hpp"
 
 #include "phx/gpu/VulkanContext.hpp"
 #include "phx/ui/Font.hpp"
@@ -30,9 +30,9 @@ void atlasBarrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImag
 }
 } // namespace
 
-UiRenderer::UiRenderer(VulkanContext& ctx, Bindless& bindless, VkFormat colorFormat, u32 framesInFlight, u32 maxVertices)
+UIRenderer::UIRenderer(VulkanContext& ctx, Bindless& bindless, VkFormat colorFormat, u32 framesInFlight, u32 maxVertices)
     : ctx_(ctx), bindless_(bindless), format_(colorFormat), maxVertices_(maxVertices - maxVertices % 3) {
-    GraphicsPipelineDesc d{"phx/ui.vert", "phx/ui.frag", colorFormat};
+    GraphicsPipelineDesc d{"phx/UI.vert", "phx/UI.frag", colorFormat};
     d.alphaBlend = true;
     pipe_ = createGraphicsPipeline(ctx, bindless, d);
     for (u32 i = 0; i < framesInFlight; ++i) {
@@ -47,7 +47,7 @@ UiRenderer::UiRenderer(VulkanContext& ctx, Bindless& bindless, VkFormat colorFor
     bindless.setSampled(atlasSlot_, atlas_.view); // linear clamp
 }
 
-UiRenderer::~UiRenderer() {
+UIRenderer::~UIRenderer() {
     vkDestroyPipeline(ctx_.device, pipe_, nullptr);
     for (Buffer& b : buffers_) destroyBuffer(ctx_, b);
     for (Buffer& b : staging_) destroyBuffer(ctx_, b);
@@ -55,7 +55,7 @@ UiRenderer::~UiRenderer() {
     destroyImage(ctx_, atlas_);
 }
 
-void UiRenderer::upload(u32 slot, std::span<const ui::Vertex> vertices) {
+void UIRenderer::upload(u32 slot, std::span<const ui::Vertex> vertices) {
     const std::size_t count = std::min<std::size_t>(vertices.size() - vertices.size() % 3, maxVertices_);
     vertexCounts_[slot] = u32(count);
     if (count) {
@@ -75,7 +75,7 @@ void UiRenderer::upload(u32 slot, std::span<const ui::Vertex> vertices) {
     vmaFlushAllocation(ctx_.allocator, staging_[slot].allocation, offset, std::size_t(p.y1 - p.y0) * kAtlas);
 }
 
-void UiRenderer::prepare(VkCommandBuffer cmd, u32 slot) {
+void UIRenderer::prepare(VkCommandBuffer cmd, u32 slot) {
     ui::FontAtlas::Band& p = pending_[slot];
     if (p.empty()) return;
     // earlier frames on this queue may still sample the atlas: their reads come first
@@ -94,7 +94,7 @@ void UiRenderer::prepare(VkCommandBuffer cmd, u32 slot) {
     p = {};
 }
 
-void UiRenderer::record(VkCommandBuffer cmd, u32 slot, VkExtent2D target) const {
+void UIRenderer::record(VkCommandBuffer cmd, u32 slot, VkExtent2D target) const {
     if (!vertexCounts_[slot] || !atlasReady_) return;
     struct {
         u64 vertices;

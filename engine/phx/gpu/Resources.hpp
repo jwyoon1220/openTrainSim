@@ -2,7 +2,7 @@
 // GPU resource helpers: VMA-backed buffers/images, the global bindless descriptor
 // set (plan §2.4), SPIR-V pipelines and one-shot uploads.
 #include "phx/core/Types.hpp"
-#include "phx/gpu/Vk.hpp"
+#include "phx/gpu/VK.hpp"
 
 #include <span>
 #include <string>

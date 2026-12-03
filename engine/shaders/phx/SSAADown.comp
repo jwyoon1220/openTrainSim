@@ -1,5 +1,5 @@
 #version 460
-#include "bindless.glsl"
+#include "Bindless.glsl"
 // SSAA resolve: the scene rendered at 1.5× per axis, filtered down to output resolution
 // with four bilinear taps (≈ tent over the 1.5×1.5 source footprint).
 layout(local_size_x = 8, local_size_y = 8) in;

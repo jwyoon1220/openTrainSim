@@ -1,5 +1,5 @@
 #include "phx/ui/Font.hpp"
-#include "phx/ui/Ui.hpp"
+#include "phx/ui/UI.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -167,7 +167,7 @@ static void layoutTests() {
 }
 
 static void hiddenWindowInputTest() {
-    Ui ui;
+    UI ui;
     ui.setScreenSize(320, 200);
     Window &window = ui.addWindow("Input");
     window.setBounds({10, 10, 200, 120});
@@ -189,7 +189,7 @@ static void hiddenWindowInputTest() {
 }
 
 static void tabbedPaneTest() {
-    Ui ui;
+    UI ui;
     ui.setScreenSize(480, 320);
     Window &window = ui.addWindow("Tabs");
     window.setBounds({20, 20, 360, 240});
@@ -218,7 +218,7 @@ int main() {
     layoutTests();
     hiddenWindowInputTest();
     tabbedPaneTest();
-    Ui ui;
+    UI ui;
     ui.setScreenSize(640, 480);
     Window &w = ui.addWindow("Settings");
     w.setBounds({50, 50, 300, 320});
@@ -306,7 +306,7 @@ int main() {
     click(w.bounds().x + w.bounds().w - 10, w.bounds().y + 10);
     CHECK(!w.visible());
 
-    Ui clipped;
+    UI clipped;
     clipped.setScreenSize(300, 200);
     Window &cw = clipped.addWindow("Clip");
     cw.setBounds({10, 10, 200, 150});

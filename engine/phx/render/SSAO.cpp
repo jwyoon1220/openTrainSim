@@ -1,4 +1,4 @@
-#include "phx/render/Ssao.hpp"
+#include "phx/render/SSAO.hpp"
 
 #include "phx/gpu/VulkanContext.hpp"
 #include "phx/render/PostSlots.hpp"
@@ -13,21 +13,21 @@ struct Push {
 };
 } // namespace
 
-Ssao::Ssao(VulkanContext& ctx, Bindless& bindless) : ctx_(ctx), bindless_(bindless) {
-    pipe_ = createComputePipeline(ctx_, bindless_, "phx/ssao.comp");
+SSAO::SSAO(VulkanContext& ctx, Bindless& bindless) : ctx_(ctx), bindless_(bindless) {
+    pipe_ = createComputePipeline(ctx_, bindless_, "phx/SSAO.comp");
 }
 
-Ssao::~Ssao() {
+SSAO::~SSAO() {
     destroyTargets();
     if (pipe_) vkDestroyPipeline(ctx_.device, pipe_, nullptr);
 }
 
-void Ssao::destroyTargets() {
+void SSAO::destroyTargets() {
     destroyImage(ctx_, ao_);
     extent_ = {};
 }
 
-void Ssao::resize(VkExtent2D render, const Image& target) {
+void SSAO::resize(VkExtent2D render, const Image& target) {
     destroyTargets();
     ao_ = createImage2D(ctx_, render, kFormat, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     bindless_.setSampled(kTexAo, ao_.view, VK_IMAGE_LAYOUT_GENERAL);
@@ -36,7 +36,7 @@ void Ssao::resize(VkExtent2D render, const Image& target) {
     extent_ = render;
 }
 
-void Ssao::record(VkCommandBuffer cmd, const SsaoParams& p) {
+void SSAO::record(VkCommandBuffer cmd, const SSAOParams& p) {
     if (!ao_.image) return;
     imageBarrier(cmd, ao_.image, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                  VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);

@@ -10,7 +10,7 @@
 
 namespace phx {
 
-struct SsaoParams {
+struct SSAOParams {
     f32 nearPlane = 0.1f;     // reverse-Z infinite projection: depth = near / view z
     f32 projX = 1.0f, projY = 1.0f; // projection [0][0], [1][1]
     f32 radius = 1.0f;        // world radius (m)
@@ -19,14 +19,14 @@ struct SsaoParams {
     u32 frame = 0;            // noise rotation (temporal AA smooths it further)
 };
 
-class Ssao {
+class SSAO {
 public:
     static constexpr VkFormat kFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    Ssao(VulkanContext& ctx, Bindless& bindless);
-    ~Ssao();
+    SSAO(VulkanContext& ctx, Bindless& bindless);
+    ~SSAO();
     // Render resolution; `target` must allow storage use (it is bound to kStorAoTarget).
     void resize(VkExtent2D render, const Image& target);
-    void record(VkCommandBuffer cmd, const SsaoParams& p);
+    void record(VkCommandBuffer cmd, const SSAOParams& p);
     void destroyTargets();
 
 private:

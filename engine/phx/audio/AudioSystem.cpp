@@ -1,7 +1,7 @@
 #include "phx/audio/AudioSystem.hpp"
 
 #include "phx/core/Log.hpp"
-#include "phx/core/Wav.hpp"
+#include "phx/core/WAV.hpp"
 
 #include <AL/al.h>
 #include <AL/alc.h>
@@ -80,7 +80,7 @@ SoundBufferId AudioSystem::load(const std::filesystem::path& file) {
     if (!context_ || file.empty()) return -1;
     const std::string key = file.string();
     if (auto it = byPath_.find(key); it != byPath_.end()) return it->second;
-    PcmMono16 pcm;
+    PCMMono16 pcm;
     std::string err;
     SoundBufferId id = -1;
     if (!loadWav(file, pcm, err) || pcm.samples.empty() || pcm.sampleRate <= 0) {

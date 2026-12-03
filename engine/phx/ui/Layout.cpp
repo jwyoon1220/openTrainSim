@@ -1,4 +1,4 @@
-#include "phx/ui/Ui.hpp"
+#include "phx/ui/UI.hpp"
 
 #include <algorithm>
 #include <cmath>

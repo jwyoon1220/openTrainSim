@@ -1,6 +1,6 @@
 #pragma once
 // TrueType / OpenType text for phx/ui (stb_truetype). Glyphs are rasterised on demand at the
-// exact pixel size into one R8 coverage atlas; phx::UiRenderer uploads the rows that changed.
+// exact pixel size into one R8 coverage atlas; phx::UIRenderer uploads the rows that changed.
 // Faces form a fallback chain (e.g. a Latin face, then a CJK face for Hangul): each character
 // is drawn with the first face that has it. Main thread only.
 #include "phx/core/Types.hpp"
@@ -91,7 +91,7 @@ private:
     Band dirty_{};
 };
 
-// The process-wide atlas used by Painter / measureText and uploaded by UiRenderer.
+// The process-wide atlas used by Painter / measureText and uploaded by UIRenderer.
 FontAtlas& fonts();
 
 // Next code point of UTF-8 text (invalid bytes → U+FFFD); advances `i`.

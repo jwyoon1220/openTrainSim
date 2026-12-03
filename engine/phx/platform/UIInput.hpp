@@ -2,7 +2,7 @@
 // Bridges window input (GLFW codes, phx::InputEvent) to the UI library (phx::ui), which is
 // itself platform-free.
 #include "phx/platform/Window.hpp"
-#include "phx/ui/Ui.hpp"
+#include "phx/ui/UI.hpp"
 
 namespace phx {
 
@@ -10,6 +10,6 @@ namespace phx {
 [[nodiscard]] ui::MouseButton uiButtonFromGlfw(int glfwButton);
 
 // Feeds one window event (framebuffer pixels) into `ui`; true when the UI consumed it.
-bool feedUi(ui::Ui& ui, const InputEvent& event);
+bool feedUi(ui::UI& ui, const InputEvent& event);
 
 } // namespace phx

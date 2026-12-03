@@ -4,7 +4,7 @@
 // compression (stb_dxt). BC1 is 4 bits/texel and BC3 8 bits/texel, against 32 for RGBA8.
 // Thread-safe: meant to run on worker threads, the result is uploaded with UploadQueue.
 #include "phx/core/Types.hpp"
-#include "phx/gpu/Vk.hpp"
+#include "phx/gpu/VK.hpp"
 
 #include <vector>
 

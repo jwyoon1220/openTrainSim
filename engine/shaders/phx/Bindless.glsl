@@ -12,5 +12,5 @@ layout(set = 0, binding = 0) uniform sampler2D gTextures[];
 layout(set = 0, binding = 1, rgba16f) uniform image2D gStorage[];
 layout(set = 0, binding = 2, r32f) uniform image2D gStorageR32[];
 
-#include "post_slots.glsl"
+#include "PostSlots.glsl"
 #endif

@@ -12,7 +12,7 @@ constexpr auto kRW = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_ST
 } // namespace
 
 Bloom::Bloom(VulkanContext& ctx, Bindless& bindless) : ctx_(ctx), bindless_(bindless) {
-    pipe_ = createComputePipeline(ctx_, bindless_, "phx/bloom.comp");
+    pipe_ = createComputePipeline(ctx_, bindless_, "phx/Bloom.comp");
 }
 
 Bloom::~Bloom() {

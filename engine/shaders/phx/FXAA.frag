@@ -1,5 +1,5 @@
 #version 460
-#include "bindless.glsl"
+#include "Bindless.glsl"
 // FXAA on the tonemapped (display-referred) image: edge detection on luma, search along
 // the edge, blend across it; plus sub-pixel aliasing removal.
 layout(location = 0) in vec2 vUV;

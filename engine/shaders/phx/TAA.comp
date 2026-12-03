@@ -1,6 +1,6 @@
 #version 460
-#include "bindless.glsl"
-#include "aa_common.glsl"
+#include "Bindless.glsl"
+#include "AACommon.glsl"
 // Temporal anti-aliasing at render resolution (TAA mode, and in front of FSR 1).
 //  * history reprojected with the camera motion vectors (closest-depth dilation),
 //    Catmull-Rom filtered;

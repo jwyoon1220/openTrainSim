@@ -1,12 +1,12 @@
 # phx_add_shaders(<target>
 #     SOURCES <.vert/.frag/.comp ...>
-#     [PREFIX <subdir>]          # output subdirectory, e.g. "phx" → loadSpirv("phx/taa.comp")
+#     [PREFIX <subdir>]          # output subdirectory, e.g. "phx" → loadSpirv("phx/TAA.comp")
 #     [INCLUDE_DIRS <dirs ...>]  # extra glslc include paths (the engine shader dir is always added)
 #     [DEPENDS <files ...>])     # headers (.glsl) whose change rebuilds every shader
 #
 # Compiles GLSL to SPIR-V into PHX_SHADER_OUTPUT_DIR[/PREFIX] (what phx::loadSpirv reads by
 # default) and creates a custom target that builds them. Games include engine headers as
-# "phx/bindless.glsl" etc.
+# "phx/Bindless.glsl" etc.
 find_program(GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED) # Vulkan SDK / shaderc
 
 set(PHX_SHADER_OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders" CACHE PATH "Where compiled SPIR-V is written (engine + game)")

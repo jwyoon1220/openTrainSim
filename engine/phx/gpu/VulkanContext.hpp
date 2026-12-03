@@ -1,6 +1,6 @@
 #pragma once
 #include "phx/core/Types.hpp"
-#include "phx/gpu/Vk.hpp"
+#include "phx/gpu/VK.hpp"
 
 #include <filesystem>
 #include <string>
@@ -8,13 +8,13 @@
 namespace phx {
 class Window;
 
-struct GpuQueue {
+struct GPUQueue {
     VkQueue queue = VK_NULL_HANDLE;
     u32 family = ~0u;
     bool dedicated = false; // false = aliases the graphics queue
 };
 
-struct GpuCaps {
+struct GPUCaps {
     std::string deviceName;
     u32 apiVersion = 0;
     u32 driverVersion = 0;
@@ -49,10 +49,10 @@ public:
     void usePipelineCacheFile(const std::filesystem::path& file);
     void savePipelineCache() const;
 
-    GpuQueue graphics; // also presents
-    GpuQueue compute;
-    GpuQueue transfer;
-    GpuCaps caps;
+    GPUQueue graphics; // also presents
+    GPUQueue compute;
+    GPUQueue transfer;
+    GPUCaps caps;
 
 private:
     void createInstance(bool enableValidation);

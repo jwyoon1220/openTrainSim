@@ -1,5 +1,5 @@
 #version 460
-#include "bindless.glsl"
+#include "Bindless.glsl"
 // UI triangles (phx::UiRenderer): phx::ui::Vertex, pixel coordinates, top-left origin.
 struct UiVertex { vec2 pos; vec2 uv; uint rgba; uint clipMin; uint clipMax; uint texture; };
 layout(buffer_reference, scalar) readonly buffer UiVertices { UiVertex v[]; };

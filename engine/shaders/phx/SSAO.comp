@@ -1,6 +1,6 @@
 #version 460
-#include "bindless.glsl"
-// Screen-space ambient occlusion (phx/render/Ssao.hpp).
+#include "Bindless.glsl"
+// Screen-space ambient occlusion (phx/render/SSAO.hpp).
 //  mode 0: obscurance from reverse-Z depth (spiral samples, cosine-weighted, distance falloff) → STOR_AO.r
 //  mode 1: 4×4 depth-aware blur of TEX_AO, multiplied into STOR_AO_TARGET
 layout(push_constant, scalar) uniform Push {

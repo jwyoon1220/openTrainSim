@@ -1,4 +1,4 @@
-#include "phx/gpu/GpuProfiler.hpp"
+#include "phx/gpu/GPUProfiler.hpp"
 
 #include "phx/gpu/VulkanContext.hpp"
 
@@ -6,7 +6,7 @@
 
 namespace phx {
 
-GpuProfiler::GpuProfiler(VulkanContext& ctx, u32 framesInFlight) : ctx_(ctx), frames_(framesInFlight) {
+GPUProfiler::GPUProfiler(VulkanContext& ctx, u32 framesInFlight) : ctx_(ctx), frames_(framesInFlight) {
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(ctx.physicalDevice, &props);
     u32 n = 0;
@@ -23,11 +23,11 @@ GpuProfiler::GpuProfiler(VulkanContext& ctx, u32 framesInFlight) : ctx_(ctx), fr
     vkResetQueryPool(ctx.device, pool_, 0, qi.queryCount);
 }
 
-GpuProfiler::~GpuProfiler() {
+GPUProfiler::~GPUProfiler() {
     if (pool_) vkDestroyQueryPool(ctx_.device, pool_, nullptr);
 }
 
-void GpuProfiler::beginFrame(u32 slot) {
+void GPUProfiler::beginFrame(u32 slot) {
     if (!supported_) return;
     Frame& f = frames_[slot];
     if (f.count) {
@@ -50,7 +50,7 @@ void GpuProfiler::beginFrame(u32 slot) {
     f.count = 0;
 }
 
-void GpuProfiler::begin(VkCommandBuffer cmd, u32 slot, const char* name) {
+void GPUProfiler::begin(VkCommandBuffer cmd, u32 slot, const char* name) {
     if (!supported_) return;
     Frame& f = frames_[slot];
     if (f.count >= kMaxScopes) return;
@@ -58,7 +58,7 @@ void GpuProfiler::begin(VkCommandBuffer cmd, u32 slot, const char* name) {
     vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool_, slot * kMaxScopes * 2 + f.count * 2);
 }
 
-void GpuProfiler::end(VkCommandBuffer cmd, u32 slot) {
+void GPUProfiler::end(VkCommandBuffer cmd, u32 slot) {
     if (!supported_) return;
     Frame& f = frames_[slot];
     if (f.count >= kMaxScopes) return;
@@ -66,7 +66,7 @@ void GpuProfiler::end(VkCommandBuffer cmd, u32 slot) {
     ++f.count;
 }
 
-std::string GpuProfiler::report() {
+std::string GPUProfiler::report() {
     std::string s = "gpu:";
     f64 sum = 0;
     for (auto& [name, total] : totals_) {

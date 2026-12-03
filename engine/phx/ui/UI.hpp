@@ -37,7 +37,7 @@ struct Point {
     f32 x = 0;
     f32 y = 0;
 };
-// Triangle-list vertex (phx::UiRenderer draws vertices in threes).
+// Triangle-list vertex (phx::UIRenderer draws vertices in threes).
 struct Vertex {
     f32 x, y;             // pixels, top-left origin
     f32 u, v;             // texture coordinates
@@ -101,7 +101,7 @@ struct Constraint {
 
 class Component;
 class Container;
-class Ui;
+class UI;
 
 // Immediate-mode drawing into a triangle list: rectangles, TrueType text (stb_truetype; the
 // stb_easy_font bitmap font when no font file is found) and anti-aliased vector shapes.
@@ -221,17 +221,17 @@ class Component {
   protected:
     virtual void paint(Painter &painter);
     virtual Component *hitTest(f32 x, f32 y);
-    Ui *ui() const;
+    UI *ui() const;
     const Theme &theme() const;
 
   private:
     friend class Container;
-    friend class Ui;
+    friend class UI;
     virtual void paintTree(Painter &painter);
     Rect bounds_{};
     std::optional<Size> preferred_;
     Container *parent_ = nullptr;
-    Ui *owner_ = nullptr;
+    UI *owner_ = nullptr;
     bool visible_ = true;
     bool enabled_ = true;
     bool focused_ = false;
@@ -266,7 +266,7 @@ class Container : public Component {
 
   private:
     friend class Component;
-    friend class Ui;
+    friend class UI;
     void addImpl(std::unique_ptr<Component> child, Constraint constraint);
     void doLayout();
     void paintTree(Painter &painter) override;
@@ -463,7 +463,7 @@ class ComboBox : public Component {
     void paint(Painter &) override;
 
   private:
-    friend class Ui;
+    friend class UI;
     std::vector<std::string> items_;
     std::vector<bool> enabledItems_;
     int selected_ = -1;
@@ -558,7 +558,7 @@ class Window : public Container {
     void paint(Painter &) override;
 
   private:
-    friend class Ui;
+    friend class UI;
     std::string title_;
     Container *content_ = nullptr;
     bool closable_ = true;
@@ -569,9 +569,9 @@ class Window : public Container {
     std::vector<std::function<void()>> closeListeners_;
 };
 
-class Ui {
+class UI {
   public:
-    explicit Ui(Theme theme = {});
+    explicit UI(Theme theme = {});
     Window &addWindow(std::string title);
     void setScreenSize(f32 w, f32 h);
     bool mouseMove(f32 x, f32 y);

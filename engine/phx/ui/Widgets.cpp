@@ -1,4 +1,4 @@
-#include "phx/ui/Ui.hpp"
+#include "phx/ui/UI.hpp"
 
 #include <algorithm>
 #include <array>
@@ -40,7 +40,7 @@ void Component::setBounds(Rect v) {
         container->layoutDirty_ = true;
     repaint();
 }
-Ui *Component::ui() const {
+UI *Component::ui() const {
     return owner_ ? owner_ : parent_ ? parent_->ui() : nullptr;
 }
 const Theme &Component::theme() const {

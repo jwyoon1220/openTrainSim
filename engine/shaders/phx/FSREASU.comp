@@ -1,6 +1,6 @@
 #version 460
-#include "bindless.glsl"
-#include "aa_common.glsl"
+#include "Bindless.glsl"
+#include "AACommon.glsl"
 // AMD FidelityFX Super Resolution 1 — EASU (edge-adaptive spatial upsampling), render →
 // output resolution, on the TAA result.
 layout(push_constant, scalar) uniform Push {

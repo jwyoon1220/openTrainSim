@@ -1,5 +1,5 @@
 #version 460
-#include "bindless.glsl"
+#include "Bindless.glsl"
 // Bloom (glare of bright light in the eye / lens), Jimenez 2014 style mip chain at half
 // output resolution and below.
 //  pc.mode: 0 = first downsample from the HDR scene (Karis average against fireflies),

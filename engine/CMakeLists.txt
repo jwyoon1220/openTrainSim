@@ -171,8 +171,8 @@ endif ()
 # ---------------------------------------------------------------- core (logging, PNG, types)
 add_library(phx_core STATIC
     phx/core/Log.cpp
-    phx/core/Png.cpp
-    phx/core/Wav.cpp)
+    phx/core/PNG.cpp
+    phx/core/WAV.cpp)
 add_library(phx::core ALIAS phx_core)
 target_include_directories(phx_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(phx_core PUBLIC cxx_std_20)
@@ -191,7 +191,7 @@ add_library(phx_ui STATIC
     phx/ui/Layout.cpp
     phx/ui/Painter.cpp
     phx/ui/Widgets.cpp
-    phx/ui/Ui.cpp)
+    phx/ui/UI.cpp)
 add_library(phx::ui ALIAS phx_ui)
 target_link_libraries(phx_ui PUBLIC phx_core stb)
 target_compile_options(phx_ui PRIVATE ${PHX_WARNINGS})
@@ -199,20 +199,21 @@ target_compile_options(phx_ui PRIVATE ${PHX_WARNINGS})
 # ---------------------------------------------------------------- engine (Vulkan, window, post-processing)
 add_library(phx_engine STATIC
     phx/gpu/BlockCompress.cpp
-    phx/gpu/GpuProfiler.cpp
+    phx/gpu/GPUProfiler.cpp
     phx/gpu/Resources.cpp
     phx/gpu/Swapchain.cpp
     phx/gpu/Textures.cpp
     phx/gpu/Upload.cpp
-    phx/gpu/VmaImpl.cpp
+    phx/gpu/VMAImpl.cpp
     phx/gpu/VulkanContext.cpp
-    phx/platform/UiInput.cpp
+    phx/platform/UIInput.cpp
     phx/platform/Window.cpp
     phx/render/AntiAliasing.cpp
     phx/render/Bloom.cpp
     phx/render/ShadowCascades.cpp
-    phx/render/Ssao.cpp
-    phx/render/UiRenderer.cpp
+    phx/render/SSAO.cpp
+    phx/render/UIPresenter.cpp
+    phx/render/UIRenderer.cpp
     phx/render/Upscaler.cpp)
 add_library(phx::engine ALIAS phx_engine)
 target_include_directories(phx_engine SYSTEM PRIVATE ${PHX_FSR1_DIR})
@@ -229,9 +230,9 @@ target_compile_options(phx_engine PRIVATE ${PHX_WARNINGS} ${PHX_NO_FIELD_INIT})
 # Third-party implementation TU: don't hold it to our warning level. Texture compression is
 # optimised even in debug builds (GCC / Clang only: MSVC refuses /O2 with /RTC1).
 if (MSVC)
-    set_source_files_properties(phx/gpu/VmaImpl.cpp PROPERTIES COMPILE_OPTIONS "/w")
+    set_source_files_properties(phx/gpu/VMAImpl.cpp PROPERTIES COMPILE_OPTIONS "/w")
 else ()
-    set_source_files_properties(phx/gpu/VmaImpl.cpp PROPERTIES COMPILE_OPTIONS "-w")
+    set_source_files_properties(phx/gpu/VMAImpl.cpp PROPERTIES COMPILE_OPTIONS "-w")
     set_source_files_properties(phx/gpu/Textures.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CONFIG:Debug>,-O2,-O3>;-Wno-unused-function")
     set_source_files_properties(phx/gpu/BlockCompress.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CONFIG:Debug>,-O2,-O3>")
 endif ()
@@ -270,7 +271,7 @@ phx_add_shaders(phx_engine_shaders PREFIX phx SOURCES ${PHX_ENGINE_SHADERS} INCL
 
 # ---------------------------------------------------------------- examples
 if (PHX_BUILD_EXAMPLES)
-    add_executable(phx_ui_demo examples/ui_demo.cpp)
+    add_executable(phx_ui_demo examples/UIDemo.cpp)
     phx_engine_executable(phx_ui_demo)
     target_compile_options(phx_ui_demo PRIVATE ${PHX_WARNINGS} ${PHX_NO_FIELD_INIT})
 endif ()
@@ -281,7 +282,7 @@ if (PHX_BUILD_TESTS)
     add_executable(phx_job_tests tests/JobSystemTests.cpp)
     target_link_libraries(phx_job_tests PRIVATE phx_jobs)
     add_test(NAME job_system COMMAND phx_job_tests)
-    add_executable(phx_ui_tests tests/UiTests.cpp)
+    add_executable(phx_ui_tests tests/UITests.cpp)
     target_link_libraries(phx_ui_tests PRIVATE phx_ui)
     add_test(NAME ui COMMAND phx_ui_tests)
 endif ()

@@ -6,19 +6,19 @@
 // prepare(). One host-visible vertex buffer and atlas staging buffer per frame in flight.
 #include "phx/gpu/Resources.hpp"
 #include "phx/ui/Font.hpp"
-#include "phx/ui/Ui.hpp"
+#include "phx/ui/UI.hpp"
 
 #include <span>
 #include <vector>
 
 namespace phx {
 
-class UiRenderer {
+class UIRenderer {
 public:
-    UiRenderer(VulkanContext& ctx, Bindless& bindless, VkFormat colorFormat, u32 framesInFlight, u32 maxVertices = 393216);
-    ~UiRenderer();
-    UiRenderer(const UiRenderer&) = delete;
-    UiRenderer& operator=(const UiRenderer&) = delete;
+    UIRenderer(VulkanContext& ctx, Bindless& bindless, VkFormat colorFormat, u32 framesInFlight, u32 maxVertices = 393216);
+    ~UIRenderer();
+    UIRenderer(const UIRenderer&) = delete;
+    UIRenderer& operator=(const UIRenderer&) = delete;
 
     // Replaces this slot's triangles (vertices beyond maxVertices are dropped, whole
     // triangles only) and stages the font atlas rows that changed.

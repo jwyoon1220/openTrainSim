@@ -1,5 +1,5 @@
 #include "phx/ui/Font.hpp"
-#include "phx/ui/Ui.hpp"
+#include "phx/ui/UI.hpp"
 
 #include <stb_easy_font.h>
 

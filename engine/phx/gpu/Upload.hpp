@@ -4,7 +4,7 @@
 //    recorded into the frame's command buffer (record()) and the arena is reused once that
 //    frame's fence has been waited on (beginFrame()). A per-frame byte budget spreads large
 //    loads over several frames instead of hitching.
-//  * GpuHeap — one large device-local buffer sub-allocated with a VMA virtual block (vertex /
+//  * GPUHeap — one large device-local buffer sub-allocated with a VMA virtual block (vertex /
 //    index pools): no per-mesh VkBuffer, no per-mesh allocation, frees deferred until no frame
 //    in flight can still read the range.
 #include "phx/gpu/BlockCompress.hpp"
@@ -63,12 +63,12 @@ private:
 
 // Sizes and offsets are in elements of `elementSize` bytes, so e.g. 24-byte vertices pack
 // without padding and an offset is directly a vertexOffset / firstIndex.
-class GpuHeap {
+class GPUHeap {
 public:
-    GpuHeap(VulkanContext& ctx, VkDeviceSize elementCount, VkDeviceSize elementSize, VkBufferUsageFlags usage);
-    ~GpuHeap();
-    GpuHeap(const GpuHeap&) = delete;
-    GpuHeap& operator=(const GpuHeap&) = delete;
+    GPUHeap(VulkanContext& ctx, VkDeviceSize elementCount, VkDeviceSize elementSize, VkBufferUsageFlags usage);
+    ~GPUHeap();
+    GPUHeap(const GPUHeap&) = delete;
+    GPUHeap& operator=(const GPUHeap&) = delete;
 
     struct Range {
         VmaVirtualAllocation handle = VK_NULL_HANDLE;

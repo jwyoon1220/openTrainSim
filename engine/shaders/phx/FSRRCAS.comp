@@ -1,6 +1,6 @@
 #version 460
-#include "bindless.glsl"
-#include "aa_common.glsl"
+#include "Bindless.glsl"
+#include "AACommon.glsl"
 // AMD FidelityFX Super Resolution 1 — RCAS (robust contrast-adaptive sharpening) at output
 // resolution; input = EASU output (FSR modes) or the TAA history (TAA mode, counters TAA
 // softness).

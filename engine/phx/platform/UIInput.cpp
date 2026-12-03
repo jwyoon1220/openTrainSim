@@ -1,4 +1,4 @@
-#include "phx/platform/UiInput.hpp"
+#include "phx/platform/UIInput.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -31,7 +31,7 @@ ui::MouseButton uiButtonFromGlfw(int b) {
                                          : ui::MouseButton::Left;
 }
 
-bool feedUi(ui::Ui& ui, const InputEvent& e) {
+bool feedUi(ui::UI& ui, const InputEvent& e) {
     switch (e.type) {
     case InputEvent::Type::Key:
         return ui.key(uiKeyFromGlfw(e.code), e.down, e.mods & GLFW_MOD_SHIFT, e.mods & GLFW_MOD_CONTROL);

@@ -1,5 +1,5 @@
 #version 460
-#include "bindless.glsl"
+#include "Bindless.glsl"
 layout(push_constant, scalar) uniform Push { uint64_t vertices; uint width; uint height; uint atlas; } pc;
 layout(location = 0) in vec4 vColor;
 layout(location = 1) in vec2 vUv;

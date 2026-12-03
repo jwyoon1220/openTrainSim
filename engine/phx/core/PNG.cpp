@@ -1,4 +1,4 @@
-#include "phx/core/Png.hpp"
+#include "phx/core/PNG.hpp"
 
 #include <algorithm>
 #include <cstdio>

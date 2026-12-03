@@ -136,9 +136,9 @@ void UploadQueue::record(VkCommandBuffer cmd) {
     f.images.clear();
 }
 
-// ------------------------------------------------------------------ GpuHeap
+// ------------------------------------------------------------------ GPUHeap
 
-GpuHeap::GpuHeap(VulkanContext& ctx, VkDeviceSize elementCount, VkDeviceSize elementSize, VkBufferUsageFlags usage)
+GPUHeap::GPUHeap(VulkanContext& ctx, VkDeviceSize elementCount, VkDeviceSize elementSize, VkBufferUsageFlags usage)
     : ctx_(ctx), capacity_(elementCount), elementSize_(elementSize) {
     buffer_ = createBuffer(ctx, elementCount * elementSize, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::DeviceLocal);
     VmaVirtualBlockCreateInfo ci{};
@@ -146,14 +146,14 @@ GpuHeap::GpuHeap(VulkanContext& ctx, VkDeviceSize elementCount, VkDeviceSize ele
     VK_CHECK(vmaCreateVirtualBlock(&ci, &block_));
 }
 
-GpuHeap::~GpuHeap() {
+GPUHeap::~GPUHeap() {
     for (Pending& p : pending_) vmaVirtualFree(block_, p.range.handle);
     vmaClearVirtualBlock(block_);
     vmaDestroyVirtualBlock(block_);
     destroyBuffer(ctx_, buffer_);
 }
 
-bool GpuHeap::allocate(VkDeviceSize size, Range& out) {
+bool GPUHeap::allocate(VkDeviceSize size, Range& out) {
     VmaVirtualAllocationCreateInfo ai{};
     ai.size = size;
     ai.alignment = 1;
@@ -166,13 +166,13 @@ bool GpuHeap::allocate(VkDeviceSize size, Range& out) {
     return true;
 }
 
-void GpuHeap::free(Range& range, u32 delayFrames) {
+void GPUHeap::free(Range& range, u32 delayFrames) {
     if (!range.valid()) return;
     pending_.push_back({range, delayFrames});
     range = {};
 }
 
-void GpuHeap::retireFrame() {
+void GPUHeap::retireFrame() {
     for (std::size_t i = 0; i < pending_.size();) {
         if (pending_[i].frames-- == 0) {
             vmaVirtualFree(block_, pending_[i].range.handle);

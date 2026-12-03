@@ -22,7 +22,7 @@ constexpr auto kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 constexpr auto kRW = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
 
 // Push-constant blocks (mirror the shaders' `Push`).
-struct TaaPush { u32 writeSlot, reset; };
+struct TAAPush { u32 writeSlot, reset; };
 struct EasuPush { u32 con[4][4]; u32 historySlot; };
 struct RcasPush { u32 con[4]; u32 src; };
 struct NoPush {};
@@ -38,10 +38,10 @@ void dispatch(VkCommandBuffer cmd, VkPipeline pipe, const Bindless& bl, const P&
 } // namespace
 
 AntiAliasing::AntiAliasing(VulkanContext& ctx, Bindless& bindless) : ctx_(ctx), bindless_(bindless) {
-    taaPipe_ = createComputePipeline(ctx_, bindless_, "phx/taa.comp");
-    easuPipe_ = createComputePipeline(ctx_, bindless_, "phx/fsr_easu.comp");
-    rcasPipe_ = createComputePipeline(ctx_, bindless_, "phx/fsr_rcas.comp");
-    ssaaPipe_ = createComputePipeline(ctx_, bindless_, "phx/ssaa_down.comp");
+    taaPipe_ = createComputePipeline(ctx_, bindless_, "phx/TAA.comp");
+    easuPipe_ = createComputePipeline(ctx_, bindless_, "phx/FSREASU.comp");
+    rcasPipe_ = createComputePipeline(ctx_, bindless_, "phx/FSRRCAS.comp");
+    ssaaPipe_ = createComputePipeline(ctx_, bindless_, "phx/SSAADown.comp");
 }
 
 AntiAliasing::~AntiAliasing() {
@@ -97,7 +97,7 @@ void AntiAliasing::resize(UpscaleMode mode, VkExtent2D render, VkExtent2D displa
         bindless_.setSampled(kTexLdr, ldr_.view);
         if (ldrFormat != ldrFormat_) {
             if (fxaaPipe_) vkDestroyPipeline(ctx_.device, fxaaPipe_, nullptr);
-            fxaaPipe_ = createGraphicsPipeline(ctx_, bindless_, {"phx/fullscreen.vert", "phx/fxaa.frag", ldrFormat, false});
+            fxaaPipe_ = createGraphicsPipeline(ctx_, bindless_, {"phx/Fullscreen.vert", "phx/FXAA.frag", ldrFormat, false});
             ldrFormat_ = ldrFormat;
         }
     }
@@ -127,7 +127,7 @@ void AntiAliasing::resolve(VkCommandBuffer cmd, const Image& out, bool reset) {
     historySlot_ ^= 1u;
     Image& cur = history_[historySlot_];
     imageBarrier(cmd, cur.image, kCompute, kRW, kCompute, kRW, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
-    dispatch(cmd, taaPipe_, bindless_, TaaPush{historySlot_, reset ? 1u : 0u}, render_);
+    dispatch(cmd, taaPipe_, bindless_, TAAPush{historySlot_, reset ? 1u : 0u}, render_);
     imageBarrier(cmd, cur.image, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, kCompute, kRW, VK_IMAGE_LAYOUT_GENERAL,
                  VK_IMAGE_LAYOUT_GENERAL);
     u32 sharpenInput = kTexHistory0 + historySlot_;

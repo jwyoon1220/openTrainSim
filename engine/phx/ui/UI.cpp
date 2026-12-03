@@ -1,4 +1,4 @@
-#include "phx/ui/Ui.hpp"
+#include "phx/ui/UI.hpp"
 #include "phx/ui/Font.hpp"
 
 #include <algorithm>
@@ -20,9 +20,9 @@ bool isInteractive(Component *component) {
 }
 } // namespace
 
-Ui::Ui(Theme theme) : theme_(theme) {
+UI::UI(Theme theme) : theme_(theme) {
 }
-Window &Ui::addWindow(std::string title) {
+Window &UI::addWindow(std::string title) {
     auto window = std::make_unique<Window>(std::move(title));
     Window &result = *window;
     std::function<void(Component &)> attach = [&](Component &c) {
@@ -39,31 +39,31 @@ Window &Ui::addWindow(std::string title) {
     dirty();
     return result;
 }
-void Ui::setScreenSize(f32 w, f32 h) {
+void UI::setScreenSize(f32 w, f32 h) {
     if (screen_.w != w || screen_.h != h) {
         screen_ = {w, h};
         dirty(true);
     }
 }
-void Ui::dirty(bool layout) {
+void UI::dirty(bool layout) {
     dirty_ = true;
     if (layout)
         for (auto &w : windows_)
             w->layoutDirty_ = true;
 }
-Window *Ui::frontWindow() const {
+Window *UI::frontWindow() const {
     for (auto i = windows_.rbegin(); i != windows_.rend(); ++i)
         if ((*i)->visible())
             return i->get();
     return nullptr;
 }
-Component *Ui::hit(f32 x, f32 y) const {
+Component *UI::hit(f32 x, f32 y) const {
     for (auto i = windows_.rbegin(); i != windows_.rend(); ++i)
         if (Component *h = (*i)->hitTest(x, y))
             return h;
     return nullptr;
 }
-void Ui::bringToFront(Window &w) {
+void UI::bringToFront(Window &w) {
     auto i = std::find_if(windows_.begin(), windows_.end(), [&w](const auto &p) { return p.get() == &w; });
     if (i != windows_.end() && i + 1 != windows_.end()) {
         auto p = std::move(*i);
@@ -72,7 +72,7 @@ void Ui::bringToFront(Window &w) {
         dirty();
     }
 }
-void Ui::setFocus(Component *c) {
+void UI::setFocus(Component *c) {
     if (c && (!c->focusable() || !c->visible() || !c->enabled()))
         c = nullptr;
     if (focus_ == c)
@@ -88,7 +88,7 @@ void Ui::setFocus(Component *c) {
     }
 }
 
-bool Ui::mouseMove(f32 x, f32 y) {
+bool UI::mouseMove(f32 x, f32 y) {
     mouseX_ = x;
     mouseY_ = y;
     Component *next = popup_ && popupRect_.contains(x, y) ? popup_ : hit(x, y);
@@ -117,7 +117,7 @@ bool Ui::mouseMove(f32 x, f32 y) {
         hover_->onMouseMove(x, y);
     return wantsMouse();
 }
-bool Ui::popupHit(f32 x, f32 y, bool select) {
+bool UI::popupHit(f32 x, f32 y, bool select) {
     if (!popup_ || !popupRect_.contains(x, y))
         return false;
     const int index = popupFirst_ + static_cast<int>((y - popupRect_.y) / theme_.rowHeight);
@@ -128,7 +128,7 @@ bool Ui::popupHit(f32 x, f32 y, bool select) {
     }
     return true;
 }
-bool Ui::mouseButton(MouseButton b, bool down) {
+bool UI::mouseButton(MouseButton b, bool down) {
     if (down && popup_) {
         if (popupHit(mouseX_, mouseY_, true))
             return true;
@@ -152,7 +152,7 @@ bool Ui::mouseButton(MouseButton b, bool down) {
     target->onMouseRelease(b, mouseX_, mouseY_);
     return true;
 }
-bool Ui::mouseWheel(f32 a) {
+bool UI::mouseWheel(f32 a) {
     if (popup_) {
         const int visibleRows = static_cast<int>(popupRect_.h / theme_.rowHeight);
         const int maximum = std::max(0, static_cast<int>(popup_->items_.size()) - visibleRows);
@@ -167,7 +167,7 @@ bool Ui::mouseWheel(f32 a) {
     c->onMouseWheel(a);
     return true;
 }
-void Ui::collectFocusable(Component &c, std::vector<Component *> &out) {
+void UI::collectFocusable(Component &c, std::vector<Component *> &out) {
     if (!c.visible() || !c.enabled())
         return;
     if (c.focusable())
@@ -176,7 +176,7 @@ void Ui::collectFocusable(Component &c, std::vector<Component *> &out) {
         for (const auto &child : p->children())
             collectFocusable(*child, out);
 }
-void Ui::cycleFocus(bool reverse) {
+void UI::cycleFocus(bool reverse) {
     Window *w = frontWindow();
     if (!w)
         return;
@@ -190,7 +190,7 @@ void Ui::cycleFocus(bool reverse) {
                         : (static_cast<std::size_t>(it - list.begin()) + (reverse ? list.size() - 1 : 1)) % list.size();
     setFocus(list[n]);
 }
-bool Ui::key(Key k, bool down, bool shift, bool ctrl) {
+bool UI::key(Key k, bool down, bool shift, bool ctrl) {
     if (k == Key::Tab && down) {
         cycleFocus(shift);
         return frontWindow() != nullptr;
@@ -209,22 +209,22 @@ bool Ui::key(Key k, bool down, bool shift, bool ctrl) {
     focus_->onKey(k, down, shift, ctrl);
     return true;
 }
-bool Ui::character(u32 c) {
+bool UI::character(u32 c) {
     if (!wantsKeyboard())
         return false;
     focus_->onChar(c);
     return true;
 }
-bool Ui::wantsMouse() const {
+bool UI::wantsMouse() const {
     return capture_ || popup_ || hit(mouseX_, mouseY_);
 }
-bool Ui::wantsKeyboard() const {
+bool UI::wantsKeyboard() const {
     return isInteractive(focus_) && containingWindow(focus_) != nullptr;
 }
-bool Ui::anyWindowVisible() const {
+bool UI::anyWindowVisible() const {
     return std::any_of(windows_.begin(), windows_.end(), [](const auto &w) { return w->visible(); });
 }
-void Ui::openCombo(ComboBox &c) {
+void UI::openCombo(ComboBox &c) {
     popup_ = &c;
     popupFirst_ = 0;
     popupHover_ = -1;
@@ -239,7 +239,7 @@ void Ui::openCombo(ComboBox &c) {
     popupRect_ = {x, y, std::min(c.bounds().w, screen_.w), height};
     dirty();
 }
-void Ui::closePopup() {
+void UI::closePopup() {
     if (popup_) {
         popup_ = nullptr;
         popupHover_ = -1;
@@ -247,7 +247,7 @@ void Ui::closePopup() {
     }
 }
 
-void Ui::windowHidden(Window &window) {
+void UI::windowHidden(Window &window) {
     auto belongs = [&window](Component *component) { return component && containingWindow(component) == &window; };
     if (belongs(hover_)) {
         hover_->onMouseExit();
@@ -261,7 +261,7 @@ void Ui::windowHidden(Window &window) {
         closePopup();
 }
 
-bool Ui::build(std::vector<Vertex> &out) {
+bool UI::build(std::vector<Vertex> &out) {
     if (fonts().generation() != fontGeneration_) // atlas cleared: cached glyph UVs are stale
         dirty_ = true;
     if (!dirty_)

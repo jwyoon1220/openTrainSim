@@ -2,7 +2,7 @@
 // GPU timestamp profiler: named scopes per frame, resolved when the frame slot is
 // reused (after its timeline wait), averaged over the stats window.
 #include "phx/core/Types.hpp"
-#include "phx/gpu/Vk.hpp"
+#include "phx/gpu/VK.hpp"
 
 #include <array>
 #include <string>
@@ -11,12 +11,12 @@
 namespace phx {
 class VulkanContext;
 
-class GpuProfiler {
+class GPUProfiler {
 public:
     static constexpr u32 kMaxScopes = 16;
 
-    GpuProfiler(VulkanContext& ctx, u32 framesInFlight);
-    ~GpuProfiler();
+    GPUProfiler(VulkanContext& ctx, u32 framesInFlight);
+    ~GPUProfiler();
 
     // Render thread, after the slot's previous submission completed: read back and reset.
     void beginFrame(u32 slot);

@@ -23,7 +23,7 @@ set(CMAKE_CXX_STANDARD 20)
 
 add_subdirectory(engine)                       # 또는 FetchContent
 
-add_executable(MyGame src/main.cpp ...)
+add_executable(MyGame src/Main.cpp ...)
 phx_engine_executable(MyGame)                  # phx::engine 링크 + 엔진 셰이더 + DLSS 런타임 복사
 
 file(GLOB MY_SHADERS CONFIGURE_DEPENDS shaders/*.vert shaders/*.frag shaders/*.comp)
@@ -31,9 +31,9 @@ phx_add_shaders(my_shaders SOURCES ${MY_SHADERS} INCLUDE_DIRS ${CMAKE_CURRENT_SO
 add_dependencies(MyGame my_shaders)
 ```
 
-- 셰이더는 `build/shaders/`(게임)와 `build/shaders/phx/`(엔진)에 SPIR-V로 컴파일되고, `loadSpirv("phx/taa.comp")`처럼 이름으로 읽습니다. 배포할 때는 `setShaderDirectory()`로 위치를 바꿉니다.
+- 셰이더는 `build/shaders/`(게임)와 `build/shaders/phx/`(엔진)에 SPIR-V로 컴파일되고, `loadSpirv("phx/TAA.comp")`처럼 이름으로 읽습니다. 배포할 때는 `setShaderDirectory()`로 위치를 바꿉니다.
 - 엔진 단독 빌드: `cmake -S engine -B build-engine && cmake --build build-engine` (테스트와 `phx_ui_demo` 예제 포함).
-- 최소 사용 예: [`examples/ui_demo.cpp`](examples/ui_demo.cpp). 창, 스왑체인, UI 창을 띄우고, DLSS를 조사하고, AA·블룸 모듈을 만듭니다.
+- 최소 사용 예: [`examples/UIDemo.cpp`](examples/UIDemo.cpp). 창, 스왑체인, UI 창을 띄우고, DLSS를 조사하고, AA·블룸 모듈을 만듭니다.
 
 | CMake 옵션 | 기본값 | 설명 |
 |---|---|---|
@@ -44,9 +44,9 @@ add_dependencies(MyGame my_shaders)
 
 ## 바인드리스 규약
 
-모든 파이프라인은 `Bindless` 디스크립터 세트 하나와 128 B 푸시 상수 범위(`VK_SHADER_STAGE_ALL`)를 공유합니다. 푸시 상수의 의미는 셰이더마다 스스로 선언합니다. 게임 셰이더는 `#include "phx/bindless.glsl"`로 디스크립터 배열과 엔진 슬롯 이름을 가져옵니다.
+모든 파이프라인은 `Bindless` 디스크립터 세트 하나와 128 B 푸시 상수 범위(`VK_SHADER_STAGE_ALL`)를 공유합니다. 푸시 상수의 의미는 셰이더마다 스스로 선언합니다. 게임 셰이더는 `#include "phx/Bindless.glsl"`로 디스크립터 배열과 엔진 슬롯 이름을 가져옵니다.
 
-엔진은 **샘플 슬롯 1000–1023, 스토리지 슬롯 48–63**을 예약합니다(`phx/render/PostSlots.hpp` ↔ `shaders/phx/post_slots.glsl`). 나머지는 게임이 씁니다. 게임이 채워야 하는 입력은 다음과 같습니다.
+엔진은 **샘플 슬롯 1000–1023, 스토리지 슬롯 48–63**을 예약합니다(`phx/render/PostSlots.hpp` ↔ `shaders/phx/PostSlots.glsl`). 나머지는 게임이 씁니다. 게임이 채워야 하는 입력은 다음과 같습니다.
 
 | 슬롯 | 누가 씀 | 내용 |
 |---|---|---|
@@ -83,7 +83,7 @@ uiRenderer.prepare(cmd, slot);                                // 렌더 패스 �
 uiRenderer.record(cmd, slot, extent);                         // 스왑체인 패스 안에서
 ```
 
-`phx::ui`는 GPU와 무관하므로 단위 테스트(`tests/UiTests.cpp`)로 검증하고, 정점(`ui::Vertex`, 삼각형 목록, 픽셀 좌표, 클립 사각형과 텍스처 슬롯 포함)은 다른 스레드로 그대로 넘길 수 있습니다.
+`phx::ui`는 GPU와 무관하므로 단위 테스트(`tests/UITests.cpp`)로 검증하고, 정점(`ui::Vertex`, 삼각형 목록, 픽셀 좌표, 클립 사각형과 텍스처 슬롯 포함)은 다른 스레드로 그대로 넘길 수 있습니다.
 
 ### 글꼴
 

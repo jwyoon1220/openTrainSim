@@ -1,4 +1,4 @@
-#include "phx/core/Wav.hpp"
+#include "phx/core/WAV.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -39,7 +39,7 @@ double floatSample(const uint8_t* p, unsigned width) {
 
 } // namespace
 
-bool decodeWav(const std::vector<uint8_t>& bytes, PcmMono16& out, std::string& error) {
+bool decodeWav(const std::vector<uint8_t>& bytes, PCMMono16& out, std::string& error) {
     out = {};
     error.clear();
     const auto fail = [&](const char* message) {
@@ -113,7 +113,7 @@ bool decodeWav(const std::vector<uint8_t>& bytes, PcmMono16& out, std::string& e
     return true;
 }
 
-bool loadWav(const std::filesystem::path& file, PcmMono16& out, std::string& error) {
+bool loadWav(const std::filesystem::path& file, PCMMono16& out, std::string& error) {
     std::ifstream input(file, std::ios::binary | std::ios::ate);
     const auto size = input.tellg();
     std::vector<uint8_t> bytes;
@@ -131,6 +131,16 @@ bool loadWav(const std::filesystem::path& file, PcmMono16& out, std::string& err
         return false;
     }
     return decodeWav(bytes, out, error);
+}
+
+bool writeWav(const std::filesystem::path& file, std::span<const int16_t> samples, int sampleRate) {
+    std::ofstream f(file, std::ios::binary | std::ios::trunc);
+    auto put = [&](auto v) { f.write(reinterpret_cast<const char*>(&v), sizeof v); }; // little endian
+    const uint32_t bytes = uint32_t(samples.size_bytes()), rate = uint32_t(sampleRate);
+    f.write("RIFF", 4), put(uint32_t(36 + bytes)), f.write("WAVEfmt ", 8), put(uint32_t(16)), put(uint16_t(1)), put(uint16_t(1));
+    put(rate), put(rate * 2), put(uint16_t(2)), put(uint16_t(16));
+    f.write("data", 4), put(bytes), f.write(reinterpret_cast<const char*>(samples.data()), std::streamsize(bytes));
+    return bool(f);
 }
 
 } // namespace phx
