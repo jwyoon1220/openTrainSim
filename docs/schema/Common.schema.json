@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Common.schema.json",
+  "title": "공통 정의",
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^[a-z]{2}\\.[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}$",
+      "maxLength": 255,
+      "description": "<국가>.<namespace>.<종류>.<이름> (docs/railway-world-architecture-spec.md §3)"
+    },
+    "detailAddress": {
+      "type": "string",
+      "pattern": "^[a-z]{2}\\.[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}:(node|edge|port|switch|signal|block|route|platform|stop|balise|limit|track)\\.[a-z0-9][a-z0-9_]{0,62}$",
+      "maxLength": 255
+    },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "ident": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,62}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "locale": {
+      "type": "string",
+      "pattern": "^[a-z]{2}_[a-z]{2}$"
+    }
+  }
+}

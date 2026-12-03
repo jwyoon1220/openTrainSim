@@ -1,0 +1,18 @@
+// 대피·추월 예제: 완행이 나루역 대피선에서 급행을 먼저 보냅니다(Overtake.traffic.json).
+// openTrainSim examples/world/Overtake/Overtake.world.json
+{
+  "format": "ots-world",
+  "formatVersion": 1,
+  "packages": [
+    "PassingMacro",
+    "PassingDetail"
+  ],
+  "drive": {
+    "name": "대피·추월 예제 가람 → 다솜",
+    "from": "zz.passing.station.garam:edge.e1@10",
+    "to": "zz.passing.station.dasom:edge.e1@590",
+    "train": "../../trains/test-emu",
+    "startTime": "08:00",
+    "utcOffset": 0
+  }
+}

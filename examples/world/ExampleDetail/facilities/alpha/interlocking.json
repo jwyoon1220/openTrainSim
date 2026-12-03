@@ -1,0 +1,51 @@
+// 가상 상세 선로 예제(zz: 가상 국가). 실제 철도·배선이 아닙니다.
+{
+  "routes": [
+    {
+      "id": "arr1",
+      "entry": "home",
+      "exit": "shunt",
+      "path": [
+        "e6",
+        "e2"
+      ]
+    },
+    {
+      "id": "arr2",
+      "entry": "home",
+      "path": [
+        "e6",
+        "e5",
+        "e4"
+      ]
+    },
+    {
+      "id": "dep1",
+      "entry": "dep1",
+      "path": [
+        "e2",
+        "e6"
+      ],
+      "switches": {
+        "w1": 0
+      }
+    },
+    {
+      "id": "dep2",
+      "entry": "dep2",
+      "path": [
+        "e4",
+        "e5",
+        "e6"
+      ]
+    },
+    {
+      "id": "shunt1",
+      "entry": "shunt",
+      "path": [
+        "e2",
+        "e1"
+      ]
+    }
+  ]
+}

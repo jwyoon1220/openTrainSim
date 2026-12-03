@@ -27,6 +27,15 @@ Visual Studio의 "폴더 열기"나 CLion(MSVC 툴체인)에서는 `windows-msvc
 
 첫 실행 때 실행 파일 옆에 주석이 달린 `openTrainSim.cfg`가 생깁니다(시야 거리, MSAA, 텍스처 크기, 힙 크기, 컨트롤 파일 등).
 
+## 메인 화면
+
+노선을 지정하지 않고 실행하면 메인 화면이 뜹니다(`--menu`로 지정해도 됩니다).
+- 데이터 폴더(`[content] dataDir`, 없으면 실행 파일 옆이나 작업 폴더의 `data/`)를 훑어 노선과 열차 목록을 만듭니다.
+  - 노선: `Railway/Route` 아래의 `.csv`·`.rw` 중 노선 명령이 있는 파일, `*.route.json`, `drive`가 있는 `*.world.json`(컴파일된 세계). 오브젝트 CSV는 거릅니다.
+  - 열차: `train.dat`가 있는 폴더. `Railway/` 아래의 AI 열차 모델(TFO)은 뺍니다.
+- 노선의 `Route.Comment`·`Route.Image`·`Train.Folder`, 열차의 `train.txt` 첫 줄과 `train.png`를 보여 줍니다.
+- 출발 시각, 멀티플레이 서버 주소, 이름, 관제사 접속, 자동 운전을 고르고 Enter로 시작합니다. 운행을 끝내면 메인 화면으로 돌아오고, 마지막 선택은 `[menu]`에 저장됩니다.
+
 ## 조작 (openBVE와 동일, 변경 가능)
 
 키 설정은 openBVE의 컨트롤 파일 형식을 그대로 읽습니다. `[controls] file`이 비어 있으면 `~/.config/OpenBve/Settings/*/controls.cfg`(본인의 openBVE 설정)를 자동으로 쓰고, 없으면 openBVE `Default.controls`와 같은 기본값을 씁니다. 1.4.4+ 이름(`Period`)과 옛 SDL 이름(`PERIOD`) 모두 읽습니다.
@@ -45,6 +54,12 @@ Visual Studio의 "폴더 열기"나 CLion(MSVC 툴체인)에서는 `windows-msvc
 | Esc | 설정 창: 그래픽(AA·DLSS·FSR·프레임 생성·VSync·시야 거리·FOV), 시뮬레이션, 조작 |
 | F10 / F11 | HUD 숨김 / 후면 컬링 토글 |
 | Ctrl+X / Ctrl+J / Pause / Ctrl+Q | 프로파일러 → 프로파일러+통계 → 끔 / 배속 / 일시정지 / 종료 |
+| G (누르고 말하기) | 무전 PTT: 말한 내용을 인식해 교신 절차를 진행합니다(멀티플레이에서는 음성도 송신) |
+| K | 앞쪽 전철기 정위 ↔ 반위 전환 (자체 노선의 분기기, 열차가 올라서 있으면 쇄정) |
+| Y / U / I | 관제 호출(출발 허가 요청) / 첫째·둘째 응답 고르기(마이크 없을 때). 관제사: Y 콘솔 열기, U 인식된 지시 송신, I 취소 |
+| C | 운전실 교대: 정차 중 역전기 중립에서 반대편 운전실로 옮겨 반대 방향(하행·역방향)으로 운전 |
+| F7 | 관제센터(CTC) 들어가기 / 나오기: 관제실을 걸어 다니며(WASD) 표시반과 진로 제어반으로 관제 (싱글플레이) |
+| E | 상호작용 (네이티브 노선): 운전실 근처에서 탑승, 정차 중 하차, 관제센터 정문에서 입장, 관제실에서 밖으로 |
 
 ## 그래픽
 
@@ -53,6 +68,7 @@ Visual Studio의 "폴더 열기"나 CLion(MSVC 툴체인)에서는 `windows-msvc
 - **태양 그림자:** 노선의 광원 방향으로 4단 캐스케이드 섀도맵을 그립니다. 캐노피, 고가, 열차 그림자가 생기고, 운전실에서는 숨겨진 차체가 그림자를 드리워 창으로만 햇빛이 들어옵니다(`cabSunlight`). 설정은 `shadows`, `shadowResolution`, `shadowDistance`, `shadowStrength`입니다.
 - **앰비언트 오클루전(SSAO):** 깊이 버퍼만으로 모서리, 틈, 물체 아래를 어둡게 합니다(`ssao`, `ssaoRadius`, `ssaoStrength`).
 - **조명:** 위는 하늘빛, 아래는 지면빛인 반구 앰비언트(`hemisphereLight`)와 약한 태양 하이라이트(`specular`)를 씁니다. openBVE의 밝기 범위는 그대로 유지합니다.
+- **내장 선로:** `builtinTrack = true`이면 openBVE 노선의 `Track.RailType` 객체를 모두 내장 선로(KS 60kg 레일, 콘크리트 침목과 체결구, 자갈 도상)로 바꿉니다. 지면, 벽, 교량 같은 다른 객체는 그대로 두고, 레일 객체가 없는 레일에는 선로를 놓지 않습니다. 노선을 다시 불러와야 적용되며 기본값은 꺼짐입니다.
 - **출력:** 밝은 곳 주변에 블룸을 넣고, 약한 S-커브 대비, 채도, 비네트를 줍니다(`bloom`, `contrast`, `saturation`, `vignette`, 0이면 끔).
 
 ## VVVF 구동음 합성 (vvvf.json)
@@ -79,18 +95,62 @@ Visual Studio의 "폴더 열기"나 CLion(MSVC 툴체인)에서는 `windows-msvc
 ./build/ots_check --safety examples/routes/safety-test.route.json examples/trains/test-emu obey examples/routes/safety-test.traffic.json
 ```
 
+### 실제 노선: 경부선 세마 ~ 화서
+
+OpenStreetMap 선로 중심선과 DEM 표고를 측량해서 만든 실제 노선 `examples/routes/gyeongbu-sema-hwaseo/`가 있습니다. 12.7 km, 세마·병점·세류·수원·화서 5개 역, 4선(복복선)과 실제 지형을 갖췄습니다. 만드는 법과 정확도는 [docs/survey.md](docs/survey.md)에 있습니다.
+
+```
+./build/ots_survey examples/routes/gyeongbu-sema-hwaseo/survey.json
+./build/openTrainSim examples/routes/gyeongbu-sema-hwaseo/gyeongbu-sema-hwaseo.route.json
+```
+
+### 거시 선로망: OSM 가져오기
+
+`ots_osm_import`는 OpenStreetMap 추출에서 역·연결·노선으로 된 거시 선로망 패키지를 만듭니다. 견본은 병점–서울 일대(시설 83, 연결 88, 노선 13)의 `examples/world/GyeongbuOSM`입니다. 자세한 내용은 [docs/osm-import.md](docs/osm-import.md)에 있습니다.
+
+```
+./build/ots_osm_import examples/routes/gyeongbu-byeongjeom-seoul/osm.json --out examples/world/GyeongbuOSM --country kr --ns osm --package gyeongbu_osm
+./build/ots_check --macro examples/world/GyeongbuOSM --lang ko_kr
+```
+
+노선 파일에 `"packages"`와 역의 `"address"`를 적으면 HUD·관제센터·무전의 역 이름을 패키지 언어 파일에서 가져옵니다. `--lang en_us`로 영어 이름도 됩니다([docs/route-format.md](docs/route-format.md#표시-이름)).
+
+### 상세 선로 세계 컴파일
+
+콘텐츠 패키지의 시설·구간 상세 파일(위상, 선형, 경계 포트, 신호, 폐색, 진로, 승강장, 속성, 이정)을 하나의 선로 그래프로 컴파일합니다.
+- 컴파일하면서 하는 일: 대체 구현 선택, 경계 포트 연결 검사, 거시 선로망과 대조
+- 결과물: 캐시(`.otscache`)
+- 컴파일한 그래프로 쓰는 도구: 경로 탐색(궤간·전철화·단방향 호환성), 연동(진로 경합·쇄정), CTC 배선도
+
+예제는 가상 세계 `examples/world/ExampleWorld.world.json`입니다. 자세한 내용은 [docs/world-compile.md](docs/world-compile.md)에 있습니다.
+
+세계 파일에 `drive`(출발·도착 선로 위치)를 적으면 게임이 그 경로를 노선처럼 달립니다. 경로의 선형, 속도 제한, 보안장치, 승강장(역), 신호, 옆 선로(측선·루프·복선)와 분기기, 갈라지는 지선이 컴파일된 세계에서 옵니다. 시나리오 패키지로 서행·운휴·선형 교체를 적용할 수 있습니다([세계 달리기](docs/world-compile.md#세계-달리기)).
+
+```
+./build/openTrainSim examples/world/ExampleWorld.world.json
+./build/ots_check --world-route examples/world/ExampleWorld.world.json 경로.route.json
+./build/ots_check --compile examples/world/ExampleWorld.world.json --cache cache --schematic board.svg --ref zz.example.line.main/main
+./build/ots_check --compile examples/world/ExampleWorld.world.json --path "zz.example.station.alpha:edge.e2@100" "zz.example.station.bravo:edge.e4@100" --electric ac25k --signalling ats
+./build/ots_check --world-selftest
+```
+
 ## 다른 열차 (traffic.json)
 
-노선에 여러 열차가 함께 달립니다. 모든 열차가 같은 폐색 구간을 쓰므로, 앞 열차가 있는 구간은 정지 현시가 되고 뒤 구간 신호가 차례로 바뀝니다. 노선의 `Route.RunInterval`(openBVE와 같은 선행 열차)을 읽습니다. 노선 옆 `<노선명>.traffic.json`에는 선행·후속 열차, 다른 차종, 출발 시각, 통과 운행을 적을 수 있습니다. AI 열차는 속도 제한, 신호, 시간표를 지키고 역에 정차합니다. 자세한 내용은 [docs/traffic.md](docs/traffic.md)를 보세요. 예제는 `examples/traffic/`에 있습니다.
+노선에 여러 열차가 함께 달립니다. 모든 열차가 같은 폐색 구간을 쓰므로, 앞 열차가 있는 구간은 정지 현시가 되고 뒤 구간 신호가 차례로 바뀝니다. 노선의 `Route.RunInterval`(openBVE와 같은 선행 열차)을 읽습니다. 노선 옆 `<노선명>.traffic.json`에는 선행·후속 열차, 다른 차종, 출발 시각, 통과 운행을 적을 수 있습니다. AI 열차는 속도 제한, 신호, 시간표를 지키고 역에 정차합니다. 자세한 내용은 [docs/traffic.md](docs/traffic.md)를 보세요. 예제는 `examples/traffic/`에 있습니다. 대피선이 있는 역에서는 완행이 대피선에 들어가 급행을 먼저 보내고(`"sidings"`, 또는 빠른 열차가 뒤에 오면 스스로), 단선에서는 반대 방향 열차(`"direction": "down"`)와 교행역에서 엇갈립니다(예제 `examples/world/Overtake`).
+
+## 관제센터 (CTC)
+
+`F7`을 누르면 노선 옆 철도교통관제센터 안으로 걸어 들어갑니다. 앞 벽의 대형표시반에 노선 배선도가 나오고, 폐색 구간 점유(적), 진로 설정(녹), 보류(황), 신호기 현시, 전철기 방향, 열차번호(열번창), 시계가 실시간으로 바뀝니다. 앞줄 가운데 콘솔의 진로 제어반 버튼을 눌러 출발 허가, 보류, 정지, 서행 지시, 전철기 전환, 일괄 정지를 합니다. 표시반의 선로를 클릭해 구간을 고를 수도 있습니다. 컴파일된 세계에서는 세계의 연동 진로를 설정·해정하는 버튼(경합·쇄정 검사)이 더 생깁니다. 멀티플레이에서 관제사로 접속하면 관제실에서 시작합니다. 건물과 관제실은 노선 데이터로 만들어지므로 따로 받을 에셋이 없습니다. 자세한 내용은 [docs/ctc.md](docs/ctc.md)를 보세요.
 
 ## 하늘과 시간 (물리 기반 하늘)
 
 노선의 배경 이미지 대신, 날짜·시각·위치로 계산한 실제 하늘을 그립니다(`[sky]`, `enabled = 0`이면 openBVE 배경 이미지).
 
-- **태양과 달:** 날짜(`date`, 비우면 오늘), 위도·경도(`latitude`, `longitude`), 표준시(`utcOffset`)로 위치를 계산합니다. 노선의 +z 방향이 북쪽이 아니면 `northAzimuth`로 돌립니다.
+- **태양과 달:** 날짜(`date`, 비우면 오늘), 위도·경도(`latitude`, `longitude`), 표준시(`utcOffset`)로 위치를 계산합니다. 노선의 +z 방향이 북쪽이 아니면 `northAzimuth`로 돌립니다. 컴파일된 세계를 달릴 때는 위도·경도와 방위를 경로에서, 표준시를 `drive.utcOffset`에서 가져옵니다.
+- **지구 곡률:** 먼 지형과 오브젝트가 실제처럼 지평선 아래로 내려갑니다(굴절 포함, 10 km에서 7 m). `[render] earthCurvature = 0`이면 평평하게 그립니다.
 - **대기 산란:** Rayleigh·Mie·오존 단일 산란에 다중 산란 근사를 더했습니다. 지구 그림자 덕분에 노을 → 어두운 노을 → 시민·항해·천문 박명 → 밤이 순서대로 이어지고, 눈의 순응처럼 노출이 서서히 올라갑니다.
 - **조명:** 태양(밤에는 달)의 방향과 색, 하늘빛, 안개 색이 같은 모델에서 나옵니다. 정오에는 노선 원래의 조명값 그대로입니다.
-- **별:** NASA SVS Deep Star Maps 2020(적도 좌표)과 ESA Gaia EDR3 은하수 지도(은하 좌표)를 항성시에 맞춰 돌려 투영합니다. 에셋은 재배포하지 않으므로 `tools/fetch_sky.sh`로 `data/sky/`에 받습니다(약 140 MB). 없으면 별 없이 하늘만 그립니다.
+- **별:** NASA SVS Deep Star Maps 2020(적도 좌표)과 ESA Gaia EDR3 은하수 지도(은하 좌표)를 항성시에 맞춰 돌려 투영합니다. 에셋은 재배포하지 않으므로 `tools/FetchSky.sh`로 `data/sky/`에 받습니다(약 140 MB). 없으면 별 없이 하늘만 그립니다.
 
 ## 지형 (terrain.json)
 
@@ -131,7 +191,58 @@ Visual Studio의 "폴더 열기"나 CLion(MSVC 툴체인)에서는 `windows-msvc
 | 배치는 블록 기준 float 상대좌표 + 쿼터니언(44 B), 행렬은 보이는 것만 카메라 상대로 계산 | 400 km 넘는 노선에서도 정밀도 문제 없음 |
 | 엔진 후처리 파이프라인(README 순서): 렌더 해상도 HDR + 깊이 + 모션벡터 → DLSS SR/DLAA 또는 TAA/FSR 1/SSAA → 출력 변환(+FXAA) → UI → DLSS 프레임 생성 | 설정창에서 즉시 전환, DLSS 불가 GPU는 FSR/TAA로 대체 |
 
+## 멀티플레이와 무전
+
+시뮬레이션은 60 Hz 고정 스텝으로 돌고, 화면은 두 스텝 사이를 보간해서 그립니다. 같은 입력이면 결과가 같습니다(`ots_check --determinism`).
+
+**서버:** `ots_server --route <노선.csv> [--port 9300] [--name 서버이름] [--identity 폴더]`
+- 전송은 QUIC(ngtcp2) 위의 TLS 1.3(BoringSSL)입니다.
+- ECH(Encrypted Client Hello)로 접속하는 서버 이름까지 암호화합니다.
+- 첫 실행 때 인증서와 ECH 키를 만들고, ECH 키는 7일마다 바꿉니다(직전 키도 받아 줍니다).
+- 비밀번호는 `OTS_SERVER_PASSWORD` 환경변수로 줍니다.
+- 시작하면 초대 링크 `ots://주소:포트/이름?fp=<인증서 지문>&ech=<ECH 설정>`을 출력합니다.
+- 콘솔에서 관제 명령을 내릴 수 있습니다: `hold|proceed|stop|clear <구간>`, `limit <구간> <km/h>`.
+
+**접속:** `openTrainSim <노선.csv> --connect "<초대 링크>" --name <이름> [--dispatcher]`
+- 비밀번호는 `OTS_PASSWORD` 환경변수로 줍니다.
+- 인증서 지문이 다르면 접속하지 않습니다. ECH 설정이 맞지 않으면 평문으로 되돌아가지 않고, 서버가 알려 주는 새 설정으로만 다시 접속합니다.
+- 서버는 같은 노선(파일 해시, 컴파일된 세계는 `infraHash`와 경로)인지, 열차 상태가 물리적으로 가능한지(순간이동, 과속) 검사합니다.
+- 관제 지시는 관제사 역할만 내릴 수 있습니다.
+- 다른 플레이어의 열차는 받은 상태를 100 ms 뒤에서 보간해 그립니다.
+
+**무전 절차:** 출발 허가 요청, 신호 확인, 정지·서행 지시, 지시 해제, 고장 보고. 절차는 `content/radio/procedures.ko.json`의 상태 기계로 정의합니다.
+- 관제 측 말은 `phrases.ko.json`의 여러 문형 가운데 최근에 쓰지 않은 것을 골라 만듭니다.
+- 음성:
+  - 관제 음성은 sherpa-onnx와 Supertonic-3 한국어 모델로 합성합니다. 열차 번호는 무전처럼 한 자리씩("일공일") 읽습니다.
+  - 합성한 음성에는 무전기 필터를 씌웁니다: 300–3400 Hz 대역, 포화, 송신음, 로저 비프, 스켈치 꼬리.
+  - 합성 결과는 디스크에 캐시합니다. `data/voice/clips/<문장>.wav`가 있으면 합성 대신 그 녹음을 씁니다.
+  - 기관사가 G를 누르고 말하면 whisper.cpp(large-v3-turbo, GPU)가 받아 적습니다. 지금 절차가 기대하는 문형을 초기 프롬프트로 넘깁니다.
+  - 받아 적은 문장은 아래 NLP로 이해합니다.
+  - 음성 구성요소는 `tools/FetchVoice.sh`로 `data/voice/`에 받습니다. 없으면 무전은 글자와 키 응답으로만 동작합니다.
+- 멀티플레이 음성 채팅: PTT 음성을 Opus(16 kbit/s, 20 ms)로 QUIC 데이터그램에 실어 보냅니다.
+  - 서버가 같은 무전 채널의 다른 플레이어에게 중계합니다.
+  - 받는 쪽은 지터 버퍼로 순서를 맞추고, 잃은 프레임은 메우고, 무전기 필터를 씌워 재생합니다.
+- 관제 콘솔(`--dispatcher`): 노선 막대 그림, 열차마다 위치·속도·구간, 출발 허가·보류·정지·서행·해제 버튼.
+  - 관제사가 말로 지시하면 인식된 지시가 화면에 뜹니다. U를 누르면 송신합니다.
+- 사람 관제사가 없으면 AI 관제가 열차 상황(시각표, 앞 구간 점유)을 보고 허가하거나 보류합니다.
+- 기관사의 말은 LLM 없이 규칙과 사전(`content/nlp/ko/`)으로 이해합니다.
+  - 한글 숫자를 숫자로 바꿉니다.
+  - 조사와 어미를 최장일치로 떼어냅니다.
+  - 유의어를 묶고, 자모 편집거리로 오인식을 보정합니다.
+  - 지금 절차가 기대하는 의도만 놓고 점수를 매깁니다.
+- 검사:
+  - `ots_check --nlp`: 문장 코퍼스와 문형 은행 전체
+  - `ots_check --radio <노선> <열차>`: 출발 허가 교신이 신호를 여는지
+  - `ots_check --net-selftest`: QUIC·ECH·Retry·인증서 고정
+  - `ots_check --net-session <노선> <열차>`: 서버와 클라이언트 3개
+  - `ots_check --voice`: 기관사 문형 전체를 합성 → 인식 → 의도 판정
+  - `ots_check --net-voice <노선> <열차>`: 음성 채팅으로 보낸 관제 지시를 받는 쪽에서 인식
+  - `ots_check --tts "<문장>" out.wav`, `ots_check --stt <파일.wav>`
+  - 게임 안 자동 시험: `OTS_RADIO_TEST=1`이면 기관사 말을 합성해 마이크 입력처럼 인식기에 넣습니다.
+
 ## 구조
+
+문서 전체 목록은 [docs/README.md](docs/README.md), 코드 구조 설명은 [docs/architecture.md](docs/architecture.md)에 있습니다.
 
 ```
 engine/                phx 엔진 (수정됨)
@@ -144,26 +255,46 @@ src/util     인코딩, 경로 해석, 설정, 스레드풀
 src/bve      노선/오브젝트/열차/컨트롤 파서, 함수 스크립트
 src/sim      열차 물리, 시뮬레이션(시각·신호·역), AI 열차(traffic.json)
 src/safety   내장 열차방호장치: Safety(지상설비 뷰·차상 묶음·설정), Ats, Tvm430, Atp
-src/route    자체 노선 형식(.route.json) → Route, 절차적 선로·신호기·승강장
+src/route    자체 노선 형식(.route.json) → Route, 절차적 선로·신호기·승강장, 컴파일된 세계의 경로 → 자체 노선(WorldRoute)
+src/content  콘텐츠 패키지: 주소, 원본(디렉터리·ZIP·메모리), 매니페스트·의존 순서, 거시 선로망, 세계 설정
+src/i18n     표시 이름 카탈로그(lang/<언어>.json)
+src/rail     선로 모델: 위상, 좌표·선형, 세계 컴파일러, 캐시·해시·저장, LRS, 경로 탐색, 연동, 배선도
 src/terrain  DEM 지형: Geo(지도 맞춤·DEM 타일), Track(선로 공간 색인), Model(노반·높이·터널/교량 판정), Mesh(타일·라이닝·갱구), Terrain(설정·조립)
 src/render   텍스처/재질/메시 캐시, 렌더러, HUD
+src/sky      물리 기반 하늘: 천체 위치(Astronomy), 대기 산란(Atmosphere), 별·은하 지도(OpenEXR)
 src/cab      3D 운전실 (cab.json: glTF 노드 → 레버/버튼/계기/램프, 마우스 조작, 열차 바인딩)
-src/game     게임 루프, 카메라, 입력
+src/audio    소리: 열차음(sound.cfg), VVVF 합성, 마이크 입력
+src/ctc      관제센터: 건물·관제실·대형표시반·진로 제어반
+src/net      멀티플레이: TLS(BoringSSL, ECH), QUIC(ngtcp2), 프로토콜, 세션, 음성 전송
+src/radio    관제 무전 절차(JSON 상태 기계)
+src/voice    음성: STT(whisper.cpp), TTS(문형 조합 + 신경망 합성), 규칙 기반 한국어 NLP
+src/platform Windows 리소스(앱 매니페스트, 아이콘)
+src/game     게임 루프, 카메라, 입력, 메뉴, 설정 화면, 관제 콘솔
 shaders/     메시(불투명/블렌드), 배경
-tools/check  헤드리스 검사: 노선·오브젝트 전체 파싱, 주행 시험, 오브젝트 덤프, 스크립트 자가 시험
+tools/Check.cpp       ots_check: 헤드리스 검사(노선·오브젝트 파싱, 주행·보안장치·AI 열차 시험, 자가 시험, 세계 컴파일은 CheckWorld.cpp)
+tools/Server.cpp      ots_server: 멀티플레이 서버
+tools/Survey.cpp      ots_survey: GIS 측량 → 노선·지형
+tools/OSMImport.cpp   ots_osm_import: OSM → 거시 선로망 패키지
+tools/PluginHost/     C# 플러그인 호스트(openBVE ATS 플러그인)
+tools/Fetch*.sh       음성 모델·하늘 지도 내려받기(data/)
 ```
 
-개발용 옵션: `--aa dlss-quality`, `--fg 1`, `--frames N --screenshot out.png`(N프레임 후 종료하며 저장), `--camera exterior:거리,yaw,pitch | cab:yaw,pitch | track`, `--autopilot`, `--timefactor N`, `--cab <cab.json|none>`, `--cab-click u,v,프레임`(운전실 요소 클릭 시험, u·v는 -1~1). `ots_check route.csv [--objects]`, `ots_check --dump file.csv`, `ots_check --selftest`, `ots_check --sounds <열차 폴더>`, `ots_check --traffic <노선> <열차 폴더> <traffic.json> [분] [stay|drive]`, `ots_check --terrain <노선> <terrain.json> [타일 수]`(지형을 화면 없이 만들고 메시 생성 시간과 체크섬 출력). `ots_check --safety <노선> <열차 폴더> <obey|ack|ignore|redpass> [traffic.json|none] [분]`(내장 보안장치 시나리오). `--traffic <파일|none>`, `--terrain <파일|none>`, `--time HH:MM[:SS]`(시작 시각). 환경변수: `OTS_TRAFFIC_TRACE=1`(AI 열차 정지 이유), `OTS_TERRAIN_DEBUG=1`(터널 목록·높이 계산), `OTS_START_TRACK=<m>`(그 거리정에서 시작), `OTS_PLUGIN_TRACE=1`(비콘·pluginState 변화 로그), `OTS_AUTOPILOT_OVER=<km/h>`(자동운전 과속 테스트), `OTS_SOUND=1`(스크립트 실행에서도 소리).
+개발용 옵션: `--aa dlss-quality`, `--fg 1`, `--frames N --screenshot out.png`(N프레임 후 종료하며 저장), `--camera exterior:거리,yaw,pitch | cab:yaw,pitch | track`, `--autopilot`, `--timefactor N`, `--cab <cab.json|none>`, `--cab-click u,v,프레임`(운전실 요소 클릭 시험, u·v는 -1~1). `ots_check route.csv [--objects]`, `ots_check --dump file.csv`, `ots_check --selftest`, `ots_check --sounds <열차 폴더>`, `ots_check --traffic <노선> <열차 폴더> <traffic.json> [분] [stay|drive]`, `ots_check --terrain <노선> <terrain.json> [타일 수]`(지형을 화면 없이 만들고 메시 생성 시간과 체크섬 출력). `ots_check --safety <노선> <열차 폴더> <obey|ack|ignore|redpass> [traffic.json|none] [분]`(내장 보안장치 시나리오). `--traffic <파일|none>`, `--terrain <파일|none>`, `--time HH:MM[:SS]`(시작 시각), `--lang <ko_kr|en_us…>`(패키지 역 이름의 언어). 환경변수: `OTS_TRAFFIC_TRACE=1`(AI 열차 정지 이유), `OTS_TERRAIN_DEBUG=1`(터널 목록·높이 계산), `OTS_START_TRACK=<m>`(그 거리정에서 시작), `OTS_PLUGIN_TRACE=1`(비콘·pluginState 변화 로그), `OTS_AUTOPILOT_OVER=<km/h>`(자동운전 과속 테스트), `OTS_SOUND=1`(스크립트 실행에서도 소리).
 
 ## 아직 없는 것
 
 - sound.xml(차량별 XML 사운드), 서스펜션음, Track.Doppler, Win32 네이티브 플러그인(ATS DLL)
 - 2D 계기판(panel.cfg / panel2.cfg) — 3D 운전실(panel.animated)만 그립니다
 - BVE4 이미지 신호기, 동적 배경(XML), RW 형식 노선, .3ds/.mqo 오브젝트, TFO(타 열차)
-- AI 열차의 반대 방향 운행, 다른 선로로 대피·추월, 주행음
+- AI 열차의 주행음, 대피선이 여럿인 역의 수용량
+- 멀티플레이: 서버의 AI 관제(사람 관제사가 없으면 각 클라이언트의 AI 관제가 자기 열차에만 적용), 장시간 접속 시 틱 재동기화
+- Windows용 음성 라이브러리 배포(sherpa-onnx DLL, whisper DLL 복사)
+- 컴파일된 철도 세계 전체를 게임에서 달리기(파티션 스트리밍): 지금은 `drive` 경로와 그 옆 선로·지선만 노선으로 옮겨 달립니다([docs/railway-world-plan.md](docs/railway-world-plan.md))
 
 `data/`의 경부고속선 애드온은 원작자 약관상 재배포 금지라 저장소에서 제외(`.gitignore`)했습니다.
 
 ## 라이선스
 
 GNU General Public License v3.0 이상(`LICENSE`). 사용한 서드파티 라이브러리와 각 라이선스는 `THIRD_PARTY_NOTICES.md`를 보세요. 노선·열차·플러그인 애드온은 각 원작자의 것이며 이 라이선스의 대상이 아닙니다.
+
+개발 도구로 Claude Code와 Codex의 토론을 관전하는 로컬 대시보드 [AI Debate Arena](tools/DebateArena/README.md)를 사용할 수 있습니다.

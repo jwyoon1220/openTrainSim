@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Manifest.schema.json",
+  "title": "패키지 매니페스트 (manifest.json, 명세 §5.3)",
+  "type": "object",
+  "required": [
+    "format",
+    "formatVersion",
+    "id",
+    "version",
+    "type"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "format": {
+      "const": "ots-package"
+    },
+    "formatVersion": {
+      "const": 1
+    },
+    "id": {
+      "allOf": [
+        {
+          "$ref": "Common.schema.json#/$defs/address"
+        },
+        {
+          "pattern": "^[a-z]{2}\\.[a-z][a-z0-9_]*\\.package\\."
+        }
+      ]
+    },
+    "version": {
+      "$ref": "Common.schema.json#/$defs/version"
+    },
+    "type": {
+      "enum": [
+        "world",
+        "macro",
+        "infrastructure",
+        "signaling",
+        "terrain",
+        "scenery",
+        "localization",
+        "rolling_stock",
+        "scenario"
+      ]
+    },
+    "defaultLocale": {
+      "$ref": "Common.schema.json#/$defs/locale"
+    },
+    "provides": {
+      "type": "array",
+      "items": {
+        "$ref": "Common.schema.json#/$defs/address"
+      }
+    },
+    "extends": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/components"
+      }
+    },
+    "implements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/components"
+      }
+    },
+    "requires": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "Common.schema.json#/$defs/address"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^((>=|<|=)(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*) ?)+$"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "schema": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "Common.schema.json#/$defs/ident"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "components": {
+      "type": "object",
+      "required": [
+        "resource",
+        "components"
+      ],
+      "properties": {
+        "resource": {
+          "$ref": "Common.schema.json#/$defs/address"
+        },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "Common.schema.json#/$defs/ident"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

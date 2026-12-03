@@ -1,0 +1,18 @@
+// 복선 예제: 상행은 본선, 하행은 오른쪽 하행선으로 엇갈립니다(DoubleTrack.traffic.json).
+// openTrainSim examples/world/DoubleTrack/DoubleTrack.world.json
+{
+  "format": "ots-world",
+  "formatVersion": 1,
+  "packages": [
+    "DoubleMacro",
+    "DoubleDetail"
+  ],
+  "drive": {
+    "name": "복선 예제 한빛 → 누리",
+    "from": "zz.double.station.hanbit:edge.e1@10",
+    "to": "zz.double.station.nuri:edge.e1@590",
+    "train": "../../trains/test-emu",
+    "startTime": "08:00",
+    "utcOffset": 0
+  }
+}

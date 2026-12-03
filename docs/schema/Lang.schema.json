@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Lang.schema.json",
+  "title": "언어 파일 (lang/<locale>.json, 명세 §11)",
+  "type": "object",
+  "propertyNames": {
+    "type": "string",
+    "pattern": "^[a-z]{2}\\.[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}(:[a-z][a-z0-9_]{0,62}\\.[a-z0-9][a-z0-9_]{0,62})?(#[a-z][a-z0-9_]{0,62})?$"
+  },
+  "additionalProperties": {
+    "type": "string"
+  }
+}

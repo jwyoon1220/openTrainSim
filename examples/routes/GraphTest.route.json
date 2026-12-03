@@ -1,0 +1,52 @@
+// 선로 그래프 회귀 시험선 (ots_check --graph). 가상 배선이며 실제 노선이 아닙니다.
+// 복선 + 건넘선 두 개 + 본선에서 갈라져 차막이에서 끝나는 지선 + 지선과 본선을 잇는 삼각선(wye)
+// + 오른쪽 선로(4.3 m) 2400 m에서 나가 2300 m로 거꾸로 돌아오는 물방울형 루프선(balloon loop: 열차가 운전실을
+//   바꾸지 않고 방향을 바꿈. 오른쪽 30° · R 870 m → 왼쪽 240° · R 150 m → 오른쪽 30° · R 1070 m).
+{
+  "name": "선로 그래프 시험선",
+  "length": 3000,
+  "train": "../trains/test-emu",
+  "startTime": "09:00:00",
+  "curves": [ { "at": 0, "radius": 0 } ],
+  "grades": [ { "at": 0, "permille": 0 } ],
+  "speedLimits": [ { "at": 0, "kmh": 60 } ],
+  "tracks": [ { "at": 0, "count": 2, "spacing": 4.3 } ],
+  "stations": [
+    { "name": "가", "at": 300, "departure": "09:00:30", "platform": "left" },
+    { "name": "나", "at": 2700, "arrival": "09:05:00", "terminal": true, "platform": "left" }
+  ],
+  "turnouts": [
+    { "at": 1000, "type": "crossover", "from": 0, "to": 4.3, "number": 10, "name": "1호" },
+    { "at": 1800, "type": "crossover", "from": 4.3, "to": 0, "number": 10, "name": "2호" }
+  ],
+  "lines": [
+    {
+      "name": "시험지선",
+      "length": 400,
+      "start": { "line": "본선", "at": 2000, "track": 0, "heading": 1 },
+      "curves": [ { "at": 0, "radius": 0 }, { "at": 50, "radius": -600 } ],
+      "grades": [ { "at": 0, "permille": 0 } ],
+      "kmh": 25
+    },
+    {
+      "name": "시험삼각선",
+      "length": 600,
+      "start": { "line": "본선", "at": 1700, "track": 0, "heading": 1 },
+      "end": { "line": "시험지선", "at": 300, "track": 0, "heading": 1 },
+      "curves": [ { "at": 0, "radius": 0 }, { "at": 100, "radius": -1500 } ],
+      "grades": [ { "at": 0, "permille": 0 } ],
+      "kmh": 25
+    },
+    {
+      "name": "시험루프선",
+      "length": 1644.1,
+      "start": { "line": "본선", "at": 2400, "track": 4.3, "heading": 1 },
+      "end": { "line": "본선", "at": 2300, "track": 4.3, "heading": -1 },
+      "curves": [ { "at": 0, "radius": 870 }, { "at": 455.53, "radius": -150 }, { "at": 1083.85, "radius": 1070 } ],
+      "grades": [ { "at": 0, "permille": 0 } ],
+      "kmh": 25
+    }
+  ],
+  "signals": { "aspects": [0, 1, 2, 3, 4], "spacing": 800, "side": "left" },
+  "environment": { "sunElevation": 40, "sunAzimuth": 150 }
+}

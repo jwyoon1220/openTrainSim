@@ -1,0 +1,22 @@
+// 가상 거시 선로망 예제 (zz: 가상 국가 코드). 실제 철도가 아닙니다. ots_check --macro examples/world/ExampleMacro
+{
+  "format": "ots-package",
+  "formatVersion": 1,
+  "id": "zz.example.package.macro",
+  "version": "1.0.0",
+  "type": "macro",
+  "defaultLocale": "ko_kr",
+  "provides": [
+    "zz.example.station.alpha",
+    "zz.example.station.bravo",
+    "zz.example.junction.delta",
+    "zz.example.station.charlie",
+    "zz.example.yard.echo",
+    "zz.example.section.alpha_bravo",
+    "zz.example.section.bravo_delta",
+    "zz.example.section.delta_charlie",
+    "zz.example.section.delta_echo",
+    "zz.example.line.main",
+    "zz.example.line.yard_branch"
+  ]
+}

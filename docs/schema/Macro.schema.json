@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Macro.schema.json",
+  "title": "거시 선로망 (macro.json, 명세 §7.1)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "facilities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "uuid",
+          "position"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "Common.schema.json#/$defs/address"
+          },
+          "uuid": {
+            "$ref": "Common.schema.json#/$defs/uuid"
+          },
+          "position": {
+            "type": "object",
+            "required": [
+              "lla"
+            ],
+            "properties": {
+              "frame": {
+                "type": "string"
+              },
+              "lla": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 3,
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                  },
+                  {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "accuracyM": {
+            "type": "number",
+            "minimum": 0
+          },
+          "existence": {
+            "enum": [
+              "existing",
+              "under_construction",
+              "planned",
+              "closed",
+              "demolished",
+              "fictional"
+            ]
+          },
+          "verification": {
+            "enum": [
+              "unverified",
+              "community_checked",
+              "surveyed"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "uuid",
+          "a",
+          "b"
+        ],
+        "properties": {
+          "id": {
+            "allOf": [
+              {
+                "$ref": "Common.schema.json#/$defs/address"
+              },
+              {
+                "pattern": "^[a-z]{2}\\.[a-z][a-z0-9_]*\\.section\\."
+              }
+            ]
+          },
+          "uuid": {
+            "$ref": "Common.schema.json#/$defs/uuid"
+          },
+          "a": {
+            "$ref": "Common.schema.json#/$defs/address"
+          },
+          "b": {
+            "$ref": "Common.schema.json#/$defs/address"
+          },
+          "lengthM": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "detail": {
+            "$ref": "Common.schema.json#/$defs/address"
+          },
+          "verification": {
+            "enum": [
+              "unverified",
+              "community_checked",
+              "surveyed"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

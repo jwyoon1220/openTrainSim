@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/World.schema.json",
+  "title": "세계 설정 (*.world.json, 명세 §5.4)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "format": {
+      "const": "ots-world"
+    },
+    "formatVersion": {
+      "const": 1
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "select": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "Common.schema.json#/$defs/address"
+      }
+    },
+    "scenarios": {
+      "type": "array",
+      "items": {
+        "$ref": "Common.schema.json#/$defs/address"
+      }
+    },
+    "drive": {
+      "description": "게임이 달릴 경로 (docs/world-compile.md \"세계 달리기\")",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "from": { "type": "string", "description": "<시설>:edge.<이름>@<m>[:backward]" },
+        "to": { "type": "string", "description": "<시설>:edge.<이름>@<m>" },
+        "train": { "type": "string" },
+        "startTime": { "type": "string" },
+        "utcOffset": { "type": "number", "description": "시계의 시간대(시). 하늘의 해·별 위치. 없으면 설정 파일의 [sky] utcOffset" },
+        "geoidHeight": { "type": "number", "description": "그곳의 지오이드고(m, 타원체 위). 주면 지형이 레일 표고 = 타원체고 − 지오이드고를 씀(명세 D26)" },
+        "locale": { "type": "string" },
+        "vehicle": {
+          "type": "object",
+          "properties": {
+            "gauge": { "type": "number" },
+            "electrification": { "type": "array", "items": { "type": "string" } },
+            "dualMode": { "type": "boolean" },
+            "signalling": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "environment": {
+          "type": "object",
+          "properties": {
+            "sunAzimuth": { "type": "number" },
+            "sunElevation": { "type": "number" },
+            "ambient": { "type": "number" },
+            "diffuse": { "type": "number" },
+            "fogStart": { "type": "number" },
+            "fogEnd": { "type": "number" }
+          }
+        }
+      },
+      "required": ["from", "to"]
+    }
+  },
+  "required": [
+    "format",
+    "formatVersion",
+    "packages"
+  ]
+}

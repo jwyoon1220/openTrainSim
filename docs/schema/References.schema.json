@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/References.schema.json",
+  "title": "노선 이정 대응 (references.json, 명세 §9.2)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "line": {
+            "$ref": "Common.schema.json#/$defs/address"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "intervals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "edge": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+                  "description": "시설 안의 로컬 이름"
+                },
+                "lo": {
+                  "type": "number"
+                },
+                "hi": {
+                  "type": "number"
+                },
+                "c0": {
+                  "type": "number"
+                },
+                "c1": {
+                  "type": "number"
+                },
+                "track": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "edge",
+                "c0",
+                "c1"
+              ]
+            }
+          },
+          "equations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "edge": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+                  "description": "시설 안의 로컬 이름"
+                },
+                "offset": {
+                  "type": "number"
+                },
+                "before": {
+                  "type": "number"
+                },
+                "after": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "edge",
+                "offset",
+                "before",
+                "after"
+              ]
+            }
+          }
+        },
+        "required": [
+          "line",
+          "ref"
+        ]
+      }
+    }
+  },
+  "required": [
+    "references"
+  ]
+}

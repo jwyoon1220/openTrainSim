@@ -8,7 +8,7 @@
 
 `cab.json`이 없으면 기존 openBVE 운전실(panel.animated)을 씁니다. 다른 파일을 시험하려면 `--cab <파일>`, 끄려면 `--cab none`을 줍니다. 설정 파일에서는 `[simulation] cab3d = 0`으로 끕니다.
 
-예제는 `examples/cab/`에 있습니다(`cab.json`, `desk.glb`). `desk.glb`는 시험용 모델이고 `tools/example_cab_glb.py`가 만듭니다.
+예제는 `examples/cab/`에 있습니다(`cab.json`, `desk.glb`). `desk.glb`는 시험용 모델이고 `tools/ExampleCabGLB.py`가 만듭니다.
 
 ```
 openTrainSim <route.csv> --cab examples/cab/cab.json

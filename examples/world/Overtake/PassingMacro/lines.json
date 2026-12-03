@@ -1,0 +1,15 @@
+// 대피·추월 예제(zz: 가상 국가). 실제 철도가 아닙니다. 나루역에 300 m 대피선이 있습니다.
+{
+  "lines": [
+    {
+      "id": "zz.passing.line.main",
+      "uuid": "00000000-0000-4000-8000-000000000004",
+      "kind": "main",
+      "facilities": [
+        "zz.passing.station.garam",
+        "zz.passing.station.naru",
+        "zz.passing.station.dasom"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Lines.schema.json",
+  "title": "노선 (lines.json, 명세 §9.1)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "uuid",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "allOf": [
+              {
+                "$ref": "Common.schema.json#/$defs/address"
+              },
+              {
+                "pattern": "^[a-z]{2}\\.[a-z][a-z0-9_]*\\.line\\."
+              }
+            ]
+          },
+          "uuid": {
+            "$ref": "Common.schema.json#/$defs/uuid"
+          },
+          "kind": {
+            "enum": [
+              "main",
+              "branch",
+              "connector"
+            ]
+          },
+          "parent": {
+            "$ref": "Common.schema.json#/$defs/address"
+          },
+          "facilities": {
+            "type": "array",
+            "items": {
+              "$ref": "Common.schema.json#/$defs/address"
+            }
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "line",
+                "facility"
+              ],
+              "properties": {
+                "line": {
+                  "$ref": "Common.schema.json#/$defs/address"
+                },
+                "facility": {
+                  "$ref": "Common.schema.json#/$defs/address"
+                },
+                "port": {
+                  "$ref": "Common.schema.json#/$defs/detailAddress"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "traversal": {
+            "type": "array",
+            "items": {
+              "$ref": "Common.schema.json#/$defs/detailAddress"
+            }
+          },
+          "service": {
+            "type": "array",
+            "items": {
+              "$ref": "Common.schema.json#/$defs/ident"
+            }
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                },
+                "unit": {
+                  "enum": [
+                    "m",
+                    "km"
+                  ]
+                },
+                "origin": {
+                  "$ref": "Common.schema.json#/$defs/address"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

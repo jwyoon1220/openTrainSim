@@ -1,0 +1,20 @@
+// 가상 예제 세계: 거시 선로망 + 상세 선로. bravo 역은 두 구현 중 하나를 고릅니다(명세 §5.4).
+// ots_check --compile examples/world/ExampleWorld.world.json
+// 달리기: openTrainSim --route examples/world/ExampleWorld.world.json (경로 확인: ots_check --world-route)
+{
+  "format": "ots-world",
+  "formatVersion": 1,
+  "packages": ["ExampleMacro", "ExampleMacroEast", "ExampleDetail", "ExampleDetailAlt"],
+  "select": { "zz.example.station.bravo": "zz.example.package.detail" },
+  "scenarios": [],
+  // openTrainSim examples/world/ExampleWorld.world.json: alpha 서쪽 끝에서 bravo 동쪽 끝까지 달립니다
+  "drive": {
+    "name": "예제 세계 alpha → bravo",
+    "from": "zz.example.station.alpha:edge.e1@10",
+    "to": "zz.example.station.bravo:edge.e6@90",
+    "train": "../trains/test-emu",
+    "startTime": "08:00",
+    "utcOffset": 0,
+    "vehicle": { "electrification": ["ac25k"], "signalling": ["ats"] }
+  }
+}

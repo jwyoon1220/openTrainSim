@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Migrations.schema.json",
+  "title": "영속 키 이전 (migrations.json, 명세 §13)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "migrations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "$ref": "Common.schema.json#/$defs/address"
+          },
+          "to": {
+            "$ref": "Common.schema.json#/$defs/address"
+          },
+          "shift": {
+            "type": "number"
+          },
+          "split": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "to": {
+                  "$ref": "Common.schema.json#/$defs/address"
+                },
+                "at": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "to",
+                "at"
+              ]
+            }
+          }
+        },
+        "required": [
+          "from"
+        ]
+      }
+    }
+  },
+  "required": [
+    "migrations"
+  ]
+}

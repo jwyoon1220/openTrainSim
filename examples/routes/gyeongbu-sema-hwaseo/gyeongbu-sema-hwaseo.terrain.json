@@ -1,0 +1,33 @@
+// ots_survey가 만든 지형 설정 (docs/terrain.md). 기준점은 기준선 500 m마다의 실제 위치와 레일 표고입니다.
+{
+  "anchors": [
+    { "track": 0, "lat": 37.184216, "lon": 127.045939, "elevation": 38.3 },
+    { "track": 500, "lat": 37.187962, "lon": 127.042866, "elevation": 37.9 },
+    { "track": 1000, "lat": 37.192123, "lon": 127.040710, "elevation": 34.3 },
+    { "track": 1500, "lat": 37.196275, "lon": 127.038525, "elevation": 29.8 },
+    { "track": 2000, "lat": 37.200437, "lon": 127.036371, "elevation": 25.3 },
+    { "track": 2500, "lat": 37.204589, "lon": 127.034185, "elevation": 21.5 },
+    { "track": 3000, "lat": 37.208751, "lon": 127.032029, "elevation": 21.4 },
+    { "track": 3500, "lat": 37.212912, "lon": 127.029868, "elevation": 20.5 },
+    { "track": 4000, "lat": 37.217073, "lon": 127.027711, "elevation": 19.5 },
+    { "track": 4500, "lat": 37.221233, "lon": 127.025549, "elevation": 19.7 },
+    { "track": 5000, "lat": 37.225396, "lon": 127.023395, "elevation": 20.4 },
+    { "track": 5500, "lat": 37.229556, "lon": 127.021230, "elevation": 21.2 },
+    { "track": 6000, "lat": 37.233717, "lon": 127.019072, "elevation": 21.9 },
+    { "track": 6500, "lat": 37.237864, "lon": 127.016869, "elevation": 22.7 },
+    { "track": 7000, "lat": 37.242026, "lon": 127.014711, "elevation": 24.5 },
+    { "track": 7500, "lat": 37.246184, "lon": 127.012543, "elevation": 24.7 },
+    { "track": 8000, "lat": 37.250327, "lon": 127.010334, "elevation": 26.0 },
+    { "track": 8500, "lat": 37.254036, "lon": 127.007142, "elevation": 27.4 },
+    { "track": 9000, "lat": 37.257997, "lon": 127.004484, "elevation": 28.7 },
+    { "track": 9500, "lat": 37.262035, "lon": 127.001999, "elevation": 30.1 },
+    { "track": 10000, "lat": 37.266030, "lon": 126.999408, "elevation": 31.0 },
+    { "track": 10500, "lat": 37.270207, "lon": 126.997323, "elevation": 32.3 },
+    { "track": 11000, "lat": 37.274339, "lon": 126.995075, "elevation": 34.7 },
+    { "track": 11500, "lat": 37.278422, "lon": 126.992693, "elevation": 37.1 },
+    { "track": 12000, "lat": 37.282506, "lon": 126.990313, "elevation": 39.3 },
+    { "track": 12500, "lat": 37.286581, "lon": 126.987911, "elevation": 39.4 }
+  ],
+  "zoom": 14,
+  "width": 4000
+}

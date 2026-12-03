@@ -1,0 +1,20 @@
+// 상행과 하행이 각자 선로로 동시에 달립니다(복선: 교행 대기 없음).
+{
+  "routeIntervals": false,
+  "trains": [
+    {
+      "name": "상행",
+      "departure": "08:01:00",
+      "station": 0,
+      "maxSpeed": 100,
+      "dwell": 20
+    },
+    {
+      "name": "하행",
+      "departure": "08:01:00",
+      "direction": "down",
+      "maxSpeed": 100,
+      "dwell": 20
+    }
+  ]
+}

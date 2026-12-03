@@ -1,0 +1,49 @@
+// 가상 상세 선로 예제(zz: 가상 국가). 실제 철도·배선이 아닙니다.
+{
+  "edges": [
+    {
+      "id": "e1",
+      "from": "n1",
+      "to": "n2"
+    },
+    {
+      "id": "e2",
+      "from": "n2",
+      "to": "n3"
+    },
+    {
+      "id": "e3",
+      "from": "n2",
+      "to": "n4"
+    },
+    {
+      "id": "e4",
+      "from": "n4",
+      "to": "n5"
+    },
+    {
+      "id": "e5",
+      "from": "n5",
+      "to": "n3"
+    },
+    {
+      "id": "e6",
+      "from": "n3",
+      "to": "n6"
+    }
+  ],
+  "switches": [
+    {
+      "id": "w1",
+      "toe": "e1.end",
+      "normal": "e2.start",
+      "reverse": "e3.start"
+    },
+    {
+      "id": "w2",
+      "toe": "e6.start",
+      "normal": "e2.end",
+      "reverse": "e5.end"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+// 가상 상세 선로 예제(zz: 가상 국가). 실제 철도·배선이 아닙니다.
+{
+  "connections": [
+    {
+      "a": "zz.example.station.alpha:port.east",
+      "b": "zz.example.section.alpha_bravo:port.west"
+    },
+    {
+      "a": "zz.example.section.alpha_bravo:port.east",
+      "b": "zz.example.station.bravo:port.west"
+    }
+  ]
+}

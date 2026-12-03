@@ -1,0 +1,10 @@
+// 교행 예제: 단선에서 상행(가람 → 다솜)과 하행(다솜 → 가람)이 나루역에서 엇갈립니다.
+// 먼저 도착한 열차가 대피선에 들어가 맞은편 열차를 기다립니다(docs/traffic.md "교행").
+// ots_check --traffic examples/world/Overtake/Overtake.world.json examples/trains/test-emu examples/world/Overtake/Crossing.traffic.json 10 stay
+{
+  "routeIntervals": false,
+  "trains": [
+    { "name": "상행", "departure": "08:01:00", "station": 0, "maxSpeed": 90, "dwell": 20 },
+    { "name": "하행", "departure": "08:01:00", "direction": "down", "maxSpeed": 90, "dwell": 20 }
+  ]
+}

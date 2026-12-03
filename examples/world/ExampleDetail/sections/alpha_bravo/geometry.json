@@ -1,0 +1,52 @@
+// 가상 상세 선로 예제(zz: 가상 국가). 실제 철도·배선이 아닙니다.
+{
+  "edges": {
+    "e1": {
+      "start": [
+        -2383.0,
+        0.0,
+        10.0
+      ],
+      "azimuth": 90.0,
+      "horizontal": [
+        {
+          "type": "straight",
+          "length": 4766.0
+        }
+      ],
+      "vertical": [
+        {
+          "length": 1000,
+          "permille": 0
+        },
+        {
+          "length": 200,
+          "permille0": 0,
+          "permille1": 5
+        },
+        {
+          "length": 1000,
+          "permille": 5
+        },
+        {
+          "length": 200,
+          "permille0": 5,
+          "permille1": -5
+        },
+        {
+          "length": 1000,
+          "permille": -5
+        },
+        {
+          "length": 200,
+          "permille0": -5,
+          "permille1": 0
+        },
+        {
+          "length": 1166,
+          "permille": 0
+        }
+      ]
+    }
+  }
+}

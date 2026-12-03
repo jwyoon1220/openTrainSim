@@ -1,0 +1,21 @@
+// 다른 패키지(zz.example.package.macro) 위에 노선 하나와 연결선을 더하는 예제. 가상 데이터입니다.
+{
+  "format": "ots-package",
+  "formatVersion": 1,
+  "id": "zz.example.package.macro_east",
+  "version": "1.0.0",
+  "type": "macro",
+  "defaultLocale": "ko_kr",
+  "provides": [
+    "zz.example.station.foxtrot",
+    "zz.example.section.delta_foxtrot",
+    "zz.example.line.east",
+    "zz.example.line.delta_curve"
+  ],
+  "requires": [
+    {
+      "id": "zz.example.package.macro",
+      "version": ">=1.0.0 <2.0.0"
+    }
+  ]
+}

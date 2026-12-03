@@ -1,0 +1,11 @@
+{
+  "zz.example.station.alpha": "알파",
+  "zz.example.station.alpha#official": "알파역",
+  "zz.example.station.bravo": "브라보",
+  "zz.example.junction.delta": "델타 분기점",
+  "zz.example.station.charlie": "찰리",
+  "zz.example.yard.echo": "에코 조차장",
+  "zz.example.line.main": "본선(예제)",
+  "zz.example.line.yard_branch": "에코 지선",
+  "zz.example.section.alpha_bravo": "알파–브라보"
+}

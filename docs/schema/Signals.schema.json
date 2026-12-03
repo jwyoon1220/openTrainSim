@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Signals.schema.json",
+  "title": "신호기 (signals.json)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "signals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+            "description": "시설 안의 로컬 이름"
+          },
+          "edge": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+            "description": "시설 안의 로컬 이름"
+          },
+          "offset": {
+            "type": "number",
+            "minimum": 0
+          },
+          "facing": {
+            "enum": [
+              "forward",
+              "backward"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "aspects": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 9
+          }
+        },
+        "required": [
+          "id",
+          "edge",
+          "offset"
+        ]
+      }
+    }
+  },
+  "required": [
+    "signals"
+  ]
+}

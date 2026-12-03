@@ -1,0 +1,34 @@
+// 가상 상세 선로 예제(zz: 가상 국가). 실제 철도·배선이 아닙니다.
+{
+  "signals": [
+    {
+      "id": "home",
+      "edge": "e6",
+      "offset": 250,
+      "facing": "backward",
+      "kind": "home",
+      "aspects": 3
+    },
+    {
+      "id": "dep1",
+      "edge": "e2",
+      "offset": 190,
+      "facing": "forward",
+      "kind": "starting"
+    },
+    {
+      "id": "dep2",
+      "edge": "e4",
+      "offset": 48.306442,
+      "facing": "forward",
+      "kind": "starting"
+    },
+    {
+      "id": "shunt",
+      "edge": "e2",
+      "offset": 10,
+      "facing": "backward",
+      "kind": "shunt"
+    }
+  ]
+}

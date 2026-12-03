@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Facility.schema.json",
+  "title": "시설·구간 상세 머리 파일 (facilities/<이름>/facility.json, sections/<이름>/section.json, 명세 §5.2)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "$ref": "Common.schema.json#/$defs/address"
+    },
+    "uuid": {
+      "$ref": "Common.schema.json#/$defs/uuid"
+    },
+    "frame": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 3,
+          "description": "[위도°, 경도°, 타원체고 m]: 평면 좌표(횡메르카토르)의 원점"
+        }
+      },
+      "required": [
+        "origin"
+      ]
+    },
+    "completeness": {
+      "type": "object",
+      "properties": {
+        "ports": {
+          "enum": [
+            "none",
+            "schematic",
+            "approximate",
+            "detailed"
+          ]
+        },
+        "topology": {
+          "enum": [
+            "none",
+            "schematic",
+            "approximate",
+            "detailed"
+          ]
+        },
+        "geometry": {
+          "enum": [
+            "none",
+            "schematic",
+            "approximate",
+            "detailed"
+          ]
+        },
+        "signals": {
+          "enum": [
+            "none",
+            "schematic",
+            "approximate",
+            "detailed"
+          ]
+        },
+        "blocks": {
+          "enum": [
+            "none",
+            "schematic",
+            "approximate",
+            "detailed"
+          ]
+        },
+        "interlocking": {
+          "enum": [
+            "none",
+            "schematic",
+            "approximate",
+            "detailed"
+          ]
+        },
+        "platforms": {
+          "enum": [
+            "none",
+            "schematic",
+            "approximate",
+            "detailed"
+          ]
+        },
+        "attributes": {
+          "enum": [
+            "none",
+            "schematic",
+            "approximate",
+            "detailed"
+          ]
+        },
+        "references": {
+          "enum": [
+            "none",
+            "schematic",
+            "approximate",
+            "detailed"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "verification": {
+      "enum": [
+        "unverified",
+        "community_checked",
+        "surveyed"
+      ]
+    },
+    "existence": {
+      "enum": [
+        "existing",
+        "under_construction",
+        "planned",
+        "closed",
+        "demolished",
+        "fictional"
+      ]
+    }
+  },
+  "required": [
+    "id"
+  ]
+}

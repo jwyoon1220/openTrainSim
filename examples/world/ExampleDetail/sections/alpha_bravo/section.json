@@ -1,0 +1,19 @@
+// 가상 상세 선로 예제(zz: 가상 국가). 실제 철도·배선이 아닙니다.
+{
+  "id": "zz.example.section.alpha_bravo",
+  "uuid": "ea186055-a7f1-4f36-a061-668d2b373e26",
+  "frame": {
+    "origin": [
+      0.01,
+      0.035,
+      10.0
+    ]
+  },
+  "completeness": {
+    "topology": "detailed",
+    "geometry": "approximate",
+    "attributes": "approximate",
+    "references": "approximate"
+  },
+  "existence": "fictional"
+}

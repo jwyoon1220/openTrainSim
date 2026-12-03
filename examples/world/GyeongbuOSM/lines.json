@@ -1,0 +1,132 @@
+// gyeongbu_osm: ots_osm_import가 OpenStreetMap 자료로 만든 파일입니다. © OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright). 검증되지 않은 자료입니다.
+{
+  "lines": [
+    {
+      "id": "kr.osm.line.ansan",
+      "uuid": "710ef166-5850-4c0c-a470-d9949fa108f8",
+      "kind": "main",
+      "facilities": ["kr.osm.station.gunpo", "kr.osm.station.sanbon", "kr.osm.station.surisan", "kr.osm.station.daeyami", "kr.osm.station.banwol", "kr.osm.station.sangnoksu", "kr.osm.station.hanyang_university_at_ansan"],
+      "connections": [
+        { "line": "kr.osm.line.gyeongbu", "facility": "kr.osm.station.gunpo" },
+        { "line": "kr.osm.line.suin", "facility": "kr.osm.station.hanyang_university_at_ansan" }
+      ]
+    },
+    {
+      "id": "kr.osm.line.bundang",
+      "uuid": "7eb7da30-32e1-46ce-909a-7b849d14dba5",
+      "kind": "main",
+      "facilities": ["kr.osm.station.guryong", "kr.osm.station.dogok", "kr.osm.station.hanti", "kr.osm.station.seolleung", "kr.osm.station.seonjeongneung", "kr.osm.station.gangnam_gu_office", "kr.osm.station.apgujeong_rodeo", "kr.osm.station.seoul_forest", "kr.osm.station.wangsimni"],
+      "connections": [
+        { "line": "kr.osm.line.gyeongwon", "facility": "kr.osm.station.wangsimni" }
+      ]
+    },
+    {
+      "id": "kr.osm.line.byeongjem_car_depot",
+      "uuid": "f0c31bfa-4f45-4d81-b711-cdc84d95ea5a",
+      "kind": "branch",
+      "parent": "kr.osm.line.gyeongbu",
+      "facilities": ["kr.osm.station.byeongjeom", "kr.osm.station.seodongtan"],
+      "connections": [
+        { "line": "kr.osm.line.gyeongbu", "facility": "kr.osm.station.byeongjeom" }
+      ]
+    },
+    {
+      "id": "kr.osm.line.gwacheon",
+      "uuid": "e07af1f2-2170-4d93-8d98-045665572099",
+      "kind": "main",
+      "facilities": ["kr.osm.station.myeonghak", "kr.osm.station.beomgye", "kr.osm.station.pyeongchon", "kr.osm.station.indeogwon", "kr.osm.station.government_complex_gwacheon", "kr.osm.station.gwacheon", "kr.osm.station.seoul_grand_park", "kr.osm.station.seoul_racecourse_park", "kr.osm.station.seonbawi", "kr.osm.station.namtaeryeong"],
+      "connections": [
+        { "line": "kr.osm.line.gyeongbu", "facility": "kr.osm.station.myeonghak" }
+      ]
+    },
+    {
+      "id": "kr.osm.line.gyeongbu",
+      "uuid": "16b963aa-b596-411f-9d29-932cee0f00d5",
+      "kind": "main",
+      "facilities": ["kr.osm.station.byeongjeom", "kr.osm.station.seryu", "kr.osm.station.suwon", "kr.osm.station.hwaseo", "kr.osm.station.sungkyunkwan_univ", "kr.osm.station.uiwang", "kr.osm.station.dangjeong", "kr.osm.station.gunpo", "kr.osm.station.geumjeong", "kr.osm.station.myeonghak", "kr.osm.station.anyang", "kr.osm.station.gwanak", "kr.osm.station.seoksu", "kr.osm.station.geumcheon_gu_office", "kr.osm.station.doksan", "kr.osm.station.gasan_digital_complex", "kr.osm.station.guro", "kr.osm.station.sindorim", "kr.osm.station.yeongdeungpo", "kr.osm.station.singil", "kr.osm.station.daebang", "kr.osm.station.noryangjin", "kr.osm.station.yongsan", "kr.osm.station.namyeong", "kr.osm.station.seoul"],
+      "connections": [
+        { "line": "kr.osm.line.ansan", "facility": "kr.osm.station.gunpo" },
+        { "line": "kr.osm.line.byeongjem_car_depot", "facility": "kr.osm.station.byeongjeom" },
+        { "line": "kr.osm.line.gwacheon", "facility": "kr.osm.station.myeonghak" },
+        { "line": "kr.osm.line.gyeongbu_hsl", "facility": "kr.osm.station.geumcheon_gu_office" },
+        { "line": "kr.osm.line.gyeongin", "facility": "kr.osm.station.guro" },
+        { "line": "kr.osm.line.gyeongui", "facility": "kr.osm.station.seoul" },
+        { "line": "kr.osm.line.gyeongwon", "facility": "kr.osm.station.yongsan" },
+        { "line": "kr.osm.line.suin", "facility": "kr.osm.station.suwon" }
+      ]
+    },
+    {
+      "id": "kr.osm.line.gyeongbu_hsl",
+      "uuid": "9cfae41c-a381-446a-a1f9-259249b668ff",
+      "kind": "main",
+      "facilities": ["kr.osm.station.geumcheon_gu_office", "kr.osm.station.gwangmyeong"],
+      "connections": [
+        { "line": "kr.osm.line.gyeongbu", "facility": "kr.osm.station.geumcheon_gu_office" }
+      ]
+    },
+    {
+      "id": "kr.osm.line.gyeongin",
+      "uuid": "601d8620-2b50-4e74-a67f-3f1408958568",
+      "kind": "main",
+      "facilities": ["kr.osm.station.guro", "kr.osm.station.guil", "kr.osm.station.gaebong", "kr.osm.station.oryu_dong"],
+      "connections": [
+        { "line": "kr.osm.line.gyeongbu", "facility": "kr.osm.station.guro" }
+      ]
+    },
+    {
+      "id": "kr.osm.line.gyeongui",
+      "uuid": "a6f2089a-f5cc-4d1b-b2b8-2848c931f51f",
+      "kind": "main",
+      "facilities": ["kr.osm.station.seoul", "kr.osm.station.sinchon"],
+      "connections": [
+        { "line": "kr.osm.line.gyeongbu", "facility": "kr.osm.station.seoul" }
+      ]
+    },
+    {
+      "id": "kr.osm.line.gyeongwon",
+      "uuid": "c0ec1591-a57b-40fe-869a-3057dfcd5284",
+      "kind": "main",
+      "facilities": ["kr.osm.station.wangsimni", "kr.osm.station.eungbong", "kr.osm.station.oksu", "kr.osm.station.hannam", "kr.osm.station.seobinggo", "kr.osm.station.ichon", "kr.osm.station.yongsan"],
+      "connections": [
+        { "line": "kr.osm.line.bundang", "facility": "kr.osm.station.wangsimni" },
+        { "line": "kr.osm.line.gyeongbu", "facility": "kr.osm.station.yongsan" }
+      ]
+    },
+    {
+      "id": "kr.osm.line.incheon_international_airport",
+      "uuid": "ff7bd6d3-0221-40d0-af05-f2082c1ce9a6",
+      "kind": "main",
+      "facilities": ["kr.osm.station.gongdeok", "kr.osm.station.hyochang_park", "kr.osm.station.seoul_station"],
+      "connections": [
+        { "line": "kr.osm.line.yongsan", "facility": "kr.osm.station.gongdeok" }
+      ]
+    },
+    {
+      "id": "kr.osm.line.shinbundang",
+      "uuid": "8a0e145b-ab53-4b7c-bd44-a896ba0f6c2e",
+      "kind": "main",
+      "facilities": ["kr.osm.station.gwanggyo", "kr.osm.station.gwanggyo_jungang", "kr.osm.station.cheonggyesan", "kr.osm.station.yangjae_citizen_s_forest", "kr.osm.station.yangjae", "kr.osm.station.gangnam", "kr.osm.station.sinnonhyeon", "kr.osm.station.nonhyeon", "kr.osm.station.sinsa"]
+    },
+    {
+      "id": "kr.osm.line.suin",
+      "uuid": "90407217-c38e-4184-9b61-14cd3a19402b",
+      "kind": "branch",
+      "parent": "kr.osm.line.ansan",
+      "facilities": ["kr.osm.station.hanyang_university_at_ansan", "kr.osm.station.sari", "kr.osm.station.yamok", "kr.osm.station.eocheon", "kr.osm.station.omokcheon", "kr.osm.station.gosaek", "kr.osm.station.suwon"],
+      "connections": [
+        { "line": "kr.osm.line.ansan", "facility": "kr.osm.station.hanyang_university_at_ansan" },
+        { "line": "kr.osm.line.gyeongbu", "facility": "kr.osm.station.suwon" }
+      ]
+    },
+    {
+      "id": "kr.osm.line.yongsan",
+      "uuid": "48721e17-d8d0-4224-a228-9d75eebfe410",
+      "kind": "branch",
+      "parent": "kr.osm.line.incheon_international_airport",
+      "facilities": ["kr.osm.station.gongdeok", "kr.osm.station.sogang_univ", "kr.osm.station.hongik_univ"],
+      "connections": [
+        { "line": "kr.osm.line.incheon_international_airport", "facility": "kr.osm.station.gongdeok" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+// 복선 예제(zz: 가상 국가). 실제 철도가 아닙니다. 하행선(오른쪽 4.3 m)은 하행만 다닙니다.
+{
+  "connections": [
+    {
+      "a": "zz.double.station.hanbit:port.east",
+      "b": "zz.double.section.hanbit_nuri:port.west"
+    },
+    {
+      "a": "zz.double.station.hanbit:port.east_down",
+      "b": "zz.double.section.hanbit_nuri:port.west_down"
+    },
+    {
+      "a": "zz.double.section.hanbit_nuri:port.east",
+      "b": "zz.double.station.nuri:port.west"
+    },
+    {
+      "a": "zz.double.section.hanbit_nuri:port.east_down",
+      "b": "zz.double.station.nuri:port.west_down"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+// 복선 예제(zz: 가상 국가). 실제 철도가 아닙니다. 하행선(오른쪽 4.3 m)은 하행만 다닙니다.
+{
+  "signals": [
+    {
+      "id": "b0",
+      "edge": "e1",
+      "offset": 1000,
+      "facing": "forward",
+      "kind": "block"
+    },
+    {
+      "id": "b1",
+      "edge": "e1",
+      "offset": 2000,
+      "facing": "forward",
+      "kind": "block"
+    }
+  ]
+}

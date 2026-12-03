@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Attributes.schema.json",
+  "title": "edge 속성 (attributes.json, 명세 §7.4)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "default": {
+      "type": "object",
+      "properties": {
+        "gauge": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          ]
+        },
+        "electrification": {
+          "type": "string"
+        },
+        "signalling": {
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "both",
+            "forward",
+            "backward"
+          ]
+        },
+        "maxSpeedKmh": {
+          "type": "number"
+        },
+        "axleLoadT": {
+          "type": "number"
+        },
+        "maxHeightM": {
+          "type": "number"
+        },
+        "maxWidthM": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "edges": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "gauge": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            ]
+          },
+          "electrification": {
+            "type": "string"
+          },
+          "signalling": {
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "both",
+              "forward",
+              "backward"
+            ]
+          },
+          "maxSpeedKmh": {
+            "type": "number"
+          },
+          "axleLoadT": {
+            "type": "number"
+          },
+          "maxHeightM": {
+            "type": "number"
+          },
+          "maxWidthM": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

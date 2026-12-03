@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Blocks.schema.json",
+  "title": "폐색 구간 (blocks.json)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+            "description": "시설 안의 로컬 이름"
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+              "description": "시설 안의 로컬 이름"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "id",
+          "edges"
+        ]
+      }
+    }
+  },
+  "required": [
+    "blocks"
+  ]
+}

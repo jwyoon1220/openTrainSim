@@ -1,0 +1,23 @@
+// 완행은 나루에서 대피선으로 들어가 급행이 지나간 뒤 출발합니다("sidings", docs/traffic.md).
+{
+  "routeIntervals": false,
+  "trains": [
+    {
+      "name": "완행",
+      "departure": "08:01:00",
+      "station": 0,
+      "maxSpeed": 60,
+      "sidings": [
+        "나루"
+      ],
+      "dwell": 20
+    },
+    {
+      "name": "급행",
+      "departure": "08:02:00",
+      "station": 0,
+      "maxSpeed": 120,
+      "stops": false
+    }
+  ]
+}

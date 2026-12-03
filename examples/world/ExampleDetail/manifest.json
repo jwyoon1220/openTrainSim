@@ -1,0 +1,55 @@
+// 가상 상세 선로 예제(zz: 가상 국가). 실제 철도·배선이 아닙니다.
+{
+  "format": "ots-package",
+  "formatVersion": 1,
+  "id": "zz.example.package.detail",
+  "version": "1.0.0",
+  "type": "infrastructure",
+  "defaultLocale": "ko_kr",
+  "implements": [
+    {
+      "resource": "zz.example.station.alpha",
+      "components": [
+        "ports",
+        "topology",
+        "geometry",
+        "signals",
+        "blocks",
+        "interlocking",
+        "platforms",
+        "attributes",
+        "references"
+      ]
+    },
+    {
+      "resource": "zz.example.section.alpha_bravo",
+      "components": [
+        "ports",
+        "topology",
+        "geometry",
+        "attributes",
+        "references"
+      ]
+    },
+    {
+      "resource": "zz.example.station.bravo",
+      "components": [
+        "ports",
+        "topology",
+        "geometry",
+        "attributes",
+        "references"
+      ]
+    }
+  ],
+  "requires": [
+    {
+      "id": "zz.example.package.macro",
+      "version": ">=1.0.0 <2.0.0"
+    }
+  ],
+  "schema": {
+    "topology": 1,
+    "geometry": 1
+  }
+}

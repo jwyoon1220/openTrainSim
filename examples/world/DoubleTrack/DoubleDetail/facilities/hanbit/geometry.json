@@ -1,0 +1,33 @@
+// 복선 예제(zz: 가상 국가). 실제 철도가 아닙니다. 하행선(오른쪽 4.3 m)은 하행만 다닙니다.
+{
+  "edges": {
+    "e1": {
+      "start": [
+        -200,
+        0,
+        0
+      ],
+      "azimuth": 90,
+      "horizontal": [
+        {
+          "type": "straight",
+          "length": 400
+        }
+      ]
+    },
+    "d1": {
+      "start": [
+        -200,
+        -4.3,
+        0
+      ],
+      "azimuth": 90,
+      "horizontal": [
+        {
+          "type": "straight",
+          "length": 400
+        }
+      ]
+    }
+  }
+}

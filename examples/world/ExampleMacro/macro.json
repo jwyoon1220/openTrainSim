@@ -1,0 +1,100 @@
+// 시설(위치: WGS84 위도·경도·타원체고)과 시설 사이 연결. 연결은 "알려진/의도된 연결"이며 열차 운행 가능을 뜻하지 않습니다.
+{
+  "facilities": [
+    {
+      "id": "zz.example.station.alpha",
+      "uuid": "ecd083be-82b3-461c-89a2-b8f671fba978",
+      "position": {
+        "lla": [
+          0.01,
+          0.01,
+          10.0
+        ]
+      },
+      "accuracyM": 50.0,
+      "existence": "fictional"
+    },
+    {
+      "id": "zz.example.station.bravo",
+      "uuid": "7c31b680-a79f-4c04-848f-cb8f8786c36d",
+      "position": {
+        "lla": [
+          0.01,
+          0.06,
+          10.0
+        ]
+      },
+      "accuracyM": 50.0,
+      "existence": "fictional"
+    },
+    {
+      "id": "zz.example.junction.delta",
+      "uuid": "a717588d-425c-432e-96e7-8bfea617c5c8",
+      "position": {
+        "lla": [
+          0.01,
+          0.1,
+          10.0
+        ]
+      },
+      "accuracyM": 50.0,
+      "existence": "fictional"
+    },
+    {
+      "id": "zz.example.station.charlie",
+      "uuid": "d9bc1489-9027-4329-85c5-81819c71f3d1",
+      "position": {
+        "lla": [
+          0.01,
+          0.15,
+          10.0
+        ]
+      },
+      "accuracyM": 50.0,
+      "existence": "fictional"
+    },
+    {
+      "id": "zz.example.yard.echo",
+      "uuid": "21b719e5-3f9b-4468-b46f-27d0cece3b04",
+      "position": {
+        "lla": [
+          -0.02,
+          0.11,
+          10.0
+        ]
+      },
+      "accuracyM": 50.0,
+      "existence": "fictional"
+    }
+  ],
+  "links": [
+    {
+      "id": "zz.example.section.alpha_bravo",
+      "uuid": "ea186055-a7f1-4f36-a061-668d2b373e26",
+      "a": "zz.example.station.alpha",
+      "b": "zz.example.station.bravo",
+      "lengthM": 5600
+    },
+    {
+      "id": "zz.example.section.bravo_delta",
+      "uuid": "9c6d872b-f69c-4bd2-b848-4b7d3aafa752",
+      "a": "zz.example.station.bravo",
+      "b": "zz.example.junction.delta",
+      "lengthM": 4500
+    },
+    {
+      "id": "zz.example.section.delta_charlie",
+      "uuid": "bfeb4af6-77a4-4bc1-807e-bdef5cdd39cd",
+      "a": "zz.example.junction.delta",
+      "b": "zz.example.station.charlie",
+      "lengthM": 5700
+    },
+    {
+      "id": "zz.example.section.delta_echo",
+      "uuid": "c4b165b6-5c5b-4a63-ac5a-7b977af9b48f",
+      "a": "zz.example.junction.delta",
+      "b": "zz.example.yard.echo",
+      "lengthM": 3800
+    }
+  ]
+}

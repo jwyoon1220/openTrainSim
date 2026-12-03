@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Topology.schema.json",
+  "title": "선로 위상 (topology.json, 명세 §7.2)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+        "description": "시설 안의 로컬 이름"
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+            "description": "시설 안의 로컬 이름"
+          },
+          "from": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+            "description": "시설 안의 로컬 이름"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+            "description": "시설 안의 로컬 이름"
+          }
+        },
+        "required": [
+          "id",
+          "from",
+          "to"
+        ]
+      }
+    },
+    "switches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+            "description": "시설 안의 로컬 이름"
+          },
+          "states": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 255
+          },
+          "toe": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}\\.(start|end)$",
+            "description": "edge 끝: <edge>.start 또는 <edge>.end"
+          },
+          "normal": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}\\.(start|end)$",
+            "description": "edge 끝: <edge>.start 또는 <edge>.end"
+          },
+          "reverse": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}\\.(start|end)$",
+            "description": "edge 끝: <edge>.start 또는 <edge>.end"
+          }
+        },
+        "description": "toe/normal/reverse를 주면 분기기 천이 네 개를 만듭니다(대향은 상태 조건, 배향은 조건 없음)",
+        "required": [
+          "id"
+        ]
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}\\.(start|end)$",
+            "description": "edge 끝: <edge>.start 또는 <edge>.end"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}\\.(start|end)$",
+            "description": "edge 끝: <edge>.start 또는 <edge>.end"
+          },
+          "when": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ]
+      }
+    }
+  },
+  "required": [
+    "edges"
+  ]
+}

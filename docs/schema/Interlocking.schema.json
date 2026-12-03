@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Interlocking.schema.json",
+  "title": "연동 진로 (interlocking.json)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+            "description": "시설 안의 로컬 이름"
+          },
+          "entry": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+            "description": "시설 안의 로컬 이름"
+          },
+          "exit": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+            "description": "시설 안의 로컬 이름"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_]{0,62}$",
+              "description": "시설 안의 로컬 이름"
+            },
+            "minItems": 1
+          },
+          "switches": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "측방 방호 등 경로 밖 전철기. 경로의 전철기는 컴파일러가 구함"
+          }
+        },
+        "required": [
+          "id",
+          "entry",
+          "path"
+        ]
+      }
+    }
+  },
+  "required": [
+    "routes"
+  ]
+}

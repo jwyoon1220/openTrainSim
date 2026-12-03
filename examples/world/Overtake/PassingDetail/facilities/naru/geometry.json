@@ -1,0 +1,101 @@
+// 대피·추월 예제(zz: 가상 국가). 실제 철도가 아닙니다. 나루역에 300 m 대피선이 있습니다.
+{
+  "edges": {
+    "m1": {
+      "start": [
+        1500.0,
+        0,
+        0
+      ],
+      "azimuth": 90,
+      "horizontal": [
+        {
+          "type": "straight",
+          "length": 100
+        }
+      ]
+    },
+    "m2": {
+      "start": [
+        1600.0,
+        0,
+        0
+      ],
+      "azimuth": 90,
+      "horizontal": [
+        {
+          "type": "straight",
+          "length": 446.6935583531663
+        }
+      ]
+    },
+    "m3": {
+      "start": [
+        2046.6935583531663,
+        0,
+        0
+      ],
+      "azimuth": 90,
+      "horizontal": [
+        {
+          "type": "straight",
+          "length": 1500
+        }
+      ]
+    },
+    "x1": {
+      "start": [
+        1600.0,
+        0,
+        0
+      ],
+      "azimuth": 90,
+      "horizontal": [
+        {
+          "type": "arc",
+          "length": 36.765349,
+          "radius": -300
+        },
+        {
+          "type": "arc",
+          "length": 36.765349,
+          "radius": 300
+        }
+      ]
+    },
+    "t": {
+      "start": [
+        1673.3467791765831,
+        4.5,
+        0
+      ],
+      "azimuth": 90,
+      "horizontal": [
+        {
+          "type": "straight",
+          "length": 300.0
+        }
+      ]
+    },
+    "x2": {
+      "start": [
+        1973.3467791765831,
+        4.5,
+        0
+      ],
+      "azimuth": 90,
+      "horizontal": [
+        {
+          "type": "arc",
+          "length": 36.765349,
+          "radius": 300
+        },
+        {
+          "type": "arc",
+          "length": 36.765349,
+          "radius": -300
+        }
+      ]
+    }
+  }
+}

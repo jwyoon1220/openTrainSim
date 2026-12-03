@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Scenario.schema.json",
+  "title": "시나리오 (scenario.json, 명세 §12)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "enum": [
+              "attributes",
+              "disable",
+              "geometry"
+            ]
+          },
+          "target": {
+            "$ref": "Common.schema.json#/$defs/address",
+            "description": "edge 주소, 또는 시설·구간 주소(그 edge 전부)"
+          },
+          "set": {
+            "type": "object",
+            "description": "op attributes: attributes.json의 필드(maxSpeedKmh, electrification, …)"
+          },
+          "geometry": {
+            "type": "object",
+            "description": "op geometry: geometry.json의 edge 항목(start, azimuth 필수)"
+          }
+        },
+        "required": [
+          "op",
+          "target"
+        ]
+      }
+    }
+  },
+  "required": [
+    "changes"
+  ]
+}

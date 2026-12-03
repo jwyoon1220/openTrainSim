@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Connections.schema.json",
+  "title": "패키지 간 포트 연결 (connections.json, 명세 §7.3)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "connections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "$ref": "Common.schema.json#/$defs/address"
+          },
+          "b": {
+            "$ref": "Common.schema.json#/$defs/address"
+          }
+        },
+        "required": [
+          "a",
+          "b"
+        ]
+      }
+    }
+  },
+  "required": [
+    "connections"
+  ]
+}

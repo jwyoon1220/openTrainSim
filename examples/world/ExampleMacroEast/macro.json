@@ -1,0 +1,27 @@
+// 동쪽 노선의 시설과 연결 (가상)
+{
+  "facilities": [
+    {
+      "id": "zz.example.station.foxtrot",
+      "uuid": "bbbd3c8a-0e52-4c72-8c0a-09745baf0e76",
+      "position": {
+        "lla": [
+          0.05,
+          0.14,
+          10.0
+        ]
+      },
+      "accuracyM": 50.0,
+      "existence": "fictional"
+    }
+  ],
+  "links": [
+    {
+      "id": "zz.example.section.delta_foxtrot",
+      "uuid": "28a4a87f-93c7-461a-9e8b-c5435e6b9075",
+      "a": "zz.example.junction.delta",
+      "b": "zz.example.station.foxtrot",
+      "lengthM": 7200
+    }
+  ]
+}

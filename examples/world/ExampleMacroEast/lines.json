@@ -1,0 +1,32 @@
+// 연결선(connector)은 두 노선을 잇는 독립 노선입니다. 어느 한 노선의 부모로 두지 않습니다. (가상)
+{
+  "lines": [
+    {
+      "id": "zz.example.line.east",
+      "uuid": "8984b579-1b7c-4caa-acbf-d6fb0079e563",
+      "kind": "main",
+      "facilities": [
+        "zz.example.junction.delta",
+        "zz.example.station.foxtrot"
+      ]
+    },
+    {
+      "id": "zz.example.line.delta_curve",
+      "uuid": "7b40c773-ff5d-4abe-9a13-0045189d90a1",
+      "kind": "connector",
+      "facilities": [
+        "zz.example.junction.delta"
+      ],
+      "connections": [
+        {
+          "line": "zz.example.line.main",
+          "facility": "zz.example.junction.delta"
+        },
+        {
+          "line": "zz.example.line.east",
+          "facility": "zz.example.junction.delta"
+        }
+      ]
+    }
+  ]
+}

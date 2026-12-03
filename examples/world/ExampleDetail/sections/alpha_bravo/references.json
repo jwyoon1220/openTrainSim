@@ -1,0 +1,17 @@
+// 가상 상세 선로 예제(zz: 가상 국가). 실제 철도·배선이 아닙니다.
+{
+  "references": [
+    {
+      "line": "zz.example.line.main",
+      "ref": "main",
+      "intervals": [
+        {
+          "edge": "e1",
+          "c0": 0.8,
+          "c1": 5.566,
+          "track": "1"
+        }
+      ]
+    }
+  ]
+}

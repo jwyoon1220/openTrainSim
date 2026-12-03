@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentrainsim.invalid/schema/Geometry.schema.json",
+  "title": "edge 선형 (geometry.json, 명세 §5.2, D21, D28)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "edges": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "[동 m, 북 m, 타원체고 m] (시설 프레임). 없으면 앞서 적은 edge의 끝에서 이어짐"
+          },
+          "azimuth": {
+            "type": "number",
+            "description": "도, 북에서 시계 방향"
+          },
+          "horizontal": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "straight"
+                    },
+                    "length": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "length"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "arc"
+                    },
+                    "length": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "radius": {
+                      "type": "number",
+                      "description": "m, 양수 = 오른쪽"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "length",
+                    "radius"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "clothoid"
+                    },
+                    "length": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "radius0": {
+                      "type": "number"
+                    },
+                    "radius1": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "length"
+                  ]
+                }
+              ]
+            },
+            "minItems": 1
+          },
+          "vertical": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "length": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "permille": {
+                  "type": "number"
+                },
+                "permille0": {
+                  "type": "number"
+                },
+                "permille1": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "length"
+              ]
+            }
+          },
+          "cant": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "[평면 거리 m, 캔트 mm]"
+          }
+        },
+        "required": [
+          "horizontal"
+        ]
+      }
+    }
+  },
+  "required": [
+    "edges"
+  ]
+}

@@ -1,0 +1,7 @@
+// 복선 예제(zz: 가상 국가). 실제 철도가 아닙니다. 하행선(오른쪽 4.3 m)은 하행만 다닙니다.
+{
+  "zz.double.station.hanbit": "Hanbit",
+  "zz.double.station.nuri": "Nuri",
+  "zz.double.section.hanbit_nuri": "Hanbit–Nuri",
+  "zz.double.line.main": "Main line (double track example)"
+}

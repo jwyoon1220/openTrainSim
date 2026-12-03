@@ -1,0 +1,9 @@
+{
+  "zz.example.station.alpha": "Alpha",
+  "zz.example.station.bravo": "Bravo",
+  "zz.example.junction.delta": "Delta Junction",
+  "zz.example.station.charlie": "Charlie",
+  "zz.example.yard.echo": "Echo Yard",
+  "zz.example.line.main": "Example Main Line",
+  "zz.example.line.yard_branch": "Echo Branch"
+}

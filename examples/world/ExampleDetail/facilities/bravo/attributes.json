@@ -1,0 +1,10 @@
+// 가상 상세 선로 예제(zz: 가상 국가). 실제 철도·배선이 아닙니다.
+{
+  "default": {
+    "gauge": 1435,
+    "electrification": "ac25k",
+    "signalling": "ats",
+    "maxSpeedKmh": 100,
+    "axleLoadT": 22
+  }
+}

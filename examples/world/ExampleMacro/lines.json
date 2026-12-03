@@ -1,0 +1,54 @@
+// 노선은 독립 자원입니다. facilities는 소속(색인용), connections는 접속 지점이며 물리 연결을 만들지 않습니다.
+{
+  "lines": [
+    {
+      "id": "zz.example.line.main",
+      "uuid": "b3f9002e-50b7-45fc-85b2-1a191c3ae26d",
+      "kind": "main",
+      "facilities": [
+        "zz.example.station.alpha",
+        "zz.example.station.bravo",
+        "zz.example.junction.delta",
+        "zz.example.station.charlie"
+      ],
+      "service": [
+        "conventional"
+      ],
+      "references": [
+        {
+          "id": "main",
+          "unit": "km",
+          "origin": "zz.example.station.alpha"
+        }
+      ],
+      "traversal": [
+        "zz.example.station.alpha:edge.e1",
+        "zz.example.station.alpha:edge.e2",
+        "zz.example.station.alpha:edge.e6",
+        "zz.example.section.alpha_bravo:edge.e1",
+        "zz.example.station.bravo:edge.e1",
+        "zz.example.station.bravo:edge.e2",
+        "zz.example.station.bravo:edge.e6"
+      ]
+    },
+    {
+      "id": "zz.example.line.yard_branch",
+      "uuid": "7d5712f6-6e71-4df7-a528-fcbd3b1bacc9",
+      "kind": "branch",
+      "parent": "zz.example.line.main",
+      "facilities": [
+        "zz.example.junction.delta",
+        "zz.example.yard.echo"
+      ],
+      "connections": [
+        {
+          "line": "zz.example.line.main",
+          "facility": "zz.example.junction.delta"
+        }
+      ],
+      "service": [
+        "freight"
+      ]
+    }
+  ]
+}

@@ -4,7 +4,7 @@ openBVE 노선은 선로 옆 오브젝트와 배경 그림만 있고 지형이 �
 
 ## 쓰는 법
 
-노선 파일 옆에 `<노선 파일 이름>.terrain.json`을 둡니다(예: `KTX123.csv` → `KTX123.terrain.json`). `--terrain <파일>`로 직접 지정할 수도 있고, `--terrain none`이나 설정 파일의 `[terrain] enabled = 0`으로 끕니다.
+노선 파일 옆에 `<노선 파일 이름>.terrain.json`을 둡니다(예: `KTX123.csv` → `KTX123.terrain.json`, `세마.route.json` → `세마.terrain.json`, `예제.world.json` → `예제.terrain.json`). `--terrain <파일>`로 직접 지정할 수도 있고, `--terrain none`이나 설정 파일의 `[terrain] enabled = 0`으로 끕니다.
 
 ```json
 {
@@ -20,6 +20,8 @@ openBVE 노선은 선로 옆 오브젝트와 배경 그림만 있고 지형이 �
 
 기준점이 하나면 그 지점에서 선로가 향하는 방위 `"heading"`(도, 북 0·동 90)을 함께 줍니다.
 
+컴파일된 세계(`*.world.json`의 `drive`)는 경로의 지도 위치를 알고 있어서 `anchors`를 적지 않아도 됩니다. 경로의 측지 좌표가 250 m마다 기준점이 됩니다(`docs/world-compile.md` "세계 달리기"). `anchors`를 적으면 그것을 씁니다. 세계 파일의 `drive.geoidHeight`가 있으면 기준점에 레일 표고(타원체고 − 지오이드고)가 들어갑니다.
+
 ```json
 { "anchors": [ { "track": 0, "lat": 37.5547, "lon": 126.9707 } ], "heading": 200 }
 ```
@@ -29,6 +31,8 @@ openBVE 노선은 선로 옆 오브젝트와 배경 그림만 있고 지형이 �
 ## 기준점은 많을수록 좋습니다
 
 openBVE 노선의 평면 선형은 실제 선형과 다릅니다. 기준점 사이는 회전·축척 변환 하나로 맞추므로, 노선이 크게 휘어 가는 구간에서 기준점이 적으면 실제 선로에서 벗어난 자리의 지형을 가져옵니다. 그러면 실제로는 평지인데 산을 지나 터널이 생기는 식입니다. **역마다 기준점을 하나씩** 주는 것이 가장 쉽습니다. 기준점 사이의 노선 길이와 지도상 직선 거리가 10% 넘게 다르면 로그에 경고(`anchors i-j scale ...`)가 나옵니다. 그런 구간에는 기준점을 더 넣으세요.
+
+지도는 첫 기준점을 원점으로 하는 WGS84 횡메르카토르(타원체, 등각)입니다. 등각 투영은 작은 부분이 회전·축척 변환과 정확히 같아서, 기준점 구간마다 회전·축척을 맞추는 이 방식과 맞습니다. 기준점이 하나뿐이면 축척을 맞추지 않으므로 노선 길이가 그대로 지면 거리가 됩니다(3 km에서 오차 1 mm 미만, `ots_check --geometry-selftest`). 노선이 지도 위 제자리에 놓였는지는 `ots_check --georef <노선> <지형 설정> <거시 선로망 패키지>`로 역 위치를 시설 위치와 비교해 확인할 수 있습니다.
 
 높이도 맞춥니다. 기본은 선로를 따라 `verticalWindow`(8 km) 구간의 표고 중앙값에 선로를 맞추는 방식입니다. 큰 경사는 따라가고, 언덕(터널·땅깎기)과 골짜기(교량·흙쌓기)는 그대로 남습니다. 기준점에 `"elevation"`(그 지점의 레일 표고, m)을 적으면 그 값을 쓰고, 기준점 사이는 선형 보간합니다.
 
@@ -56,7 +60,7 @@ openBVE 노선의 평면 선형은 실제 선형과 다릅니다. 기준점 사�
 
 | 키 | 기본값 | 뜻 |
 |---|---|---|
-| `anchors[]` | (필수) | `track` 또는 `station`(번호·이름), `lat`, `lon`, 선택 `elevation` |
+| `anchors[]` | (필수, 컴파일된 세계는 선택) | `track` 또는 `station`(번호·이름), `lat`, `lon`, 선택 `elevation` |
 | `heading` | | 기준점이 하나일 때 그 지점의 선로 방위(도) |
 | `dem` | AWS Terrain Tiles | Terrarium PNG 타일 주소. `{z}` `{x}` `{y}`가 들어간 URL이나 이 파일 기준 상대 경로(오프라인 타일 폴더) |
 | `zoom` | 13 | 타일 확대 수준(8–15). 13이면 위도 37°에서 화소 하나가 약 15 m, 14면 약 7.6 m |
@@ -67,7 +71,8 @@ openBVE 노선의 평면 선형은 실제 선형과 다릅니다. 기준점 사�
 | `bridgeHeight` | 12 | 이보다 높으면 흙을 쌓지 않음(m) |
 | `tunnels.enabled` / `cover` / `minLength` / `radius` | true / 15 / 60 / 5.5 | 터널 생성 여부, 판정 토피, 최소 길이, 라이닝 반지름 |
 | `zones[]` | | `from`, `to`(거리정 m), `type`(`open`, `tunnel`, `routeTunnel`, `bridge`) |
-| `mesh.nearSpacing` / `farSpacing` / `nearDistance` | 4 / 16 / 300 | 선로 가까운 타일과 먼 타일의 격자 간격, 가까운 타일 기준 거리(m) |
+| `mesh.nearSpacing` / `midSpacing` / `farSpacing` | 4 / 16 / 64 | 지형 LOD 세 단계의 격자 간격(m) |
+| `mesh.nearDistance` / `midDistance` | 300 / 1500 | 선로에서 이 거리 안은 near, 이 안은 mid, 그 밖은 far 간격(m) |
 
 ## 렌더링
 
