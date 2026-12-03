@@ -6,6 +6,7 @@
 #include "bve/Route.hpp"
 #include "bve/Train.hpp"
 #include "rail/Topology.hpp"
+#include "sim/TrackFollower.hpp"
 
 namespace ots {
 
@@ -147,6 +148,10 @@ public:
     bool atBufferStop = false; // the last move ended at the end of a track
     // The switch positions it follows (Simulation::switchPositions); none: their initial positions.
     void useSwitches(const std::vector<u8>* positions) { switches_ = positions; }
+    // Runs on another track than its Route's (world runtime): the follower maps the train
+    // coordinate onto it. The Route-based queries above (chain, rail 0 positions) are then empty.
+    void useFollower(TrackFollower* follower) { follower_ = follower; }
+    [[nodiscard]] TrackFollower* follower() const { return follower_; }
 
 private:
     void updateCars();
@@ -154,6 +159,7 @@ private:
     std::vector<TrainLink> chain_;
     std::vector<u32> chainEdges_;
     const std::vector<u8>* switches_ = nullptr;
+    TrackFollower* follower_ = nullptr;
     double startTrack_ = 0.0;
     void stepHandles(double dt);
     const TrainDef& def_;

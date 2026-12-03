@@ -23,6 +23,7 @@
 #include "bve/Train.hpp"
 #include "sim/Traffic.hpp"
 #include "sim/World.hpp"
+#include "world/WorldFollower.hpp"
 #include "util/JSON.hpp"
 
 #include <algorithm>
@@ -1185,6 +1186,56 @@ void worldTrafficTests(const std::filesystem::path& examples) {
     }
 }
 
+// The world runtime's train (world/WorldFollower): a TrainSim on the compiled railway itself.
+// It runs the edges the path finder would (switches normal), into the loop with the first switch
+// reverse, its cars sit on the alignments (1 mm), and it stops at the buffer of an open port.
+void worldRuntimeTests(const std::filesystem::path& examples) {
+    LoadedWorld w;
+    if (!loadWorld({(examples / "ExampleWorld.world.json").string()}, {}, w)) return expect(false, "world runtime: the example world loads");
+    CompileResult r = compile(w.set, w.macro, w.options);
+    if (!r.snapshot) return expect(false, "world runtime: the example world compiles");
+    const RailSnapshot& s = *r.snapshot;
+    ObjectLibrary lib;
+    const auto def = loadTrain(examples.parent_path() / "trains" / "test-emu", lib);
+    if (!def) return expect(false, "world runtime: the test train loads");
+    const auto e1 = *s.findEdge(*content::parseAddress("zz.example.station.alpha:edge.e1"));
+    static const Route noRoute{};
+    auto run = [&](bool loop, double seconds, std::vector<u32>& edges, double& worst, bool& buffer) {
+        world::WorldTrack track(s, s.geodetic({e1, 0.0}));
+        if (loop) track.switches[s.findSwitch(*content::parseAddress("zz.example.station.alpha:switch.w1"))->index()] = 1;
+        world::WorldFollower f(track);
+        TrainSim t(*def, noRoute);
+        t.useFollower(&f);
+        f.startAt({{e1, 100.0}, Direction::Forward});
+        t.placeAt(1000.0);
+        t.reverser = 1, t.brakeNotch = 0, t.powerNotch = t.maxPower();
+        edges.clear(), worst = 0.0, buffer = false;
+        for (double x = 0.0; x < seconds; x += 1.0 / 60.0) {
+            if (loop && std::abs(t.speed) > 12.0) t.powerNotch = 0; // keep it slow through the turnout
+            t.update(1.0 / 60.0);
+            const u32 e = f.at(t.front).at.edge.index();
+            if (edges.empty() || edges.back() != e) edges.push_back(e);
+            const glm::dvec3 want = track.engineAt(f.at(t.front).at);
+            worst = std::max(worst, glm::length(t.trackPose(t.front).position - want));
+            buffer = buffer || t.atBufferStop;
+        }
+        return t.speed;
+    };
+    std::vector<u32> edges;
+    double worst = 0.0;
+    bool buffer = false;
+    run(false, 400.0, edges, worst, buffer);
+    const auto path = findPath(s, {{{e1, 100.0}, Direction::Forward}, {*s.findEdge(*content::parseAddress("zz.example.station.bravo:edge.e6")), 50.0}, {.signalling = {"ats"}}});
+    std::vector<u32> want;
+    if (path)
+        for (const Step& st : path->steps) want.push_back(st.edge.index());
+    expect(path && edges.size() >= want.size() && std::equal(want.begin(), want.end(), edges.begin()) && worst < 1e-3 && buffer,
+           std::format("world runtime: a train runs the path finder's edges ({} of {}), on the alignment within {:.4f} m, to the buffer stop", edges.size(), want.size(), worst));
+    run(true, 60.0, edges, worst, buffer);
+    const auto e3 = s.findEdge(*content::parseAddress("zz.example.station.alpha:edge.e3"));
+    expect(e3 && std::ranges::find(edges, e3->index()) != edges.end(), "world runtime: with alpha's w1 reverse it runs into the loop (e3)");
+}
+
 int worldSelftest(std::span<const std::string_view> a) {
     fails = 0;
     const std::filesystem::path examples = a.empty() ? std::filesystem::path("examples/world") : std::filesystem::path(a[0]);
@@ -1195,6 +1246,7 @@ int worldSelftest(std::span<const std::string_view> a) {
     scenarioTests();
     worldRouteTests(examples);
     worldTrafficTests(examples);
+    worldRuntimeTests(examples);
     phx::log::info("world-selftest: {}", fails ? std::format("{} FAILED", fails) : std::string("all passed"));
     return fails ? 1 : 0;
 }

@@ -1,0 +1,62 @@
+#pragma once
+// A train on the compiled railway (docs/railway-world-architecture-spec.md §6.1, §8; the world
+// runtime). The train's own coordinate x maps onto a chain of links on rail::Topology edges, each
+// run one way; the chain grows and shrinks as the train moves, through the switches as set
+// (Topology::next), and ends at a buffer stop where the track ends.
+//
+// Poses come from the edges' alignments, through the world's anchor (an ENU frame near the
+// camera and the trains: double precision, the Earth's curvature exact) into engine axes
+// (x east, y up, z north of the anchor).
+#include "rail/Frame.hpp"
+#include "rail/RailSnapshot.hpp"
+#include "sim/TrackFollower.hpp"
+
+#include <deque>
+#include <optional>
+
+namespace ots::world {
+
+// What the followers of one world share: the compiled railway, its switch positions and the
+// anchor frame for engine coordinates.
+struct WorldTrack {
+    const rail::RailSnapshot& snapshot;
+    std::vector<u8> switches;  // per switch: its state
+    rail::ENUFrame anchor;
+    WorldTrack(const rail::RailSnapshot& s, const rail::Geodetic& anchorAt) : snapshot(s), switches(s.switches.size(), 0), anchor(anchorAt) {}
+    // A point on the track in engine coordinates.
+    [[nodiscard]] glm::dvec3 engineAt(rail::TrackPosition p) const { return rail::enuToEngine(anchor.fromECEF(snapshot.ecef(p))); }
+};
+
+class WorldFollower final : public TrackFollower {
+public:
+    explicit WorldFollower(const WorldTrack& track) : track_(track) {}
+
+    // Where the front is put down by the next place(): an edge position, facing the way the
+    // train's x grows.
+    void startAt(rail::DirectedTrackPosition front) { start_ = front; }
+
+    void place(double front, double length) override;
+    Moved follow(double front, double length) override;
+    [[nodiscard]] TrackPose pose(double x) const override;
+    [[nodiscard]] double speedLimit(double rear, double front) const override;
+    [[nodiscard]] double gauge() const override;
+
+    // One link: edge e run `dir` (Forward: its offsets grow with x), entered at train coordinate x0.
+    struct Link {
+        rail::EdgeHandle edge;
+        rail::Direction dir = rail::Direction::Forward;
+        double x0 = 0.0;
+    };
+    [[nodiscard]] const std::deque<Link>& chain() const { return chain_; }
+    // The edge position under x, facing the way x grows (clamped to the chain's ends).
+    [[nodiscard]] rail::DirectedTrackPosition at(double x) const;
+
+private:
+    [[nodiscard]] double length(rail::EdgeHandle e) const { return track_.snapshot.topology.edge(e).length; }
+    [[nodiscard]] const Link& linkAt(double x) const;
+    const WorldTrack& track_;
+    std::optional<rail::DirectedTrackPosition> start_;
+    std::deque<Link> chain_; // rear to front (growing x)
+};
+
+} // namespace ots::world

@@ -36,6 +36,7 @@ void TrainSim::placeAt(double frontTrackPosition, double track) {
     speed = 0.0;
     startTrack_ = track;
     chain_.clear();
+    if (follower_) follower_->place(front, length_);
     followTrack();
     updateCars();
 }
@@ -62,6 +63,13 @@ double highX(const TrackEdge& e, const TrainLink& l) { return l.dir > 0 ? e.s1 -
 } // namespace
 
 void TrainSim::followTrack() {
+    if (follower_) {
+        const auto m = follower_->follow(front, length_);
+        atBufferStop = m.buffer;
+        if (m.buffer) speed = m.front < front ? std::min(speed, 0.0) : std::max(speed, 0.0);
+        front = m.front;
+        return;
+    }
     const TrackNetwork& net = route_.network;
     atBufferStop = false;
     if (net.empty()) return;
@@ -189,6 +197,7 @@ bool TrainSim::onBranch() const {
 }
 
 TrackPose TrainSim::trackPose(double x) const {
+    if (follower_) return follower_->pose(x);
     const auto l = linkAt(x);
     if (!l) return route_.poseAt(x);
     TrackPose p = route_.network.pose(route_, l->edge, l->s(x));
@@ -238,6 +247,7 @@ bool TrainSim::sharesTrack(const TrainSim& o) const {
 }
 
 double TrainSim::trackSpeedLimit() const {
+    if (follower_) return follower_->speedLimit(rear(), front);
     double v = std::numeric_limits<double>::infinity();
     for (const TrainLink& l : chain_) {
         const TrackEdge& e = route_.network.edges[l.edge];
@@ -414,7 +424,7 @@ void TrainSim::update(double dt) {
     }
     front += ds / stretch;
     odometer += std::abs(ds);
-    if (route_.network.empty()) // a track graph ends in buffer stops; a route shorter than the train keeps it at the start
+    if (route_.network.empty() && !follower_) // a track graph ends in buffer stops; a route shorter than the train keeps it at the start
         front = std::clamp(front, length_ + 1.0, std::max(length_ + 1.0, route_.endPosition() - 1.0));
     followTrack();
 
@@ -454,8 +464,9 @@ void TrainSim::updateCars() {
         glm::dvec3 up = glm::normalize(pf.up + pr.up);
         // cant: roll around the direction of travel
         const double cant = 0.5 * (pf.cant + pr.cant);
-        if (cant != 0.0 && route_.gauge > 0) {
-            const double roll = std::asin(std::clamp(cant / route_.gauge, -0.5, 0.5));
+        const double gauge = follower_ ? follower_->gauge() : route_.gauge;
+        if (cant != 0.0 && gauge > 0) {
+            const double roll = std::asin(std::clamp(cant / gauge, -0.5, 0.5));
             const glm::dvec3 side = glm::normalize(glm::cross(up, z));
             up = glm::normalize(up * std::cos(roll) + side * std::sin(roll));
         }
