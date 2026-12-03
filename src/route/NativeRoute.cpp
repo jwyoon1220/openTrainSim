@@ -116,6 +116,9 @@ std::optional<double> clockOf(const JSON& v) { return v.isString() ? parseClock(
 
 } // namespace
 
+StaticMesh nativeSignalMesh(int aspect) { return signalMesh(aspect); }
+StaticMesh nativePlatformPiece(int side, double height, double width, bool canopy) { return platformPiece(side, height, width, canopy); }
+
 
 ObjectId registerBuiltinTrack(ObjectLibrary& lib, const std::string& key, double length, double gauge, bool withGround, const std::vector<f32>& offsets) {
     (void)key; // the registry keys by geometry

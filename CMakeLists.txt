@@ -79,6 +79,8 @@ set(OTS_CORE_SOURCES
     src/route/NativeRoute.cpp
     src/route/WorldRoute.cpp
     src/world/WorldFollower.cpp
+    src/world/WorldScene.cpp
+    src/world/WorldRun.cpp
     src/route/TrackBuilder.cpp
     src/route/DesignRules.cpp
     src/bve/TrackNetwork.cpp

@@ -1,4 +1,5 @@
 #include "render/Renderer.hpp"
+#include "world/WorldScene.hpp"
 
 #include "bve/MeshBuilder.hpp"
 #include "phx/core/Log.hpp"
@@ -650,6 +651,28 @@ void Renderer::gatherRoute(const Simulation& sim, const CameraState& cam, Script
             it = it->second.lastFrame + 600 < frameNumber_ ? routeAnim_.erase(it) : std::next(it);
 }
 
+void Renderer::gatherWorld() {
+    if (!world_) return;
+    const double d = settings_.viewDistance;
+    world_->update(camPos_, d + 1500.0, d + 3000.0); // partitions in and out (hysteresis)
+    world_->forEach([&](const world::ScenePlacement& p) {
+        const double dist = glm::length(p.position - camPos_);
+        if (dist > d + 200.0) return;
+        ObjectId id = p.object;
+        if (p.signal) id = world_->signalObject(worldAspect_ ? worldAspect_(*p.signal) : 0);
+        const ObjectRecord& rec = lib_[id];
+        if (rec.kind == ObjectKind::Unsupported) return;
+        emitStatic(rec.lod != kNoObject && dist > double(rec.lodDistance) ? rec.lod : id, p.rotation, p.position, 1.0f);
+        if (rec.detail != kNoObject && dist < double(rec.detailDistance)) {
+            const u8 mask = emitMask_;
+            emitMask_ &= kItemView; // detail never casts shadows
+            emitStatic(rec.detail, p.rotation, p.position, 1.0f);
+            emitMask_ = mask;
+        }
+        ++stats_.placementsVisible;
+    });
+}
+
 void Renderer::gatherTrain(const Simulation& sim, const CameraState& cam, ScriptContext& ctx, double dt) {
     const TrainSim& t = *sim.train;
     const TrainDef& def = t.def();
@@ -866,6 +889,7 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
     items_.clear();
     ScriptContext ctx(sim);
     gatherRoute(sim, cam, ctx, frameSeconds);
+    gatherWorld();
     gatherTrain(sim, cam, ctx, frameSeconds);
     gatherTraffic(sim, ctx, frameSeconds);
     gatherControlCenter();

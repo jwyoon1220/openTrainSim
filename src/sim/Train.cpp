@@ -395,7 +395,9 @@ void TrainSim::update(double dt) {
     // (1 + trailer mass / motor mass), so the train as a whole accelerates as train.dat says.
     double a = double(heading * rev) * motorAcceleration; // forward is the driven end's way
     const TrackPose mid = trackPose(front - 0.5 * length_);
-    a -= mid.direction.y * kG; // gradient
+    // gradient: along the local vertical (on a follower's track, engine y is the anchor's up,
+    // which tilts away from the local one far from the anchor)
+    a -= (follower_ ? glm::dot(mid.direction, mid.up) : mid.direction.y) * kG;
     const double massKg = std::max(1.0, def_.totalMass());
     const double area = s.exposedArea + s.unexposedArea * std::max(0, int(def_.cars.size()) - 1);
     const double resist = s.rollingResistance * kG + s.aerodynamicDrag * area * kAirDensity * speed * speed / (2.0 * massKg);

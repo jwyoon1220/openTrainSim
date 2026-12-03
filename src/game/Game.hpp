@@ -26,6 +26,9 @@ struct LaunchOptions {
     std::filesystem::path traffic;    // AI traffic (default <route>.traffic.json), "none" = no AI trains
     std::filesystem::path terrain;    // terrain definition (default <route>.terrain.json), "none" = off
     std::string lang;                 // names from content packages in this language (ko_kr, en_us …); empty: the route's
+    // A compiled world run directly (world runtime): where the train starts — a facility address
+    // or "<facility>:edge.<name>@<m>[:backward]". Empty: a world file's "drive" (converted route).
+    std::string worldStart;
     bool autopilot = false;           // test drive: release brakes, full power, obey limits loosely
     double timeFactor = 0.0;          // > 0: override the simulation speed
     std::optional<double> startTime;  // clock at the start (seconds since midnight; default: the route's)

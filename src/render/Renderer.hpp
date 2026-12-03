@@ -28,12 +28,16 @@
 
 #include <optional>
 #include <array>
+#include <functional>
 #include <cstdlib>
 #include <memory>
 #include <span>
 #include <unordered_map>
 
 namespace ots {
+namespace world {
+class WorldScene;
+}
 
 // Anti-aliasing / upscaling choice of the settings window.
 enum class AAMode : u8 {
@@ -131,6 +135,9 @@ public:
     void setCab(const Cab* cab);
     // CTC control centre (building + control room); its objects are pinned.
     void setControlCenter(const ctc::ControlCenter* centre);
+    // The world runtime's scene (null: none): streamed by partition around the camera and drawn
+    // with the route; `aspect` gives a signal head's aspect (RailSnapshot signal index).
+    void setWorldScene(world::WorldScene* scene, std::function<int(u32)> aspect = {}) { world_ = scene, worldAspect_ = std::move(aspect); }
     // Requests everything around a camera without drawing (loading screen).
     void prefetch(const Route& route, double trackPosition);
     // Anything still loading at `upTo` or more urgent (Idle = anything at all).
@@ -220,6 +227,7 @@ private:
     void recreateSwapchain();
     void ensureFrameCapacity(FrameData& f, std::size_t materials, std::size_t instances);
     void gatherRoute(const Simulation& sim, const CameraState& cam, ScriptContext& ctx, double dt);
+    void gatherWorld();
     void gatherTrain(const Simulation& sim, const CameraState& cam, ScriptContext& ctx, double dt);
     void gatherTraffic(const Simulation& sim, ScriptContext& ctx, double dt);
     void gatherControlCenter();
@@ -333,6 +341,8 @@ private:
     AnimState cabAnim_;
     const Cab* cab_ = nullptr;
     const ctc::ControlCenter* ctc_ = nullptr;
+    world::WorldScene* world_ = nullptr;
+    std::function<int(u32)> worldAspect_;
     std::vector<AnimState> cabBodyAnim_, cabElementAnim_;
     TextureId backgroundTexture_ = kNone;
     std::string backgroundPath_;

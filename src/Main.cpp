@@ -154,6 +154,7 @@ int main(int argc, char** argv) {
         } else if (a == "--config") opt.configFile = value();
         else if (a == "--frames") opt.maxFrames = ots::parseIntVb6(value()).value_or(0);
         else if (a == "--screenshot") opt.screenshot = value();
+        else if (a == "--world-start") opt.worldStart = value();
         else if (a == "--camera") opt.camera = value();
         else if (a == "--autopilot") opt.autopilot = true;
         else if (a == "--connect") opt.connect = value();

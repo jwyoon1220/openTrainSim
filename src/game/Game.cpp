@@ -21,6 +21,10 @@
 #include "render/Renderer.hpp"
 #include "route/NativeRoute.hpp"
 #include "route/WorldRoute.hpp"
+#include "util/Paths.hpp"
+#include "util/Platform.hpp"
+#include "util/JSON.hpp"
+#include "world/WorldRun.hpp"
 #include "sim/World.hpp"
 #include "util/Text.hpp"
 #include "util/ThreadPool.hpp"
@@ -43,9 +47,46 @@ struct Content {
     LoadedRoute route;
     TrainDef train;
     std::filesystem::path trainFolder;
+    std::unique_ptr<world::WorldRun> world; // the world runtime (--world-start, or a world file without "drive")
 };
 
+// A compiled world run directly: its railway, the player's start, an empty route for the parts of
+// the game that still go by one (nothing to draw or judge on it).
+Expected<std::unique_ptr<Content>> loadWorldContent(const LaunchOptions& opt, ObjectLibrary& lib) {
+    const auto parsed = JSON::parseFile(opt.route);
+    if (!parsed) return Unexpected(parsed.error());
+    std::string start = opt.worldStart;
+    if (start.empty()) start = (*parsed)["start"].string();
+    if (start.empty()) return Unexpected(std::format("{}: no start (--world-start <facility address or edge position>, or \"start\" in the world file)", opt.route.string()));
+    auto world = world::openWorld(opt.route, start, lib, userCacheDir() / "world");
+    if (!world) return Unexpected(world.error());
+    LoadedRoute route;
+    Route& r = route.route;
+    r.file = opt.route;
+    r.comment = opt.route.stem().stem().string();
+    r.blocks.resize(1); // no blocks of its own; one so that per-block lookups stay in range
+    r.mapAnchors.push_back({0.0, (*world)->startPlace.lat, (*world)->startPlace.lon, (*world)->startPlace.height});
+    r.mapAzimuth = 0.0; // engine z is the anchor's north
+    if ((*parsed)["utcOffset"].isNumber()) r.utcOffset = parsed->num("utcOffset", 0.0);
+    std::filesystem::path folder = opt.train;
+    if (folder.empty()) {
+        const std::string t = parsed->str("train", (*parsed)["drive"].str("train"));
+        if (!t.empty()) folder = resolvePath(opt.route.parent_path(), t);
+    }
+    if (folder.empty()) return Unexpected("Train folder not given (--train <folder>, or \"train\" in the world file)");
+    auto train = loadTrain(folder, lib);
+    if (!train) return Unexpected(train.error());
+    return std::unique_ptr<Content>(new Content{std::move(route), std::move(*train), folder, std::move(*world)});
+}
+
 Expected<std::unique_ptr<Content>> loadContent(const LaunchOptions& opt, const Config& cfg, ObjectLibrary& lib) {
+    if (isWorldFile(opt.route)) {
+        const auto parsed = JSON::parseFile(opt.route);
+        if (!opt.worldStart.empty() || (parsed && !(*parsed)["drive"].isObject())) {
+            log::info("Loading world {} (world runtime)", opt.route.string());
+            return loadWorldContent(opt, lib);
+        }
+    }
     log::info("Loading route {}", opt.route.string());
     auto route = loadAnyRoute(opt.route, lib, RouteLoadOptions{.builtinTrack = cfg.getBool("render", "builtinTrack", false), .locale = opt.lang});
     if (!route) return Unexpected(route.error());
@@ -62,6 +103,12 @@ Expected<std::unique_ptr<Content>> loadContent(const LaunchOptions& opt, const C
     log::info("Train {}: {} cars, {:.0f} m, {:.0f} t, cab: {}", train->name, train->cars.size(), train->length(), train->totalMass() / 1000.0,
               train->cab != kNoObject ? "3D (panel.animated)" : (train->hasPanel2D ? "2D panel (not rendered yet)" : "none"));
     return std::unique_ptr<Content>(new Content{std::move(*route), std::move(*train), folder});
+}
+
+// The world runtime draws the Earth as it is (true 3D positions): no curvature drop in the shaders.
+RenderSettings worldSettings(RenderSettings r, bool world) {
+    if (world) r.earthCurvature = false;
+    return r;
 }
 
 ui::Theme themeFrom(const Config& cfg) {
@@ -149,7 +196,8 @@ private:
 Game::Game(const LaunchOptions& opt, Config& cfg, Content& content, ObjectLibrary& lib, ThreadPool& pool)
     : opt_(opt), cfg_(cfg), route_(content.route.route), train_(content.train),
       controls_(loadControls(cfg, content.trainFolder, opt.route, controlsFile_)),
-      window_(u32(cfg.getInt("display", "width", 1600)), u32(cfg.getInt("display", "height", 900)), "openTrainSim"), rset_(withRoutePlace(renderSettingsFrom(cfg), content.route.route)),
+      window_(u32(cfg.getInt("display", "width", 1600)), u32(cfg.getInt("display", "height", 900)), "openTrainSim"),
+      rset_(worldSettings(withRoutePlace(renderSettingsFrom(cfg), content.route.route), content.world != nullptr)),
       renderer_(window_, rset_, lib, pool), fleet_(lib, renderer_, content.train, content.trainFolder), sim_(route_, train_), theme_(themeFrom(cfg)), gui_(theme_),
       bench_(opt.maxFrames), hooks_(opt), mouseSens_(cfg.getNumber("controls", "mouseSensitivity", 0.003)) {
     window_.setTitle(std::format("openTrainSim — {} / {}", opt.route.filename().string(), train_.name));
@@ -160,6 +208,10 @@ Game::Game(const LaunchOptions& opt, Config& cfg, Content& content, ObjectLibrar
     // the simulation, its AI trains and the train protection
     addTraffic(sim_, fleet_, cfg, opt);
     if (opt.startTime) route_.startTime = opt.startTime; // before start(): AI trains are placed for this time
+    if (content.world) { // the world runtime: the player's train on the compiled railway, its scene drawn
+        sim_.train->useFollower(content.world->player.get());
+        renderer_.setWorldScene(content.world->scene.get());
+    }
     sim_.start(opt.station);
     hooks_.afterStart(sim_);
     setupTrainProtection(sim_, cfg, opt, content.trainFolder);
@@ -180,7 +232,8 @@ Game::Game(const LaunchOptions& opt, Config& cfg, Content& content, ObjectLibrar
                   .vvvf = !opt.vvvf.empty() ? opt.vvvf : std::filesystem::path(cfg.get("sound", "vvvf"))},
                  sim_);
     loadFonts(cfg); // before the control centre: its labels are drawn with these faces
-    desk_ = ControlDesk::create(route_, lib, renderer_, cfg, opt.route);
+    // the control centre is laid out along a route (the world runtime has none to lay it along yet)
+    if (!content.world) desk_ = ControlDesk::create(route_, lib, renderer_, cfg, opt.route);
 
     // UI
     hudOpt_.stats = cfg.getBool("game", "showStats", false);
