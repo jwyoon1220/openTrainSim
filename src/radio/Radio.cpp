@@ -151,7 +151,7 @@ bool trainCondition(const Simulation& sim, std::string_view when) {
         clear = false; // not standing at a stopping station: nothing to depart from
     }
     // the next section held by another train (not by the departure hold the permission lifts)
-    if (const auto sig = sim.signalAhead()) {
+    if (const auto sig = sim.signalAhead(); sig && sig->section < sim.sections.size()) {
         const std::size_t s = sig->section;
         const double start = sim.sections[s].trackPos;
         const double end = std::min(sim.route.sectionEnd(s), 1e18);
@@ -169,7 +169,8 @@ bool trainCondition(const Simulation& sim, std::string_view when) {
 
 void applyAction(Simulation& sim, std::string_view action, std::optional<double> speedKmh) {
     if (action.empty()) return;
-    const auto sig = sim.signalAhead();
+    auto sig = sim.signalAhead();
+    if (sig && sig->section >= sim.sections.size()) sig.reset(); // the world runtime's: no dispatcher orders on it yet
     const auto here = sim.route.sectionAt(sim.train->front);
     if (action == "proceed" && sig) sim.dispatch(sig->section, DispatchOrder::Proceed);
     else if (action == "hold" && sig) sim.dispatch(sig->section, DispatchOrder::Hold);

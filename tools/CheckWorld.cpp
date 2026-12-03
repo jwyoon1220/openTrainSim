@@ -24,6 +24,8 @@
 #include "sim/Traffic.hpp"
 #include "sim/World.hpp"
 #include "world/WorldFollower.hpp"
+#include "world/WorldSignals.hpp"
+#include "world/WorldScene.hpp"
 #include "util/JSON.hpp"
 
 #include <algorithm>
@@ -1234,6 +1236,44 @@ void worldRuntimeTests(const std::filesystem::path& examples) {
     run(true, 60.0, edges, worst, buffer);
     const auto e3 = s.findEdge(*content::parseAddress("zz.example.station.alpha:edge.e3"));
     expect(e3 && std::ranges::find(edges, e3->index()) != edges.end(), "world runtime: with alpha's w1 reverse it runs into the loop (e3)");
+    {
+        // partitions stream around the camera: none 50 km away, alpha's near it (with its track,
+        // platforms and signal heads), bravo's not yet; all dropped again far away
+        world::WorldTrack track(s, s.geodetic({e1, 0.0}));
+        ObjectLibrary slib;
+        world::WorldScene scene(track, slib);
+        const glm::dvec3 atAlpha = track.engineAt({e1, 200.0}), far = atAlpha + glm::dvec3(50000.0, 0.0, 0.0);
+        scene.update(far, 1500.0, 3000.0);
+        const std::size_t none = scene.loadedParts();
+        scene.update(atAlpha, 1500.0, 3000.0);
+        const std::size_t near = scene.loadedParts();
+        std::size_t placements = 0, heads = 0;
+        scene.forEach([&](const world::ScenePlacement& p) { ++placements, heads += p.signal.has_value(); });
+        scene.update(far, 1500.0, 3000.0);
+        expect(none == 0 && near >= 1 && near < scene.partCount() && heads == 4 && placements > 40 && scene.loadedParts() == 0,
+               std::format("world runtime: partitions stream — {} far, {} of {} near alpha ({} placements, {} signal heads), {} after leaving", none, near, scene.partCount(),
+                           placements, heads, scene.loadedParts()));
+    }
+    {
+        // signalling: a train waits at alpha's platform (e2, front at 170 m) behind dep1 (190 m)
+        world::WorldTrack track(s, s.geodetic({e1, 0.0}));
+        world::WorldFollower f(track);
+        TrainSim t(*def, noRoute);
+        t.useFollower(&f);
+        f.startAt({{*s.findEdge(*content::parseAddress("zz.example.station.alpha:edge.e2")), 170.0}, Direction::Forward});
+        t.placeAt(1000.0);
+        world::WorldSignals sig(track);
+        sig.update({{&f, t.rear(), t.front}});
+        auto signal = [&](std::string_view n) { return *s.findSignal(*content::parseAddress(std::format("zz.example.station.alpha:signal.{}", n))); };
+        const int dep1 = sig.aspect(signal("dep1")), homeMain = sig.aspect(signal("home"));
+        track.switches[s.findSwitch(*content::parseAddress("zz.example.station.alpha:switch.w2"))->index()] = 1;
+        sig.update({{&f, t.rear(), t.front}});
+        const int homeLoop = sig.aspect(signal("home")), dep1Off = sig.aspect(signal("dep1"));
+        const auto ahead = sig.ahead(f, t.lead(), t.heading);
+        expect(dep1 == 4 && homeMain == 0 && homeLoop == 4 && dep1Off == 0 && ahead && ahead->signal == signal("dep1") && std::abs(ahead->distance - 20.0) < 0.5,
+               std::format("world runtime: signals — dep1 {} (its route lies), home {} (its route into the occupied platform), {} into the free loop, dep1 {} with w2 reverse; ahead {} m",
+                           dep1, homeMain, homeLoop, dep1Off, ahead ? ahead->distance : -1.0));
+    }
 }
 
 int worldSelftest(std::span<const std::string_view> a) {

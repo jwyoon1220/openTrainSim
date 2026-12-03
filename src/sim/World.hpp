@@ -9,6 +9,7 @@
 
 #include <deque>
 #include <optional>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -194,8 +195,11 @@ public:
         std::size_t section;
         double distance; // m from the front of the train
         int aspect;
+        std::string name = {}; // the world runtime's signal (its section is then past sections.size())
     };
     [[nodiscard]] std::optional<SignalAhead> signalAhead() const; // next section start
+    // The world runtime's signalling instead of the route's sections (world/WorldSignals).
+    std::function<std::optional<SignalAhead>()> signalAheadHook;
     // The blocks along a train's path (docs/railway-world-architecture-spec.md A4), in travel
     // order: its signalled track's from the start up to where the path, as the switches are set,
     // leaves it for another signalled track (a crossover set reverse); then the block of that

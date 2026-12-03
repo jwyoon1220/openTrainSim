@@ -29,7 +29,7 @@ void FrameBenchmark::frameDone(long frame, const Renderer& renderer, const Simul
         const auto sig = sim.signalAhead();
         log::info("[frame {}] km {:.2f} {:.0f} km/h | {} {} | signal {} | textures {} ({:.0f} MB) pending {} | meshes {} loading {} | geometry {:.1f} MB | VRAM {:.0f} MB",
                   frame, t.lead() / 1000.0, std::abs(t.speed) * 3.6, line < sim.route.signalLines.size() ? sim.route.signalLines[line].name : std::string("rail 0"),
-                  t.routeHeading() > 0 ? "up" : "down", sig ? std::format("{:.0f} m aspect {} {}", sig->distance, sig->aspect, sim.route.sections[sig->section].name) : std::string("-"),
+                  t.routeHeading() > 0 ? "up" : "down", sig ? std::format("{:.0f} m aspect {} {}", sig->distance, sig->aspect, sig->section < sim.route.sections.size() ? sim.route.sections[sig->section].name : sig->name) : std::string("-"),
                   s.textureCount, s.textureBytes / 1048576.0, s.texturesPending, s.meshesResident, s.meshesPending, (s.vertexBytes + s.indexBytes) / 1048576.0,
                   s.vramUsage / 1048576.0);
     }

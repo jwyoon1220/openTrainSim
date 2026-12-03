@@ -65,6 +65,7 @@ Expected<std::unique_ptr<WorldRun>> openWorld(const std::filesystem::path& world
     run->player = std::make_unique<WorldFollower>(*run->track);
     run->player->startAt(run->start);
     run->scene = std::make_unique<WorldScene>(*run->track, lib);
+    run->signals = std::make_unique<WorldSignals>(*run->track);
     phx::log::info("World: {} parts, {} edges, {} signals, {} platforms; start {} {:.1f} m ({:.5f}N {:.5f}E)", s.parts.size(), s.edges.size(), s.signals.size(),
                    s.platforms.size(), s.edges[run->start.at.edge.index()].str(), run->start.at.offset, run->startPlace.lat, run->startPlace.lon);
     return run;

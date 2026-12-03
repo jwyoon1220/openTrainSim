@@ -1095,6 +1095,7 @@ std::optional<std::vector<safety::PathSection>> Simulation::pathSections(const T
 }
 
 std::optional<Simulation::SignalAhead> Simulation::signalAhead() const {
+    if (signalAheadHook) return signalAheadHook();
     const auto order = pathSections(*train);
     if (!order) return std::nullopt;
     const double lead = train->routePosition(train->lead());

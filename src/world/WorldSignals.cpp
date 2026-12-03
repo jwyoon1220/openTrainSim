@@ -1,0 +1,158 @@
+#include "world/WorldSignals.hpp"
+
+#include <algorithm>
+#include <array>
+
+namespace ots::world {
+
+using rail::Direction;
+using rail::EdgeHandle;
+
+namespace {
+// aspect numbers by clear blocks ahead (0 R, 1 YY, 2 Y, 3 YG, 4 G); the block right beyond the
+// signal counts: one clear block is the most restrictive proceed
+int aspectFor(u8 kinds, int clear) {
+    if (kinds <= 2) return clear > 0 ? 4 : 0;
+    if (kinds == 3) {
+        static constexpr std::array<int, 3> a{0, 2, 4};
+        return a[std::size_t(std::min(clear, 2))];
+    }
+    static constexpr std::array<int, 5> a{0, 1, 2, 3, 4};
+    return a[std::size_t(std::min(clear, 4))];
+}
+Direction reversed(Direction d) { return d == Direction::Forward ? Direction::Backward : Direction::Forward; }
+} // namespace
+
+WorldSignals::WorldSignals(const WorldTrack& track) : track_(track) {
+    const rail::RailSnapshot& s = track.snapshot;
+    blockOf_.assign(s.edges.size(), ~0u);
+    for (u32 b = 0; b < s.blocks.size(); ++b)
+        for (const EdgeHandle e : s.blocks[b].edges) blockOf_[e.index()] = b;
+    blocks_ = u32(s.blocks.size());
+    for (u32& b : blockOf_)
+        if (b == ~0u) b = blocks_++; // an edge in no block: a block of its own
+    occupied_.assign(blocks_, 0);
+    aspects_.assign(s.signals.size(), 0);
+}
+
+template <class F>
+void WorldSignals::walk(rail::DirectedTrackPosition at, double range, F&& f) const {
+    const rail::RailSnapshot& s = track_.snapshot;
+    double done = 0.0;
+    for (int i = 0; i < 64 && done < range; ++i) {
+        const double len = s.topology.edge(at.at.edge).length;
+        const double to = at.dir == Direction::Forward ? len : 0.0;
+        if (!f(at.at.edge, at.at.offset, to, at.dir, done)) return;
+        done += std::abs(to - at.at.offset);
+        const auto n = s.topology.next(at.at.edge, at.dir, track_.switches);
+        if (n.status != rail::Topology::NextStatus::Ok) {
+            f(EdgeHandle(), 0.0, 0.0, at.dir, -1.0); // the end: a buffer stop or a switch set against it
+            return;
+        }
+        at = {{n.step.edge, n.step.dir == Direction::Forward ? 0.0 : s.topology.edge(n.step.edge).length}, n.step.dir};
+    }
+}
+
+void WorldSignals::update(const std::vector<TrainOnTrack>& trains) {
+    const rail::RailSnapshot& s = track_.snapshot;
+    // the stretches of edge under the trains (edge offsets)
+    for (auto& v : under_) v.clear();
+    under_.resize(s.edges.size());
+    std::ranges::fill(occupied_, 0);
+    for (const TrainOnTrack& t : trains)
+        for (const WorldFollower::Link& l : t.follower->chain()) {
+            const double len = s.topology.edge(l.edge).length;
+            const double t0 = std::max(t.rear, l.x0) - l.x0, t1 = std::min(t.front, l.x0 + len) - l.x0;
+            if (t1 <= t0) continue;
+            const bool fwd = l.dir == Direction::Forward;
+            under_[l.edge.index()].emplace_back(fwd ? t0 : len - t1, fwd ? t1 : len - t0);
+            occupied_[blockOf_[l.edge.index()]] = 1;
+        }
+    auto busy = [&](EdgeHandle e, double a, double b) {
+        const double lo = std::min(a, b), hi = std::max(a, b);
+        return std::ranges::any_of(under_[e.index()], [&](const auto& r) { return r.first < hi && r.second > lo; });
+    };
+    for (u32 i = 0; i < s.signals.size(); ++i) {
+        const rail::SignalDef& sg = s.signals[i];
+        // an interlocking route's entry: proceed only along a route that lies as the switches are
+        // set, clear from the signal on
+        bool entry = false, set = false;
+        for (const rail::RouteDef& r : s.routes) {
+            if (r.entry != i) continue;
+            entry = true;
+            bool ok = std::ranges::all_of(r.switches, [&](const rail::SwitchCond& c) { return track_.switches[c.sw.index()] == c.state; });
+            for (std::size_t k = 0; k < r.path.size() && ok; ++k) {
+                const rail::Step& st = r.path[k];
+                const double len = s.topology.edge(st.edge).length;
+                double a = st.dir == Direction::Forward ? 0.0 : len, b = st.dir == Direction::Forward ? len : 0.0;
+                if (k == 0 && st.edge == sg.at.edge) a = sg.at.offset;
+                ok = !busy(st.edge, a, b);
+            }
+            set = set || ok;
+        }
+        if (entry && !set) {
+            aspects_[i] = 0;
+            continue;
+        }
+        // clear blocks along its way from the signal on
+        int clear = 0;
+        u32 last = ~0u;
+        walk({sg.at, sg.facing}, 6000.0, [&](EdgeHandle e, double from, double to, Direction, double done) {
+            if (done < 0.0) return false; // the track ends
+            if (busy(e, from, to)) return false;
+            const u32 b = blockOf_[e.index()];
+            if (b != last) last = b, ++clear;
+            return clear < 5;
+        });
+        aspects_[i] = aspectFor(sg.aspects, clear);
+    }
+}
+
+std::optional<WorldSignals::Ahead> WorldSignals::ahead(const WorldFollower& f, double lead, int dir, double range) const {
+    const rail::RailSnapshot& s = track_.snapshot;
+    if (f.chain().empty()) return std::nullopt;
+    rail::DirectedTrackPosition at = f.at(lead);
+    if (dir < 0) at.dir = reversed(at.dir);
+    std::optional<Ahead> out;
+    walk(at, range, [&](EdgeHandle e, double from, double to, Direction d, double done) {
+        if (done < 0.0) return false;
+        double best = std::numeric_limits<double>::infinity();
+        u32 which = 0;
+        for (u32 i = 0; i < s.signals.size(); ++i) {
+            const rail::SignalDef& sg = s.signals[i];
+            if (sg.at.edge != e || sg.facing != d) continue;
+            const double ds = d == Direction::Forward ? sg.at.offset - from : from - sg.at.offset;
+            if (ds > 0.5 && ds < best) best = ds, which = i;
+        }
+        if (best < std::numeric_limits<double>::infinity()) {
+            out = Ahead{which, done + best, aspects_[which], s.signals[which].id.str()};
+            return false;
+        }
+        (void)to;
+        return true;
+    });
+    return out;
+}
+
+std::optional<WorldSignals::SwitchAhead> WorldSignals::switchAhead(const WorldFollower& f, double lead, int dir, double range) const {
+    const rail::RailSnapshot& s = track_.snapshot;
+    if (f.chain().empty()) return std::nullopt;
+    rail::DirectedTrackPosition at = f.at(lead);
+    if (dir < 0) at.dir = reversed(at.dir);
+    std::optional<SwitchAhead> out;
+    walk(at, range, [&](EdgeHandle e, double from, double to, Direction d, double done) {
+        if (done < 0.0) return false;
+        // where this edge ends: more than one way on = a facing switch
+        const auto ways = s.topology.transitionsFrom(rail::Topology::exitPort(e, d));
+        if (ways.size() > 1)
+            for (const auto& t : ways)
+                for (const rail::SwitchCond& c : s.topology.conditions(t)) {
+                    out = SwitchAhead{c.sw, done + std::abs(to - from)};
+                    return false;
+                }
+        return true;
+    });
+    return out;
+}
+
+} // namespace ots::world

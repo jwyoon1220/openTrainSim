@@ -190,6 +190,7 @@ private:
     double fpsTime_ = 0.0, messageTimer_ = 0.0;
     int fpsFrames_ = 0;
     std::string lastMessage_;
+    world::WorldRun* world_ = nullptr; // the world runtime (null: a route)
     std::vector<ui::Vertex> hudVertices_, uiVertices_;
 };
 
@@ -208,9 +209,17 @@ Game::Game(const LaunchOptions& opt, Config& cfg, Content& content, ObjectLibrar
     // the simulation, its AI trains and the train protection
     addTraffic(sim_, fleet_, cfg, opt);
     if (opt.startTime) route_.startTime = opt.startTime; // before start(): AI trains are placed for this time
-    if (content.world) { // the world runtime: the player's train on the compiled railway, its scene drawn
-        sim_.train->useFollower(content.world->player.get());
-        renderer_.setWorldScene(content.world->scene.get());
+    if (content.world) { // the world runtime: the player's train on the compiled railway, its scene and signals
+        world_ = content.world.get();
+        sim_.train->useFollower(world_->player.get());
+        world::WorldSignals* signals = world_->signals.get();
+        renderer_.setWorldScene(world_->scene.get(), [signals](u32 i) { return signals->aspect(i); });
+        sim_.signalAheadHook = [this]() -> std::optional<Simulation::SignalAhead> {
+            const TrainSim& t = *sim_.train;
+            const auto a = world_->signals->ahead(*world_->player, t.lead(), t.heading);
+            if (!a) return std::nullopt;
+            return Simulation::SignalAhead{~std::size_t(0), a->distance, a->aspect, a->name};
+        };
     }
     sim_.start(opt.station);
     hooks_.afterStart(sim_);
@@ -445,6 +454,17 @@ void Game::command(Command c, int key) {
         break;
     case Command::RadioPtt: break; // held: RadioLink::update
     case Command::SwitchToggle:
+        if (world_) { // the world runtime: the compiled railway's next facing switch
+            const TrainSim& t = *sim_.train;
+            if (const auto sw = world_->signals->switchAhead(*world_->player, t.lead(), t.heading)) {
+                u8& state = world_->track->switches[sw->sw.index()];
+                state = u8((state + 1) % std::max<u8>(2, world_->snapshot->topology.switchStates(sw->sw)));
+                say(std::format("Switch {} ({:.0f} m): state {}", world_->snapshot->switches[sw->sw.index()].str(), sw->distance, state));
+            } else {
+                say("No switch ahead");
+            }
+            break;
+        }
         if (const auto sw = sim_.switchAhead()) {
             const TrackSwitch& s = route_.network.switches[sw->index];
             const bool reverse = sim_.switchPositions[sw->index] == 0;
@@ -530,6 +550,7 @@ void Game::simulate(double dt) {
         simAccumulator_ += dt;
         int steps = 0;
         while (simAccumulator_ >= Simulation::kStep && steps < 8) sim_.step(), simAccumulator_ -= Simulation::kStep, ++steps;
+        if (world_) world_->signals->update({{world_->player.get(), sim_.train->rear(), sim_.train->front}});
         if (steps == 8) simAccumulator_ = std::min(simAccumulator_, Simulation::kStep); // fell behind: drop time
         sim_.interpolate(simAccumulator_ / Simulation::kStep);
         if (session_ && steps) session_->sendState(sim_);

@@ -4,6 +4,7 @@
 // state (switches, anchor), the player's follower and the partitioned scene.
 #include "world/WorldFollower.hpp"
 #include "world/WorldScene.hpp"
+#include "world/WorldSignals.hpp"
 
 #include "util/Expected.hpp"
 
@@ -18,6 +19,7 @@ struct WorldRun {
     std::unique_ptr<WorldTrack> track;
     std::unique_ptr<WorldFollower> player;
     std::unique_ptr<WorldScene> scene;
+    std::unique_ptr<WorldSignals> signals;
     rail::DirectedTrackPosition start; // the player's front
     rail::Geodetic startPlace;         // where it is on the map (sky, anchor)
 };

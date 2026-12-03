@@ -81,6 +81,7 @@ set(OTS_CORE_SOURCES
     src/world/WorldFollower.cpp
     src/world/WorldScene.cpp
     src/world/WorldRun.cpp
+    src/world/WorldSignals.cpp
     src/route/TrackBuilder.cpp
     src/route/DesignRules.cpp
     src/bve/TrackNetwork.cpp
