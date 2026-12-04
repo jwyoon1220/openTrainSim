@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.section.singil_yeongdeungpo",
+  "uuid": "5ccac345-a4fb-4622-936b-34f93430885e",
+  "frame": { "origin": [37.51668587, 126.91083483, 42.83] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate" },
+  "verification": "unverified",
+  "existence": "existing"
+}

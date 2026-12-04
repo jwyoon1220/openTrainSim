@@ -37,16 +37,29 @@ public:
             if (p.loaded)
                 for (const ScenePlacement& x : p.placements) f(x);
     }
-    // A signal head's mesh for an aspect number (0 R, 1 YY, 2 Y, 3 YG, 4 G).
-    [[nodiscard]] ObjectId signalObject(int aspect) const { return signalHeads_[std::size_t(std::clamp(aspect, 0, 4))]; }
+    // Every partition: its index, whether it is loaded, a version that changes whenever its
+    // placements are rebuilt, the placements and its centre (the GPU scene keeps a batch each).
+    template <class F>
+    void forEachPartition(F&& f) const {
+        for (u32 i = 0; i < parts_.size(); ++i) f(i, parts_[i].loaded, parts_[i].version, parts_[i].placements, parts_[i].centre);
+    }
+    // A signal's mesh for an aspect number (0 R, 1 YY, 2 Y, 3 YG, 4 G): the colour-light head, or
+    // for a shunting signal (kind "shunt") the dwarf, stop or proceed.
+    [[nodiscard]] ObjectId signalObject(u32 signal, int aspect) const {
+        if (signal < shunt_.size() && shunt_[signal]) return shuntHeads_[aspect > 0 ? 1 : 0];
+        return signalHeads_[std::size_t(std::clamp(aspect, 0, 4))];
+    }
     [[nodiscard]] std::size_t loadedParts() const;
     [[nodiscard]] std::size_t partCount() const { return parts_.size(); }
+    // Terrain tiles join each partition's placements (those loaded already are rebuilt).
+    void setTerrain(const class WorldTerrain* terrain);
 
 private:
     struct Partition {
         glm::dvec3 centre{0.0};
         double radius = 0.0;
         bool loaded = false;
+        u64 version = 0;
         std::vector<ScenePlacement> placements;
     };
     void build(u32 part);
@@ -55,6 +68,9 @@ private:
     track::Registry registry_;
     std::vector<Partition> parts_;
     std::array<ObjectId, 5> signalHeads_{};
+    std::array<ObjectId, 2> shuntHeads_{};
+    std::vector<char> shunt_; // per signal: a shunting signal (a dwarf)
+    const class WorldTerrain* terrain_ = nullptr;
 };
 
 } // namespace ots::world

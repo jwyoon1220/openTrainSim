@@ -107,6 +107,7 @@ Expected<Path> findPath(const RailSnapshot& s, const PathRequest& rq) {
             const Topology::Port& p = t.port(x.to);
             const Direction nd = p.end == EdgeEnd::Start ? Direction::Forward : Direction::Backward;
             const u32 ns = state(p.edge, nd);
+            if (p.edge.index() < rq.avoid.size() && rq.avoid[p.edge.index()] && p.edge != rq.to.edge) continue;
             if (c + l < dist[ns] && allowed(p.edge, nd)) dist[ns] = c + l, via[ns] = {st, &x}, q.push({dist[ns], ns});
         }
         // back: a reversal past the end of this edge

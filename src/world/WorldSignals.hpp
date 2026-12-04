@@ -27,9 +27,20 @@ class WorldSignals {
 public:
     explicit WorldSignals(const WorldTrack& track);
 
-    void update(const std::vector<TrainOnTrack>& trains);
+    // `own`: the index in `trains` of the train whose receivers ask (the player's), whose own
+    // occupancy the transmitted aspects (ownAspect) ignore, as the lineside does for a train
+    // passing its signal.
+    void update(const std::vector<TrainOnTrack>& trains, std::optional<std::size_t> own = std::nullopt);
     [[nodiscard]] int aspect(u32 signal) const { return signal < aspects_.size() ? aspects_[signal] : 0; }
+    [[nodiscard]] int ownAspect(u32 signal) const { return signal < ownAspects_.size() ? ownAspects_[signal] : 0; }
+    // The aspect numbers a signal can show (2 aspects {0, 4}, 3 {0, 2, 4}, else 0–4).
+    [[nodiscard]] std::vector<int> aspectsOf(u32 signal) const;
     [[nodiscard]] bool blockOccupied(u32 block) const { return block < occupied_.size() && occupied_[block]; }
+    [[nodiscard]] bool edgeOccupied(rail::EdgeHandle e) const { return e.index() < under_.size() && !under_[e.index()].empty(); }
+    // A train on the edge between offsets a and b (either order).
+    [[nodiscard]] bool occupiedBetween(rail::EdgeHandle e, double a, double b) const;
+    // A train on a route's edges (its first from the entry signal on).
+    [[nodiscard]] bool routeOccupied(u32 route) const;
 
     // The next signal facing a train (its leading end at train coordinate `lead`, running `dir`
     // along x), within `range` m along its way as the switches are set.
@@ -48,6 +59,15 @@ public:
     };
     [[nodiscard]] std::optional<SwitchAhead> switchAhead(const WorldFollower& f, double lead, int dir, double range = 2000.0) const;
 
+    // What lies along a train's way from train coordinate `from` (running `dir` along x), as the
+    // switches are set, within `range` m: the signals facing it and where each edge begins (the
+    // first at 0), at distances from `from`.
+    struct Along {
+        std::vector<std::pair<double, u32>> signals;
+        std::vector<std::pair<double, rail::EdgeHandle>> edges;
+    };
+    [[nodiscard]] Along along(const WorldFollower& f, double from, int dir, double range) const;
+
 private:
     // Walks along the track from an edge position in a direction, calling f(edge, from, to, dir)
     // for each stretch; f returns false to stop. Ends at a buffer stop, `range` or 64 edges.
@@ -56,8 +76,12 @@ private:
     const WorldTrack& track_;
     std::vector<u32> blockOf_; // per edge
     std::vector<char> occupied_;
-    std::vector<std::vector<std::pair<double, double>>> under_; // per edge: offsets under trains
-    std::vector<int> aspects_;
+    struct Under {
+        double lo, hi;    // edge offsets
+        std::size_t train; // index in update's list
+    };
+    std::vector<std::vector<Under>> under_; // per edge: the stretches under trains
+    std::vector<int> aspects_, ownAspects_;
     u32 blocks_ = 0;
 };
 

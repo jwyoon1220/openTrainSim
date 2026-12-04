@@ -1,0 +1,11 @@
+// 세계 모드(세계 런타임)의 교행 예제: 상행과 하행이 나루에서 엇갈립니다. 먼저 단선 구간을 잡은 열차가
+// 지나가고, 다른 열차는 본선이 막혀 있으면 대피선으로 들어가 기다립니다(docs/traffic.md "세계 모드").
+// openTrainSim examples/world/Overtake/Overtake.world.json --world-start zz.passing.station.garam --traffic examples/world/Overtake/World.traffic.json
+// ots_check --world-traffic examples/world/Overtake/Overtake.world.json examples/trains/test-emu examples/world/Overtake/World.traffic.json 15
+{
+  "routeIntervals": false,
+  "trains": [
+    { "name": "상행", "departure": "08:01:00", "from": "zz.passing.station.garam", "to": "zz.passing.station.dasom", "maxSpeed": 90, "dwell": 20 },
+    { "name": "하행", "departure": "08:01:00", "from": "zz.passing.station.dasom:edge.e1@110:backward", "to": "zz.passing.station.garam:edge.e1@170", "maxSpeed": 90, "dwell": 20 }
+  ]
+}

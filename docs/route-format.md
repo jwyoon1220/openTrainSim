@@ -20,6 +20,7 @@ openTrainSim examples/routes/safety-test.route.json
   "length": 20000,                       // m
   "train": "../trains/test-emu",         // 기본 열차 폴더 (이 파일 기준)
   "startTime": "09:00:00",               // 없으면 첫 정차역 도착 시각
+  "chainage": { "origin": "서울", "km": 0, "dir": 1 }, // 거리표(선택): 기점 이름, 거리 0 m의 km, 거리가 늘면 km도 늘면 1 · 줄면 −1
   "curves": [                            // at부터 다음 항목까지. radius 양수 = 오른쪽, 0 = 직선. cant는 mm
     { "at": 0, "radius": 0 },
     { "at": 2500, "radius": 1200, "cant": 100 },
@@ -50,20 +51,62 @@ openTrainSim examples/routes/safety-test.route.json
 | `turnouts[]` | 분기기 (아래 [분기기](#분기기)) |
 | `tracks[]` | 선로 배선. `at`부터 다음 항목까지. `count`(선로 수, 기본 1), `spacing`(선로 중심 간격 m, 기본 4.3), `side`(`right`/`left`, 다른 선로가 놓이는 쪽, 기본 `right`), 또는 `offsets[]`(선로 중심 위치 m, 오른쪽 양수, 0 = 운전하는 선로). 없으면 단선. 옆 거리가 구간마다 변하는 선로는 `profile`(아래) |
 | `speedLimits[]` | `at`, `kmh` (없으면 제한 없음) |
-| `stations[]` | `name`, `at`(열차 앞이 서는 위치), `arrival`, `departure`, `stopSeconds`, `pass`(통과), `terminal`, `platform`(`left`/`right`/`both`), `platformLength`(m, 기본 200), `platformType`(`high`/`low`), `platformHeight`(m, 기본 설계기준), `platformWidth`(m, 기본 5), `tolerance`(정차 허용 ±m, 기본 5), `address`(콘텐츠 패키지의 시설 주소, 아래 [표시 이름](#표시-이름)), `line`(다른 선로의 역, 아래 [지선 역](#지선-역)) |
+| `stations[]` | `name`, `at`(열차 앞이 서는 위치), `arrival`, `departure`, `stopSeconds`, `pass`(통과), `terminal`, `platform`(`left`/`right`/`both`/`none`: 승강장 없는 정차 지점, 조차장·기지), `platformLength`(m, 기본 200), `platformType`(`high`/`low`), `platformHeight`(m, 기본 설계기준), `platformWidth`(m, 기본 5), `tolerance`(정차 허용 ±m, 기본 5), `address`(콘텐츠 패키지의 시설 주소, 아래 [표시 이름](#표시-이름)), `line`(다른 선로의 역, 아래 [지선 역](#지선-역)) |
 | `packages[]` | 역 이름을 가져올 콘텐츠 패키지(디렉터리 또는 `.otspkg`, 이 파일 기준 상대 경로). 아래 [표시 이름](#표시-이름) |
 | `locale` | 패키지 이름의 언어(기본 `ko_kr`). `openTrainSim --lang`이 우선 |
 | `signals` | `aspects`(현시 번호, 비어 있는 폐색 수 순서. 기본 `[0,1,2,3,4]` = R, YY, Y, YG, G), `spacing`(자동폐색 간격 m), `at[]`(추가 신호: 위치 m, 또는 `{"at", "kind": "block"/"home"/"starting", "name"}`. 출발 신호는 300 m 안 뒤쪽 역의 출발을 붙잡음), `stations`(기본 `true`. `false`면 역에서 장내·출발 신호를 자동으로 만들지 않음), `reverse[]`(0번 선로의 역방향 신호: `{"at", "kind", "name"}`), `departureOffset`(정차 위치에서 출발신호까지, 기본 30 m), `side`(`left`/`right`), `speeds[]`(현시별 신호 속도 km/h, 0 = 제한 없음. 기본 R 없음, YY 25, Y 45, YG 65, G 없음) |
 | `safety[]` | `at`, `system`(`ats` / `tvm430` / `atp`): 그 위치부터 깔린 열차방호장치 ([safety.md](safety.md)) |
 | `environment` | `sunElevation`, `sunAzimuth`(도), `ambient`, `diffuse`(0–255), `fogStart`, `fogEnd`(m, 기본 5000 / 150000) |
+| `structures[]` | 절차 생성 구조물 (아래 [구조물](#구조물)) |
+
+## 구조물
+
+`structures[]`에 적은 구조물은 코드(`src/route/AssetLibrary`)가 몇 가지 수치로 만들어 0번 선로를 따라 놓습니다. 외부 오브젝트가 필요 없습니다. 긴 구조물은 10 m 조각을 곡선을 따라 이어 놓습니다.
+
+| `type` | 키 | 모양 |
+|---|---|---|
+| `bridge` | `from`, `to`, `width`(m, 기본 11), `height`(레일에서 지면까지 m, 기본 12), `span`(교각 간격 m, 기본 30) | 콘크리트 상판·박스 거더·방호벽·난간, 경간마다 교각과 기초 |
+| `noiseBarrier` | `from`, `to`, `side`(`left`/`right`), `offset`(선로 중심에서 m, 기본 4.5), `height`(m, 기본 3) | 콘크리트 기초, 흡음판, 위쪽 투명 띠, 10 m마다 H형 기둥 |
+| `portal` | `at`, `width`(아치 폭 m, 기본 10), `wall`(아치가 시작하는 높이 m, 기본 3), `exit`(`true`면 반대로 돌려 터널 끝 갱구) | 반원 아치 갱문 벽면과 안쪽 라이닝 12 m |
+| `stationBuilding` | `at`(가운데), `side`, `offset`(앞벽까지 m, 기본 14), `length`(m, 기본 40), `depth`(m, 기본 14), `floors`(기본 2) | 기단, 벽, 처마 지붕, 층마다 창 띠, 출입구와 캐노피, 역명판 |
+| `levelCrossing` | `at`, `roadWidth`(m, 기본 6) | 선로를 가로지르는 도로, 건널목판, 정지선, 양쪽 건널목 경보기(X자 표지·경보등)와 올라간 차단기 |
+
+```jsonc
+"structures": [
+  { "type": "stationBuilding", "at": 250, "side": "right", "offset": 16, "length": 50 },
+  { "type": "noiseBarrier", "from": 420, "to": 700, "side": "left", "height": 3.5 },
+  { "type": "bridge", "from": 500, "to": 680, "height": 14 },
+  { "type": "levelCrossing", "at": 800, "roadWidth": 7 },
+  { "type": "portal", "at": 1000 },
+  { "type": "portal", "at": 1400, "exit": true }
+]
+```
+
+## 브라우저 편집기
+
+```
+./build/ots_editor examples/routes/safety-test.route.json [--port 8090]
+```
+
+브라우저에서 `http://127.0.0.1:8090/`을 엽니다(이 컴퓨터에서만 접속됨). 왼쪽은 노선 파일 원문(주석 포함)이고, 오른쪽 위는 평면도(휠 확대, 끌어서 이동, km 표시와 역), 아래는 종단면(높이, 역, 속도 제한)입니다.
+
+- **미리보기**(Ctrl+Enter): 게임과 같은 `buildNativeRoute`로 저장하지 않고 만들어 보고, 오류나 설계기준 경고(KR C-14020)를 아래에 보여 줍니다.
+- **저장**(Ctrl+S): 만들어지는 파일만 저장합니다. 이전 파일은 `.bak`으로 남깁니다.
+- **평면도 클릭**: 그 거리정에 역, 교량, 방음벽, 갱문(입구·출구), 역사, 건널목, 속도 제한을 넣습니다. 원문에 글자로 끼워 넣으므로 주석과 배치는 그대로입니다.
+
+페이지 밖의 요청은 `X-OTS-Editor` 헤더가 없어 거절합니다.
+
+갱문이 든 블록은 소리에서 터널로 칩니다(이름에 `tunnel`이 들어감). 지형(`terrain.md`)이 만드는 터널 갱구와는 따로입니다.
 
 ## 표시 이름
 
-역에 `address`(예: `"kr.osm.station.yongsan"`)를 적고 `packages`로 그 시설이 있는 패키지를 주면, HUD·CTC·무전이 패키지의 언어 파일(`lang/<언어>.json`)에서 역 이름을 가져옵니다.
+선로 옆에는 거리표(선로 표지)가 저절로 섭니다. 1 km마다 km표(흰 기둥, 판에 km 숫자), 200 m마다 m표(작은 기둥, 판에 백 m 자리 2·4·6·8)를 거리가 늘어나는 쪽에서 보아 왼쪽, 선로 중심에서 2.5 m에 세웁니다. 숫자는 판 양면에 있어 어느 쪽에서 와도 읽힙니다. HUD 아래쪽 줄은 앞 끝 아래 선로의 거리표입니다. `chainage`가 있으면 `본선 서울 기점 12k345`, 없으면 `본선 12k345`(거리 0 m가 0k000)입니다. 지선(`lines[]`)도 같은 `chainage`를 가질 수 있습니다. openBVE 노선은 거리정 그대로입니다.
+
+역에 `address`(예: `"kr.national.station.yongsan"`)를 적고 `packages`로 그 시설이 있는 패키지를 주면, HUD·CTC·무전이 패키지의 언어 파일(`lang/<언어>.json`)에서 역 이름을 가져옵니다.
 
 ```jsonc
 "packages": ["../../world/GyeongbuOSM"],
-"stations": [ { "name": "용산", "address": "kr.osm.station.yongsan", "at": 46069 } ]
+"stations": [ { "name": "용산", "address": "kr.national.station.yongsan", "at": 46069 } ]
 ```
 
 - `name`은 노선 안의 이름으로 남습니다. 운행 파일, CTC 설정, 교통 파일이 이 이름으로 역을 찾습니다.
@@ -205,9 +248,11 @@ openTrainSim examples/routes/safety-test.route.json
 
 | 거리 | 선로 |
 |---|---|
-| 90 m 이내 | 전체 선로 + 자갈 돌 (돌은 그림자 없음) |
+| 90 m 이내 | 전체 선로 + 자갈 돌 (m²당 도상 위 90개·비탈 25개, 꼭짓점을 흩뜨린 각진 쇄석, 그림자 없음) |
 | 300 m 이내 | 레일 단면, 침목, 체결구, 도상 |
 | 시야 거리(`viewDistance`) 이내 | 침목 없는 단순 선로 (25 m 블록) |
+
+도상은 침목 윗면 5 cm 아래까지 채웁니다. 도상 면에는 쇄석 텍스처(`route/BallastTexture`)를 입힙니다. 1 m 타일에 3–7 cm 화강암 쇄석이 약 20 × 20개 들어가고, 알베도·법선·ORM(돌 사이 틈의 차폐, 거칠기) 맵이 있습니다. 첫 실행 때 사용자 캐시(`ballast/v2`)에 만들어 둡니다. 돌은 보로노이 셀이고, 셀마다 가장자리에서 솟는 면과 무작위 방향의 깨진 면 세 개, 기울기, 밝기(회청색·갈색 기운, 운모·장석 반점)를 따로 줍니다. 그래서 가까이서는 각진 돌이 3D로 솟아 보이고, 멀리서는 텍스처만으로 쇄석처럼 보입니다.
 
 지형은 `docs/terrain.md`의 `mesh` 설정대로 선로와의 거리에 따라 격자 간격 4 / 16 / 64 m 세 단계로 만듭니다. 신호기, 승강장, km 표지는 시야 거리 안에서만 그립니다.
 

@@ -8,7 +8,7 @@ layout(location = 1) out vec2 outMotion;
 void main() {
     Frame fr = FrameRef(pc.frame).f;
     uint slot = uint(fr.misc.x);
-    vec4 c = slot != 0u ? texture(gTextures[nonuniformEXT(slot)], vUv) : vec4(fr.fogColor.rgb, 1.0);
+    vec4 c = slot != 0u ? texture(gTextures[nonuniformEXT(slot)], vUv) : vec4(pow(fr.fogColor.rgb, vec3(2.2)), 1.0); // linear light (sRGB textures decode)
     outColor = vec4(c.rgb, fr.misc.y);
     outMotion = motionUv(vCur, vPrev);
 }

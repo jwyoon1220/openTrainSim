@@ -77,6 +77,7 @@ private:
         u32 y, h, x;
     };
     const Glyph* glyph(u32 codepoint, f32 px);
+    f32 kern(u32 face, u32 a, u32 b, f32 px); // cached pair adjustment (pixels)
     bool place(u32 w, u32 h, u32& x, u32& y);
     void reset();
     void markDirty(u32 y0, u32 y1);
@@ -87,6 +88,7 @@ private:
     std::vector<Shelf> shelves_;
     u32 nextShelfY_ = 0;
     std::unordered_map<u64, Glyph> glyphs_; // key: codepoint | pixel size (quarter px) << 32
+    std::unordered_map<u64, std::int16_t> kerning_;  // key: face << 48 | first glyph << 24 | second glyph (font units)
     u32 generation_ = 1;
     Band dirty_{};
 };

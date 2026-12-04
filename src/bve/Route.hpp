@@ -12,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -166,6 +167,12 @@ struct Chainage {
     int dir = 1;
     [[nodiscard]] double km(double s) const { return km0 + double(dir) * s / 1000.0; }
 };
+
+// A kilometre post as written on the line (거리표): "12k345" — km and metres, rounded to the
+// metre; before the origin "-0k120".
+[[nodiscard]] std::string kilometrePost(double km);
+// For the HUD: "<line> <origin> 기점 12k345", without an origin "<line> 12k345".
+[[nodiscard]] std::string kilometrePostLabel(std::string_view line, std::string_view origin, double km);
 
 // A line of its own beside rail 0's (native routes: 지선, 연결선, 삼각선): its own track
 // positions s ∈ [0, length], chainage and alignment, laid as blocks like rail 0. Track graph

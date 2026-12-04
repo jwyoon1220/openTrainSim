@@ -9,7 +9,7 @@ namespace ots::net {
 
 namespace {
 
-enum class Type : u16 { Hello = 1, Welcome, Reject, PlayerInfo, Dispatch, RadioText, Switch };
+enum class Type : u16 { Hello = 1, Welcome, Reject, PlayerInfo, Dispatch, RadioText, Switch, TrainOrder };
 
 class Writer {
 public:
@@ -96,6 +96,11 @@ Bytes encode(const Message& m) {
                 Writer w(Type::Switch);
                 w.num(1, x.index), w.num(2, u8(x.reverse));
                 return w.take();
+            } else if constexpr (std::is_same_v<T, TrainOrderMessage>) {
+                Writer w(Type::TrainOrder);
+                w.str(1, x.train), w.num(2, x.kind);
+                if (x.speedLimit) w.num(3, *x.speedLimit);
+                return w.take();
             } else {
                 Writer w(Type::RadioText);
                 w.num(1, x.from), w.num(2, x.to), w.num(3, x.intent), w.str(4, x.text);
@@ -180,6 +185,17 @@ std::optional<Message> decode(std::span<const u8> data) {
         if (r.bad()) return std::nullopt;
         return sw;
     }
+    case Type::TrainOrder: {
+        TrainOrderMessage o;
+        double lim = 0;
+        while (r.next(tag, v)) {
+            if (tag == 1) o.train = str(v).substr(0, 128);
+            else if (tag == 2 && get(v, b) && b <= 3) o.kind = b;
+            else if (tag == 3 && get(v, lim) && std::isfinite(lim) && lim > 0) o.speedLimit = lim;
+        }
+        if (r.bad() || o.train.empty()) return std::nullopt;
+        return o;
+    }
     case Type::RadioText: {
         RadioText t;
         while (r.next(tag, v)) {
@@ -229,6 +245,16 @@ Bytes encodeTrainState(u32 player, const RemoteTrainState& s) {
         std::memcpy(ext + 15, &s.track->x, 8);
         b.insert(b.end(), ext, ext + sizeof ext);
     }
+    if (s.world) { // tag 2: compiled world position (u32 edge, u8 backward, f64 offset, f64 x)
+        u8 ext[2 + 4 + 1 + 8 + 8];
+        ext[0] = 2, ext[1] = u8(sizeof ext - 2);
+        const u8 back = s.world->backward ? 1 : 0;
+        std::memcpy(ext + 2, &s.world->edge, 4);
+        std::memcpy(ext + 6, &back, 1);
+        std::memcpy(ext + 7, &s.world->offset, 8);
+        std::memcpy(ext + 15, &s.world->x, 8);
+        b.insert(b.end(), ext, ext + sizeof ext);
+    }
     return b;
 }
 
@@ -254,6 +280,16 @@ bool decodeTrainState(std::span<const u8> d, u32& player, RemoteTrainState& s) {
             t.dir = dir < 0 ? -1 : 1;
             if (!std::isfinite(t.k) || !std::isfinite(t.x)) return false;
             s.track = t;
+        } else if (tag == 2 && len >= 21) {
+            RemoteTrainState::World w;
+            u8 back = 0;
+            std::memcpy(&w.edge, v, 4);
+            std::memcpy(&back, v + 4, 1);
+            std::memcpy(&w.offset, v + 5, 8);
+            std::memcpy(&w.x, v + 13, 8);
+            w.backward = back != 0;
+            if (!std::isfinite(w.offset) || !std::isfinite(w.x) || w.offset < 0.0) return false;
+            s.world = w;
         }
         at += 2 + std::size_t(len);
     }
@@ -267,7 +303,7 @@ bool plausible(const RemoteTrainState& prev, const RemoteTrainState& next, const
     const double vmax = std::max(std::abs(prev.speed), std::abs(next.speed)) + l.maxAcceleration * dt;
     // distance travelled: in the sender's own (continuous) train coordinate when both carry it,
     // else in rail 0's track positions (which jump where a train comes back from another line)
-    const double moved = prev.track && next.track ? next.track->x - prev.track->x : next.front - prev.front;
+    const double moved = prev.world && next.world ? next.world->x - prev.world->x : prev.track && next.track ? next.track->x - prev.track->x : next.front - prev.front;
     if (std::abs(moved) > vmax * dt + l.positionSlack) return false; // teleport
     if (std::abs(next.speed - prev.speed) > l.maxAcceleration * dt + 0.5) return false;
     return true;

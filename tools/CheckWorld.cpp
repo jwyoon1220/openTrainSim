@@ -23,12 +23,31 @@
 #include "bve/Train.hpp"
 #include "sim/Traffic.hpp"
 #include "sim/World.hpp"
+#include "ctc/CTCWeb.hpp"
+#include "net/Protocol.hpp"
+#include "world/WorldControl.hpp"
+#include "world/WorldSave.hpp"
+#include "world/WorldTerrain.hpp"
+#include "terrain/Geo.hpp"
+#include "terrain/Model.hpp"
+#include "phx/core/PNG.hpp"
 #include "world/WorldFollower.hpp"
 #include "world/WorldSignals.hpp"
 #include "world/WorldScene.hpp"
+#include "world/WorldSession.hpp"
 #include "util/JSON.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <deque>
+#include <thread>
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -36,6 +55,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <set>
 #include <numbers>
 
 namespace ots::check {
@@ -273,6 +293,63 @@ int worldRoute(std::span<const std::string_view> a) {
         for (const std::size_t c : ir.conflicts) cf += " " + r.interlocking[c].name;
         phx::log::info("world-route: interlocking route {}: entry {}, switches{}; conflicts{}", ir.name, ir.entry ? r.sections[*ir.entry].name : std::string("-"), sw.empty() ? " -" : sw,
                        cf.empty() ? " -" : cf);
+    }
+    return 0;
+}
+
+namespace {
+// AI traffic on a compiled world run directly (world runtime), without the player's train. Calls
+// each(sim, run) once a minute and at the end; returns false if the world or the traffic do not load.
+struct WorldTrafficRun {
+    std::unique_ptr<world::WorldRun> run;
+    std::unique_ptr<Route> route; // the simulation keeps a reference: a stable address
+    std::unique_ptr<Simulation> sim;
+    std::unique_ptr<world::WorldSession> session;
+};
+Expected<WorldTrafficRun> startWorldTraffic(const std::filesystem::path& worldFile, const TrainDef& def, const TrafficConfig& tc, ObjectLibrary& lib) {
+    if (tc.trains.empty()) return Unexpected(std::string("no trains"));
+    WorldTrafficRun w;
+    auto run = world::openWorld(worldFile, tc.trains.front().options.from, lib);
+    if (!run) return Unexpected(run.error());
+    w.run = std::move(*run);
+    w.route = std::make_unique<Route>(world::emptyRoute(*w.run, worldFile));
+    w.route->startTime = 8.0 * 3600.0;
+    w.sim = std::make_unique<Simulation>(*w.route, def);
+    for (const TrafficEntry& e : tc.trains) w.sim->addTraffic(def, e.options);
+    w.session = std::make_unique<world::WorldSession>(*w.run);
+    w.session->attach(*w.sim);
+    w.sim->start();
+    w.sim->setPlayerPresent(false);
+    return w;
+}
+// The edge under a traffic train's front (its address), or its state.
+std::string whereIs(const WorldTrafficRun& w, const TrafficTrain& t) {
+    if (!t.active()) return t.state() == TrafficTrain::State::Done ? "done" : "waiting";
+    const auto* f = static_cast<const world::WorldFollower*>(t.train().follower());
+    const auto at = f->at(t.train().front);
+    return std::format("{} {:.0f} m", w.run->snapshot->edges[at.at.edge.index()].str(), at.at.offset);
+}
+} // namespace
+
+// --world-traffic <world.json> <train folder> <traffic.json> [minutes]: the world's AI trains alone.
+int worldTraffic(std::span<const std::string_view> a) {
+    ObjectLibrary lib;
+    const auto def = loadTrain(std::filesystem::path(std::string(a[1])), lib);
+    if (!def) return phx::log::error("world-traffic: {}", def.error()), 1;
+    const auto tc = loadTrafficConfig(std::filesystem::path(std::string(a[2])));
+    if (!tc) return phx::log::error("world-traffic: {}", tc.error()), 1;
+    auto w = startWorldTraffic(std::filesystem::path(std::string(a[0])), *def, *tc, lib);
+    if (!w) return phx::log::error("world-traffic: {}", w.error()), 1;
+    const double minutes = a.size() > 3 ? std::atof(std::string(a[3]).c_str()) : 15.0;
+    for (double t = 0.0, next = 0.0; t <= minutes * 60.0; t += 1.0 / 30.0) {
+        if (t >= next) {
+            next += 60.0;
+            for (const TrafficTrain& tr : w->sim->traffic)
+                phx::log::info("world-traffic {:02}:{:02} {:<8} {:<40} {:5.1f} km/h", int(w->sim->time / 3600), int(std::fmod(w->sim->time, 3600) / 60), tr.name(), whereIs(*w, tr),
+                               std::abs(tr.train().speed) * 3.6);
+        }
+        w->sim->update(1.0 / 30.0);
+        w->session->afterStep(*w->sim);
     }
     return 0;
 }
@@ -1276,6 +1353,532 @@ void worldRuntimeTests(const std::filesystem::path& examples) {
     }
 }
 
+// The world runtime's CTC (world/WorldControl): alpha's routes set and released through the
+// interlocking with a train at the platform (e2, front 170 m, behind dep1).
+void worldControlTests(const std::filesystem::path& examples) {
+    LoadedWorld w;
+    if (!loadWorld({(examples / "ExampleWorld.world.json").string()}, {}, w)) return expect(false, "world control: the example world loads");
+    CompileResult r = compile(w.set, w.macro, w.options);
+    if (!r.snapshot) return expect(false, "world control: the example world compiles");
+    const RailSnapshot& s = *r.snapshot;
+    ObjectLibrary lib;
+    const auto def = loadTrain(examples.parent_path() / "trains" / "test-emu", lib);
+    if (!def) return expect(false, "world control: the test train loads");
+    static const Route noRoute{};
+    auto has = [](const std::string& m, std::string_view w) { return m.find(w) != std::string::npos; };
+    auto addr = [&](std::string_view a) { return *content::parseAddress(std::format("zz.example.station.alpha:{}", a)); };
+    auto route = [&](std::string_view n) {
+        for (u32 i = 0; i < s.routes.size(); ++i)
+            if (s.routes[i].id.str().ends_with(std::format("route.{}", n)) || s.routes[i].id.str().ends_with(std::format(".{}", n))) return i;
+        return ~0u;
+    };
+    world::WorldTrack track(s, s.geodetic({*s.findEdge(addr("edge.e1")), 0.0}));
+    world::WorldSignals sig(track);
+    rail::Interlocking il(s);
+    track.interlocking = &il;
+    world::WorldControl ctc(track, sig, il);
+    world::WorldFollower f(track);
+    TrainSim t(*def, noRoute);
+    t.useFollower(&f);
+    f.startAt({{*s.findEdge(addr("edge.e2")), 170.0}, Direction::Forward});
+    t.placeAt(1000.0);
+    sig.update({{&f, t.rear(), t.front}});
+    const u32 arr1 = route("arr1"), arr2 = route("arr2"), dep1 = route("dep1"), dep2 = route("dep2");
+    const auto w2 = *s.findSwitch(addr("switch.w2"));
+    const std::string m1 = ctc.setRoute(arr1);       // into the occupied platform
+    const std::string m2 = ctc.setRoute(arr2);       // into the free loop
+    const bool locked = !track.mayThrow(w2, u8(1 - track.switches[w2.index()]));
+    const std::string m3 = ctc.throwSwitch(w2);      // locked by arr2
+    const std::string m4 = ctc.setRoute(dep2);       // conflicts with arr2
+    const std::string m5 = ctc.pressSignal(s.routes[arr2].entry); // releases arr2 (the last from home)
+    const std::string m6 = ctc.throwSwitch(w2);      // free of routes, but the train's front stands at it
+    const auto w1 = *s.findSwitch(addr("switch.w1"));
+    const std::string m7 = ctc.throwSwitch(w1);      // far behind the train's rear: thrown
+    ctc.throwSwitch(w1);                             // back
+    expect(arr1 != ~0u && !il.isSet(arr1) && has(m1, "점유") && has(m2, "설정") && locked && has(m3, "쇄정") && has(m4, "경합") &&
+               !il.isSet(arr2) && has(m5, "해정") && has(m6, "열차 점유") && has(m7, "반위"),
+           std::format("world control: routes — {} / {} / {} / {} / {} / {} / {}", m1, m2, m3, m4, m5, m6, m7));
+    // dep1 set ahead of the train, run through, released behind it
+    const std::string md = ctc.setRoute(dep1);
+    bool wasSet = il.isSet(dep1), releasedWhileOn = false;
+    t.reverser = 1, t.brakeNotch = 0, t.powerNotch = t.maxPower();
+    for (double x = 0.0; x < 120.0; x += 1.0 / 30.0) {
+        if (std::abs(t.speed) > 15.0) t.powerNotch = 0;
+        t.update(1.0 / 30.0);
+        sig.update({{&f, t.rear(), t.front}});
+        ctc.update();
+        if (!il.isSet(dep1) && sig.routeOccupied(dep1)) releasedWhileOn = true;
+    }
+    expect(wasSet && !il.isSet(dep1) && !releasedWhileOn && ctc.layout().edges.size() == s.edges.size(),
+           std::format("world control: {} — released once the train ran through it ({:.0f} m on)", md, t.front - 1000.0));
+}
+
+// The cache opened lazily (rail/Cache openCacheLazy): only the skeleton read, each part's
+// geometry from the file when needed, two parts at most: every point of the track the same as
+// the whole snapshot's, parts loaded and evicted as the walk goes on.
+void lazyCacheTests(const std::filesystem::path& examples) {
+    LoadedWorld w;
+    if (!loadWorld({(examples / "ExampleWorld.world.json").string()}, {}, w)) return expect(false, "lazy cache: the example world loads");
+    CompileResult r = compile(w.set, w.macro, w.options);
+    if (!r.snapshot) return expect(false, "lazy cache: the example world compiles");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "ots-lazy-cache-test.otscache";
+    {
+        std::ofstream out(file, std::ios::binary);
+        const std::string bytes = writeCache(*r.snapshot);
+        out.write(bytes.data(), std::streamsize(bytes.size()));
+    }
+    auto lazy = rail::openCacheLazy(file, 2);
+    if (!lazy) return expect(false, "lazy cache: " + lazy.error());
+    const RailSnapshot& whole = *r.snapshot;
+    const auto before = lazy->geometryStats();
+    double worst = 0.0;
+    for (int pass = 0; pass < 2; ++pass)
+        for (u32 e = 0; e < whole.edges.size(); ++e) {
+            const double len = whole.topology.edge(rail::EdgeHandle(e)).length;
+            for (double a = 0.0; a <= len; a += 37.0) worst = std::max(worst, glm::length(whole.ecef({rail::EdgeHandle(e), a}) - lazy->ecef({rail::EdgeHandle(e), a})));
+        }
+    const auto after = lazy->geometryStats();
+    // a cache file cut short is refused when opened
+    std::string bytes;
+    {
+        std::ifstream in(file, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out.write(bytes.data(), std::streamsize(bytes.size() - 64));
+    }
+    const bool refused = !rail::openCacheLazy(file, 2);
+    std::filesystem::remove(file);
+    expect(before.lazy && before.resident == 0 && worst == 0.0 && after.resident <= 2 && after.evictions > 0 && after.loads > whole.parts.size() && refused,
+           std::format("lazy cache: skeleton only at open, the track identical ({:.1e} m) over {} parts with {} loads, {} evictions, ≤ 2 resident; a truncated file refused {}", worst,
+                       whole.parts.size(), after.loads, after.evictions, refused));
+}
+
+// The world runtime's terrain (world/WorldTerrain) on a made-up DEM: Terrarium tiles of a
+// rolling landscape under ExampleWorld; the ground lies flat on the formation under the track,
+// keeps to the DEM far from it, and tiles go to partitions.
+void worldTerrainTests(const std::filesystem::path& examples) {
+    LoadedWorld w;
+    if (!loadWorld({(examples / "ExampleWorld.world.json").string()}, {}, w)) return expect(false, "world terrain: the example world loads");
+    CompileResult r = compile(w.set, w.macro, w.options);
+    if (!r.snapshot) return expect(false, "world terrain: the example world compiles");
+    const RailSnapshot& s = *r.snapshot;
+    world::WorldTrack track(s, s.geodetic({rail::EdgeHandle(0), 0.0}));
+    // tiles around the railway: heights 40 + 25 sin(lon) cos(lat) waves (m above sea level)
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "ots-world-terrain-test";
+    constexpr int kZoom = 12;
+    auto hill = [](double lat, double lon) { return 40.0 + 25.0 * std::sin(lon * 300.0) * std::cos(lat * 250.0); };
+    std::set<std::pair<int, int>> made;
+    for (u32 e = 0; e < s.edges.size(); ++e)
+        for (double f : {0.0, 0.5, 1.0}) {
+            const rail::Geodetic g = s.geodetic({rail::EdgeHandle(e), f * s.topology.edge(rail::EdgeHandle(e)).length});
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dy = -1; dy <= 1; ++dy) {
+                    const terrain::TileId c = terrain::TileId::of({g.lat, g.lon}, kZoom);
+                    const int tx = c.x + dx, ty = c.y + dy;
+                    if (!made.insert({tx, ty}).second) continue;
+                    std::vector<u8> rgb(256 * 256 * 3);
+                    const double n = std::pow(2.0, kZoom);
+                    for (int py = 0; py < 256; ++py)
+                        for (int px = 0; px < 256; ++px) {
+                            const double lon = (tx + (px + 0.5) / 256.0) / n * 360.0 - 180.0;
+                            const double lat = std::atan(std::sinh(std::numbers::pi * (1.0 - 2.0 * (ty + (py + 0.5) / 256.0) / n))) * 180.0 / std::numbers::pi;
+                            const double v = hill(lat, lon) + 32768.0;
+                            u8* q = &rgb[std::size_t(py * 256 + px) * 3];
+                            q[0] = u8(int(v) / 256), q[1] = u8(int(v) % 256), q[2] = u8((v - std::floor(v)) * 256.0);
+                        }
+                    const std::filesystem::path f = dir / std::to_string(kZoom) / std::to_string(tx) / (std::to_string(ty) + ".png");
+                    std::filesystem::create_directories(f.parent_path());
+                    phx::writePngRgb(f.string(), 256, 256, rgb.data());
+                }
+        }
+    TerrainSettings ts;
+    ts.dem = (dir / "{z}" / "{x}" / "{y}.png").string();
+    ts.zoom = kZoom;
+    ts.width = 600.0;
+    ObjectLibrary lib;
+    auto t = world::WorldTerrain::create(track, lib, ts, dir, std::numeric_limits<double>::quiet_NaN());
+    if (!t) return expect(false, "world terrain: " + t.error());
+    // under the track: the formation; 500 m out: the DEM (no cutting or fill reaches that far here)
+    double worstOn = 0.0, worstOff = 0.0;
+    int off = 0, inTunnel = 0, underViaduct = 0;
+    for (u32 e = 0; e < s.edges.size(); ++e) {
+        const double len = s.topology.edge(rail::EdgeHandle(e)).length;
+        for (double a = 0.0; a <= len; a += 50.0) {
+            const glm::dvec3 p = track.engineAt({rail::EdgeHandle(e), a});
+            const terrain::GroundPoint g = (*t)->ground({p.x, p.z});
+            if (g.core) { // in a tunnel: the hill (at least a ridge) over the tube
+                inTunnel += g.y >= p.y + 1.5 + ts.tunnelRadius ? 0 : 1000;
+                continue;
+            }
+            if (g.viaduct) { // a deep valley: the ground stays below the girder
+                underViaduct += g.y <= p.y - 3.5 + 1e-6 ? 1 : 1000;
+                continue;
+            }
+            worstOn = std::max(worstOn, std::abs(g.y - (p.y - ts.formationDepth)));
+        }
+    }
+    {
+        const glm::dvec3 p = track.engineAt({rail::EdgeHandle(0), 0.5 * s.topology.edge(rail::EdgeHandle(0)).length});
+        const glm::dvec3 a = track.engineAt({rail::EdgeHandle(0), 0.5 * s.topology.edge(rail::EdgeHandle(0)).length + 1.0});
+        const glm::dvec2 side = glm::normalize(glm::dvec2(a.z - p.z, -(a.x - p.x)));
+        for (const double d : {500.0, -500.0}) {
+            const glm::dvec2 q = glm::dvec2(p.x, p.z) + side * d;
+            const terrain::GroundPoint g = (*t)->ground(q);
+            ++off;
+            worstOff = std::max(worstOff, g.modified ? 1e9 : 0.0);
+        }
+    }
+    std::vector<world::ScenePlacement> tiles;
+    for (u32 part = 0; part < s.parts.size(); ++part) (*t)->addTiles(part, tiles);
+    std::filesystem::remove_all(dir);
+    // tiles, then each tunnel's lining pieces and two portals, and the viaducts' pieces
+    expect((*t)->stats().demMissing == 0 && (*t)->stats().tiles > 10 && tiles.size() >= (*t)->stats().tiles + 2 * (*t)->stats().tunnels + (*t)->stats().bridges &&
+               worstOn < 0.05 && worstOff == 0.0 && off == 2 && inTunnel < 1000 && underViaduct < 1000,
+           std::format("world terrain: {} tiles over {} DEM tiles (geoid {:.1f} m estimated), {} tunnels ({:.1f} km, the hill over the arch), {} viaducts ({:.1f} km, "
+                       "{} points under them below the girder), formation under the track within {:.3f} m, natural ground 500 m out",
+                       (*t)->stats().tiles, (*t)->stats().demTiles, (*t)->geoidHeight(), (*t)->stats().tunnels, (*t)->stats().tunnelLength / 1000.0, (*t)->stats().bridges,
+                       (*t)->stats().bridgeLength / 1000.0, underViaduct, worstOn));
+}
+
+// Saving and loading on a compiled world (world/WorldSave): Overtake's two AI trains run six
+// minutes, the game is saved (through the file format), loaded into a fresh game at the start;
+// every train is where it was, the clock and the switches too, and both still reach their
+// terminals from there.
+void worldSaveTests(const std::filesystem::path& examples) {
+    ObjectLibrary lib;
+    const auto def = loadTrain(examples.parent_path() / "trains" / "test-emu", lib);
+    if (!def) return expect(false, "world save: the test train loads");
+    const auto tc = loadTrafficConfig(examples / "Overtake" / "World.traffic.json");
+    if (!tc) return expect(false, "world save: traffic loads");
+    const std::filesystem::path file = examples / "Overtake" / "Overtake.world.json";
+    auto a = startWorldTraffic(file, *def, *tc, lib), b = startWorldTraffic(file, *def, *tc, lib);
+    if (!a || !b) return expect(false, "world save: the world opens");
+    auto step = [](WorldTrafficRun& w) {
+        w.sim->update(1.0 / 30.0);
+        w.session->afterStep(*w.sim);
+    };
+    for (double t = 0.0; t < 6 * 60.0; t += 1.0 / 30.0) step(*a);
+    const std::string text = rail::writeSave(world::captureSave(*a->run, *a->sim));
+    auto read = rail::readSave(text);
+    if (!read) return expect(false, "world save: " + read.error());
+    auto applied = world::applySave(*b->run, *b->session, *b->sim, *read);
+    if (!applied) return expect(false, "world save: " + applied.error());
+    double worst = 0.0;
+    std::size_t compared = 0;
+    for (std::size_t i = 0; i < a->sim->traffic.size(); ++i) {
+        const TrafficTrain &ta = a->sim->traffic[i], &tb = b->sim->traffic[i];
+        if (ta.active() != tb.active()) worst = 1e9;
+        if (!ta.active() || !tb.active()) continue;
+        const auto* fa = static_cast<const world::WorldFollower*>(ta.train().follower());
+        const auto* fb = static_cast<const world::WorldFollower*>(tb.train().follower());
+        worst = std::max(worst, glm::length(a->run->track->engineAt(fa->at(ta.train().front).at) - b->run->track->engineAt(fb->at(tb.train().front).at)));
+        ++compared;
+    }
+    const bool sameSwitches = a->run->track->switches == b->run->track->switches, sameTime = std::abs(a->sim->time - b->sim->time) < 1e-6;
+    for (double t = 0.0; t < 12 * 60.0; t += 1.0 / 30.0) step(*b);
+    const bool done = std::ranges::all_of(b->sim->traffic, [](const TrafficTrain& t) { return t.state() == TrafficTrain::State::Done; });
+    // a save naming a train this run lacks is refused whole
+    rail::SaveData bad = *read;
+    if (!bad.trains.empty()) bad.trains.front().name = "없는 열차";
+    auto c = startWorldTraffic(file, *def, *tc, lib);
+    const bool refused = c && !bad.trains.empty() && !world::applySave(*c->run, *c->session, *c->sim, bad);
+    expect(compared > 0 && worst < 0.01 && sameSwitches && sameTime && done && refused,
+           std::format("world save: {} — {} trains back within {:.3f} m, switches {}, clock {}, both on to their terminals {}, a save with an unknown train refused {}", *applied, compared,
+                       worst, sameSwitches, sameTime, done, refused));
+}
+
+// Train orders from the CTC (TrainOrder, /api/train): every train is dispatched alike. On
+// Overtake the 상행 AI train, running, is told to stop (it stands), to go on (it runs again),
+// to run slow (it keeps under 30 km/h); the order goes through the codec as a network message.
+void trainOrderTests(const std::filesystem::path& examples) {
+    ObjectLibrary lib;
+    const auto def = loadTrain(examples.parent_path() / "trains" / "test-emu", lib);
+    const auto tc = loadTrafficConfig(examples / "Overtake" / "World.traffic.json");
+    if (!def || !tc) return expect(false, "train orders: train and traffic load");
+    auto w = startWorldTraffic(examples / "Overtake" / "Overtake.world.json", *def, *tc, lib);
+    if (!w) return expect(false, "train orders: " + w.error());
+    auto web = CTCWeb::start("127.0.0.1", 0, *w->sim, w->run.get(), nullptr, [](std::string) {});
+    if (!web) return expect(false, "train orders: the web CTC listens");
+    using R = net::HTTPServer::Request;
+    auto order = [&](std::string_view o) { return web->answer(R{"POST", "/api/train", std::format("key=ai:상행&order={}", o), "", "", "\r\nx-ots-ctc: 1"}); };
+    auto run = [&](double seconds) {
+        for (double t = 0.0; t < seconds; t += 1.0 / 30.0) w->sim->update(1.0 / 30.0), w->session->afterStep(*w->sim);
+    };
+    const TrafficTrain* up = nullptr;
+    for (const TrafficTrain& t : w->sim->traffic)
+        if (t.name() == "상행") up = &t;
+    if (!up) return expect(false, "train orders: 상행 is there");
+    double v0 = 0.0;
+    for (int i = 0; i < 300 && v0 < 8.0; ++i) run(1.0), v0 = up->active() ? std::abs(up->train().speed) : 0.0; // under way
+    const auto stopped = order("stop");
+    run(60.0);
+    const double vStop = std::abs(up->train().speed);
+    const bool listed = web->answer(R{"GET", "/api/state", "", "", "", ""}).body.find("\"order\":\"정지\"") != std::string::npos;
+    order("none");
+    run(60.0);
+    const double vGo = std::abs(up->train().speed);
+    order("slow");
+    double vMax = 0.0;
+    for (int i = 0; i < 120; ++i) run(1.0), vMax = std::max(vMax, i > 20 ? std::abs(up->train().speed) : 0.0);
+    // over the network: the message round trip
+    const auto bytes = net::encode(net::TrainOrderMessage{"ai:상행", u8(TrainOrder::Kind::Hold), 25.0 / 3.6});
+    const auto back = net::decode(bytes);
+    const auto* m = back ? std::get_if<net::TrainOrderMessage>(&*back) : nullptr;
+    const bool codec = m && m->train == "ai:상행" && m->kind == u8(TrainOrder::Kind::Hold) && m->speedLimit && std::abs(*m->speedLimit - 25.0 / 3.6) < 1e-9;
+    expect(stopped.status == 200 && v0 >= 8.0 && vStop < 0.1 && listed && vGo > 3.0 && vMax < 30.0 / 3.6 + 0.6 && codec,
+           std::format("train orders: 상행 at {:.0f} km/h told to stop → {:.1f} km/h (listed {}), released → {:.0f} km/h, slow → at most {:.1f} km/h, message codec {}", v0 * 3.6,
+                       vStop * 3.6, listed, vGo * 3.6, vMax * 3.6, codec));
+}
+
+// Multiplayer on a compiled world: one game's train state (with its world position, tag 2)
+// through the datagram codec into another game, which puts the remote train on the same edge
+// position (within the interpolation delay) and lets its signalling see it.
+void worldRemoteTests(const std::filesystem::path& examples) {
+    ObjectLibrary lib;
+    const auto def = loadTrain(examples.parent_path() / "trains" / "test-emu", lib);
+    if (!def) return expect(false, "world remote: the test train loads");
+    const std::filesystem::path file = examples / "ExampleWorld.world.json";
+    struct Game {
+        std::unique_ptr<world::WorldRun> run;
+        std::unique_ptr<Route> route;
+        std::unique_ptr<Simulation> sim;
+        std::unique_ptr<world::WorldSession> session;
+    };
+    auto open = [&](bool present) {
+        Game g;
+        auto r = world::openWorld(file, "zz.example.station.alpha", lib);
+        if (!r) return g;
+        g.run = std::move(*r);
+        g.route = std::make_unique<Route>(world::emptyRoute(*g.run, file));
+        g.sim = std::make_unique<Simulation>(*g.route, *def);
+        g.session = std::make_unique<world::WorldSession>(*g.run);
+        g.session->attach(*g.sim);
+        g.sim->start();
+        g.sim->setPlayerPresent(present);
+        return g;
+    };
+    Game a = open(true), b = open(false);
+    if (!a.sim || !b.sim) return expect(false, "world remote: the world opens twice");
+    b.sim->addPlayer(7, "A", *def);
+    TrainSim& t = *a.sim->train;
+    t.reverser = 1, t.brakeNotch = 0, t.powerNotch = t.maxPower();
+    const double x0 = t.front;
+    bool tagged = true;
+    double worst = 0.0;
+    std::deque<rail::DirectedTrackPosition> sent; // A's front per tick (B shows it a few ticks late)
+    for (int i = 0; i < 60 * 40; ++i) {
+        if (std::abs(t.speed) > 20.0) t.powerNotch = 0;
+        a.sim->update(Simulation::kStep);
+        a.session->afterStep(*a.sim);
+        const auto d = net::encodeTrainState(1, a.sim->localState());
+        u32 who = 0;
+        RemoteTrainState got;
+        tagged = tagged && net::decodeTrainState(d, who, got) && got.world.has_value();
+        b.sim->pushRemoteState(7, got);
+        b.sim->update(Simulation::kStep);
+        b.session->afterStep(*b.sim);
+        sent.push_back(a.run->player->at(t.front));
+        if (sent.size() > Simulation::kRemoteDelayTicks + 1) sent.pop_front();
+        const PlayerTrain* p = b.sim->player(7);
+        if (i > 60 && p && p->present && p->train->follower()) {
+            const auto* f = static_cast<const world::WorldFollower*>(p->train->follower());
+            const rail::DirectedTrackPosition here = f->at(p->train->front);
+            const glm::dvec3 want = a.run->track->engineAt(sent.front().at), got3 = b.run->track->engineAt(here.at);
+            worst = std::max(worst, glm::length(want - got3));
+        }
+    }
+    // B's signalling sees A's train: the block under it occupied
+    const PlayerTrain* p = b.sim->player(7);
+    bool seen = false;
+    if (p && p->train->follower()) {
+        const auto* f = static_cast<const world::WorldFollower*>(p->train->follower());
+        seen = b.run->signals->edgeOccupied(f->at(p->train->front).at.edge);
+    }
+    expect(tagged && worst < 2.0 && seen && t.front - x0 > 150.0,
+           std::format("world remote: the world position goes through the datagram (tag 2: {}), the remote train within {:.2f} m of the sender's front {} ticks before, its edge occupied for the other game's signals ({}; A ran {:.0f} m, B's remote {})", tagged, worst,
+                       Simulation::kRemoteDelayTicks, seen, t.front - x0, p && p->present ? "present" : "absent"));
+}
+
+// The web CTC (ctc/CTCWeb): the page, layout and state of a world, an order through the API and
+// one refused without its header; on POSIX also a real request over the loopback.
+void ctcWebTests(const std::filesystem::path& examples) {
+    ObjectLibrary lib;
+    const auto def = loadTrain(examples.parent_path() / "trains" / "test-emu", lib);
+    if (!def) return expect(false, "ctc web: the test train loads");
+    const std::filesystem::path file = examples / "ExampleWorld.world.json";
+    auto run = world::openWorld(file, "zz.example.station.alpha", lib);
+    if (!run) return expect(false, "ctc web: the world opens");
+    Route route = world::emptyRoute(**run, file);
+    Simulation sim(route, *def);
+    world::WorldSession session(**run);
+    session.attach(sim);
+    sim.start();
+    session.afterStep(sim);
+    std::string said;
+    auto web = CTCWeb::start("127.0.0.1", 0, sim, run->get(), nullptr, [&](std::string m) { said = std::move(m); });
+    if (!web) return expect(false, "ctc web: it listens");
+    using R = net::HTTPServer::Request;
+    const auto page = web->answer(R{"GET", "/", "", "", "", ""});
+    const auto layout = web->answer(R{"GET", "/api/layout", "", "", "", ""});
+    const auto state = web->answer(R{"GET", "/api/state", "", "", "", ""});
+    const auto refused = web->answer(R{"POST", "/api/switch", "i=0", "", "", ""});
+    const auto thrown = web->answer(R{"POST", "/api/switch", "i=0", "", "", "\r\nx-ots-ctc: 1"});
+    const bool reverse = (*run)->track->switches[0] == 1;
+    bool loopback = true;
+#ifndef _WIN32
+    {
+        loopback = false;
+        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET, a.sin_port = htons(web->port());
+        inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+        if (fd >= 0 && ::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0) {
+            const std::string req = "GET /api/state HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)::send(fd, req.data(), req.size(), 0);
+            fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+            std::string got;
+            for (int k = 0; k < 400 && got.find("\"trains\"") == std::string::npos; ++k) {
+                web->poll();
+                char buf[4096];
+                const auto n = ::recv(fd, buf, sizeof buf, 0);
+                if (n > 0) got.append(buf, std::size_t(n));
+                else std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            loopback = got.starts_with("HTTP/1.1 200") && got.find("\"trains\"") != std::string::npos;
+        }
+        if (fd >= 0) ::close(fd);
+    }
+#endif
+    expect(page.status == 200 && page.body.find("<svg") != std::string::npos && layout.body.find("\"kind\":\"world\"") != std::string::npos &&
+               layout.body.find("\"signals\":[{") != std::string::npos && state.body.find("\"운전 열차\"") != std::string::npos && state.body.find("\"list\":[") != std::string::npos && refused.status == 403 &&
+               thrown.status == 200 && reverse && said.find("반위") != std::string::npos && loopback,
+           std::format("ctc web: page, layout ({} B), state, order {} → {}, without the header {}, loopback {}", layout.body.size(), thrown.status, said, refused.status, loopback));
+}
+
+// The kilometre post on the HUD: the format (거리표 "12k345") and, in world mode, the line
+// reference under the player's leading end with its line's and origin's names.
+void kilometrePostTests(const std::filesystem::path& examples) {
+    // the posts: km posts at whole km, metre posts every 200 m showing the hundreds digit
+    std::string posts;
+    for (const KmPost& kp : kmPostsBetween(2.05, 0.9)) posts += std::format("{}{}{} ", kp.major ? "K" : "m", kp.number, kp.major ? "" : "");
+    const bool postList = posts == "K1 m2 m4 m6 m8 K2 ";
+    const bool format = postList && kilometrePost(12.345) == "12k345" && kilometrePost(0.0) == "0k000" && kilometrePost(-0.12) == "-0k120" && kilometrePost(0.0004) == "0k000" &&
+                        kilometrePost(123.9996) == "124k000" && kilometrePostLabel("경부선", "서울", 3.2) == "경부선 서울 기점 3k200" && kilometrePostLabel("본선", "", 1.0) == "본선 1k000";
+    ObjectLibrary lib;
+    const auto def = loadTrain(examples.parent_path() / "trains" / "test-emu", lib);
+    if (!def) return expect(false, "kilometre post: the test train loads");
+    const std::filesystem::path file = examples / "ExampleWorld.world.json";
+    auto run = world::openWorld(file, "zz.example.station.alpha", lib);
+    if (!run) return expect(false, "kilometre post: the world opens");
+    Route route = world::emptyRoute(**run, file);
+    Simulation sim(route, *def);
+    world::WorldSession session(**run);
+    session.attach(sim);
+    sim.start();
+    // the front 10 m before alpha's platform end on e2 (offsets 0–200 m ↔ 0.3–0.5 km)
+    const auto at = (*run)->player->at(sim.train->lead()).at;
+    const double want = 0.3 + 0.2 * at.offset / (*run)->snapshot->topology.edge(at.edge).length;
+    const std::string label = sim.chainageHook ? sim.chainageHook(*sim.train).value_or("") : "";
+    expect(format && label == kilometrePostLabel("본선(예제)", "알파", want),
+           std::format("kilometre post: 12k345 format and the posts ({}) {}, world mode \"{}\"", posts, format, label));
+    // the world's scene puts them up along its line references (alpha 0–0.5 km, the section on)
+    {
+        ObjectLibrary slib;
+        world::WorldScene scene(*(*run)->track, slib);
+        const glm::dvec3 at = (*run)->track->engineAt({(*run)->start.at.edge, 0.0});
+        scene.update(at, 20000.0, 30000.0);
+        std::size_t km = 0, metre = 0;
+        scene.forEach([&](const world::ScenePlacement& pl) {
+            const std::string key = slib[pl.object].path.string();
+            km += key.find("km-post/km/") != std::string::npos, metre += key.find("km-post/m/") != std::string::npos;
+        });
+        expect(km >= 1 && metre >= 3, std::format("kilometre posts in the world scene: {} km posts, {} metre posts", km, metre));
+    }
+}
+
+// The world runtime's train protection: the player's ATS receives the world's signals (its
+// own occupancy ignored), so leaving alpha past dep1 at stop is an emergency, past it at proceed
+// is not.
+void worldSafetyTests(const std::filesystem::path& examples) {
+    ObjectLibrary lib;
+    const auto def = loadTrain(examples.parent_path() / "trains" / "test-emu", lib);
+    if (!def) return expect(false, "world safety: the test train loads");
+    struct Out {
+        int emergencies = -1;
+        double travelled = 0.0, signalAt = 0.0;
+        std::string code;
+    };
+    auto drive = [&](bool against) {
+        Out o;
+        const std::filesystem::path file = examples / "ExampleWorld.world.json";
+        auto run = world::openWorld(file, "zz.example.station.alpha", lib);
+        if (!run) return o;
+        Route route = world::emptyRoute(**run, file);
+        route.startTime = 8.0 * 3600.0;
+        Simulation sim(route, *def);
+        sim.onboard = std::make_unique<safety::Onboard>(safety::defaultConfig());
+        world::WorldSession session(**run);
+        session.attach(sim);
+        sim.start();
+        const RailSnapshot& s = *(*run)->snapshot;
+        if (against) (*run)->track->switches[s.findSwitch(*content::parseAddress("zz.example.station.alpha:switch.w2"))->index()] = 1;
+        session.afterStep(sim);
+        if (const auto a = sim.signalAhead()) o.signalAt = a->distance;
+        TrainSim& t = *sim.train;
+        const double x0 = t.front;
+        t.reverser = 1, t.brakeNotch = 0, t.powerNotch = t.maxPower();
+        for (double x = 0.0; x < 60.0; x += 1.0 / 60.0) {
+            if (std::abs(t.speed) > 25.0 / 3.6) t.powerNotch = 0;
+            sim.update(1.0 / 60.0);
+            session.afterStep(sim);
+        }
+        o.emergencies = sim.onboard->emergencies;
+        o.travelled = t.front - x0;
+        o.code = sim.onboard->display().code;
+        return o;
+    };
+    const Out red = drive(true), green = drive(false);
+    expect(red.emergencies > 0 && red.travelled < red.signalAt + 60.0 && green.emergencies == 0 && green.travelled > green.signalAt + 100.0,
+           std::format("world safety: ATS — past dep1 at stop {} emergencies (stopped {:.0f} m on, signal at {:.0f} m), at proceed {} ({:.0f} m, code {})", red.emergencies,
+                       red.travelled, red.signalAt, green.emergencies, green.travelled, green.code));
+}
+
+// The world runtime's AI trains (world/WorldDriver): crossing on Overtake's single track (one
+// waits on Naru's main, the other takes the loop past it), passing on DoubleTrack (each on its
+// own line); both reach their terminals, never face to face on one edge.
+void worldRuntimeTrafficTests(const std::filesystem::path& examples) {
+    ObjectLibrary lib;
+    const auto def = loadTrain(examples.parent_path() / "trains" / "test-emu", lib);
+    if (!def) return expect(false, "world traffic: the test train loads");
+    auto check = [&](std::string_view name, const std::filesystem::path& world, const std::filesystem::path& traffic, std::string_view loopEdge) {
+        const auto tc = loadTrafficConfig(traffic);
+        if (!tc) return expect(false, std::format("world traffic {}: {}", name, tc.error()));
+        auto w = startWorldTraffic(world, *def, *tc, lib);
+        if (!w) return expect(false, std::format("world traffic {}: {}", name, w.error()));
+        bool faced = false, loop = loopEdge.empty();
+        for (double t = 0.0; t < 15 * 60.0; t += 1.0 / 30.0) {
+            w->sim->update(1.0 / 30.0);
+            w->session->afterStep(*w->sim);
+            std::vector<std::pair<const world::WorldFollower*, const TrainSim*>> on;
+            for (const TrafficTrain& tr : w->sim->traffic)
+                if (tr.active()) on.emplace_back(static_cast<const world::WorldFollower*>(tr.train().follower()), &tr.train());
+            for (std::size_t i = 0; i < on.size(); ++i)
+                for (const world::WorldFollower::Link& a : on[i].first->chain()) {
+                    if (!loop && w->run->snapshot->edges[a.edge.index()].str().ends_with(loopEdge)) loop = true;
+                    for (std::size_t j = i + 1; j < on.size(); ++j)
+                        for (const world::WorldFollower::Link& b : on[j].first->chain())
+                            if (a.edge == b.edge && (a.dir == b.dir) != (on[i].second->heading == on[j].second->heading)) faced = true; // the other way on one edge
+                }
+        }
+        const bool done = std::ranges::all_of(w->sim->traffic, [](const TrafficTrain& t) { return t.state() == TrafficTrain::State::Done; });
+        expect(done && !faced && loop, std::format("world traffic {}: both reach their terminals{}, never face to face on one edge", name, loopEdge.empty() ? "" : ", one through the loop"));
+    };
+    check("crossing", examples / "Overtake" / "Overtake.world.json", examples / "Overtake" / "World.traffic.json", ":edge.t");
+    check("double track", examples / "DoubleTrack" / "DoubleTrack.world.json", examples / "DoubleTrack" / "World.traffic.json", "");
+}
+
 int worldSelftest(std::span<const std::string_view> a) {
     fails = 0;
     const std::filesystem::path examples = a.empty() ? std::filesystem::path("examples/world") : std::filesystem::path(a[0]);
@@ -1287,6 +1890,16 @@ int worldSelftest(std::span<const std::string_view> a) {
     worldRouteTests(examples);
     worldTrafficTests(examples);
     worldRuntimeTests(examples);
+    worldSafetyTests(examples);
+    kilometrePostTests(examples);
+    worldControlTests(examples);
+    ctcWebTests(examples);
+    worldRemoteTests(examples);
+    trainOrderTests(examples);
+    worldSaveTests(examples);
+    worldTerrainTests(examples);
+    lazyCacheTests(examples);
+    worldRuntimeTrafficTests(examples);
     phx::log::info("world-selftest: {}", fails ? std::format("{} FAILED", fails) : std::string("all passed"));
     return fails ? 1 : 0;
 }

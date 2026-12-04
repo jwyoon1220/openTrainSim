@@ -65,6 +65,14 @@ struct PathSection {
     double trackPos = 0.0;
 };
 
+// Line speeds and equipment zones given along the train's way instead of the route's (the world
+// runtime: the compiled railway's edge attributes). Positions are in the Trackside coordinate
+// (growing ahead of the train), ascending; each holds from its position on.
+struct TravelProfile {
+    std::vector<std::pair<double, double>> limits; // (position, m/s; infinity = none)
+    std::vector<std::pair<double, System>> zones;  // (position, the system the track is equipped with)
+};
+
 class Trackside {
 public:
     // `dir`: the train's direction of travel. Positions are in that direction's coordinate
@@ -74,6 +82,9 @@ public:
     // tracks: a crossover set reverse), at their positions on the path.
     Trackside(const Route& route, std::span<const Section> sections, std::span<const PathSection> path, int dir)
         : route_(route), sections_(sections), path_(path), indexed_(true), dir_(dir < 0 ? -1 : 1) {}
+    // … with the line speeds and zones of `travel` (kept alive by the caller) instead of the route's.
+    Trackside(const Route& route, std::span<const Section> sections, std::span<const PathSection> path, int dir, const TravelProfile& travel)
+        : route_(route), sections_(sections), path_(path), travel_(&travel), indexed_(true), dir_(dir < 0 ? -1 : 1) {}
     [[nodiscard]] int dir() const { return dir_; }
     // The train's lead end in this coordinate.
     [[nodiscard]] double along(double trackPos) const { return dir_ * trackPos; }
@@ -102,13 +113,14 @@ public:
     }
     // Equipment zone at a position (none: not authored).
     [[nodiscard]] std::optional<System> zoneAt(double pos) const;
-    [[nodiscard]] double lineSpeed(double pos) const { return route_.speedLimitAt(dir_ * pos); }
+    [[nodiscard]] double lineSpeed(double pos) const;
 
 private:
     [[nodiscard]] const Section& at(std::size_t i) const { return indexed_ ? sections_[path_[i].index] : sections_[i]; }
     const Route& route_;
     std::span<const Section> sections_;
     std::span<const PathSection> path_;
+    const TravelProfile* travel_ = nullptr;
     bool indexed_ = false;
     int dir_ = 1;
 };

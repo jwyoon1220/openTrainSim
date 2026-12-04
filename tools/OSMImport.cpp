@@ -173,6 +173,7 @@ struct Options {
     std::set<std::string> railways{"rail", "narrow_gauge"};
     bool service = false, fresh = false;
     double snap = 200.0, merge = 500.0;
+    std::vector<std::pair<std::string, std::string>> references; // --reference line=id
 };
 
 // ---------------------------------------------------------------- provenance
@@ -816,9 +817,14 @@ int run(const Options& o) {
         for (const u32 f : l.facilities) members += std::format("{}\"{}\"", members.empty() ? "" : ", ", fac[f].address);
         for (const auto& [line, f] : l.connections)
             conns += std::format("{}\n        {{ \"line\": \"{}\", \"facility\": \"{}\" }}", conns.empty() ? "" : ",", line, fac[f].address);
-        linesText += std::format("{}\n    {{\n      \"id\": \"{}\",\n      \"uuid\": \"{}\",\n      \"kind\": \"{}\",{}\n      \"facilities\": [{}]{}\n    }}", n ? "," : "",
+        // --reference <line>=<id>: the line declares a linear reference (km) for detailed packages
+        std::string refs;
+        for (const auto& [line, id] : o.references)
+            if (line == l.address) refs += std::format("{}{{ \"id\": \"{}\", \"unit\": \"km\" }}", refs.empty() ? "" : ", ", id);
+        linesText += std::format("{}\n    {{\n      \"id\": \"{}\",\n      \"uuid\": \"{}\",\n      \"kind\": \"{}\",{}\n      \"facilities\": [{}]{}{}\n    }}", n ? "," : "",
                                  l.address, l.uuid, l.kind, l.parent.empty() ? "" : std::format("\n      \"parent\": \"{}\",", l.parent), members,
-                                 conns.empty() ? "" : std::format(",\n      \"connections\": [{}\n      ]", conns));
+                                 conns.empty() ? "" : std::format(",\n      \"connections\": [{}\n      ]", conns),
+                                 refs.empty() ? "" : std::format(",\n      \"references\": [{}]", refs));
     }
     linesText += "\n  ]\n}\n";
 
@@ -890,7 +896,7 @@ int run(const Options& o) {
 
 int usage() {
     std::fprintf(stderr, "usage: ots_osm_import <osm.json>... --out <dir> --country <cc> --ns <ns> --package <name>\n"
-                         "       [--version 0.1.0] [--railways rail,narrow_gauge] [--service] [--snap 200] [--merge 500] [--locale ko_kr]\n"
+                         "       [--version 0.1.0] [--railways rail,narrow_gauge] [--service] [--snap 200] [--merge 500] [--locale ko_kr] [--reference <line>=<id>]\n"
                          "       [--previous <dir>] [--fresh]\n");
     return 2;
 }
@@ -916,6 +922,11 @@ int main(int argc, char** argv) {
             else if (a == "--previous") o.previous = *v;
             else if (a == "--snap") o.snap = std::atof(v->c_str());
             else if (a == "--merge") o.merge = std::atof(v->c_str());
+            else if (a == "--reference") {
+                const auto eq = v->find('=');
+                if (eq == std::string::npos) return usage();
+                o.references.emplace_back(v->substr(0, eq), v->substr(eq + 1));
+            }
             else if (a == "--railways") {
                 o.railways.clear();
                 for (const auto& r : split(*v, ',')) o.railways.insert(r);

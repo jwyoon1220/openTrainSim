@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <queue>
+#include <span>
 #include <unordered_map>
 
 namespace ots::rail {
@@ -38,25 +39,32 @@ std::pair<double, double> nearestOn(const RailSnapshot& s, EdgeHandle e, glm::dv
 // Shortest run along the track from `from` (either way) to `to`, every transition allowed
 // (switches set as needed), never onto an edge of a part in `blocked`. The search stays near the
 // two facilities, so its state is a hash map, not an array over the whole world.
-std::optional<double> trackDistance(const RailSnapshot& s, TrackPosition from, TrackPosition to, const std::vector<bool>& blockedPart) {
+// The shortest run from any of `from` to any of `to` (both ways out of every start, no reversing).
+std::optional<double> trackDistance(const RailSnapshot& s, std::span<const TrackPosition> from, std::span<const TrackPosition> to, const std::vector<bool>& blockedPart) {
     const Topology& t = s.topology;
     std::unordered_map<u32, double> dist; // state 2e + dir: about to run edge e that way from its entry
     using Item = std::pair<double, u32>;
     std::priority_queue<Item, std::vector<Item>, std::greater<>> q;
+    std::unordered_map<u32, std::vector<double>> goals; // edge → offsets of the targets on it
+    for (const TrackPosition& g : to) goals[g.edge.index()].push_back(g.offset);
     auto relaxExit = [&](EdgeHandle e, Direction d, double cost) {
         for (const Topology::Transition& x : t.transitionsFrom(Topology::exitPort(e, d))) {
             const Topology::Port& p = t.port(x.to);
-            if (blockedPart[s.edgePart[p.edge.index()]] && p.edge != to.edge) continue;
+            if (blockedPart[s.edgePart[p.edge.index()]] && !goals.contains(p.edge.index())) continue;
             const u32 st = p.edge.index() * 2 + (p.end == EdgeEnd::Start ? 0 : 1);
             const auto [it, added] = dist.try_emplace(st, cost);
             if (added || cost < it->second) it->second = cost, q.push({cost, st});
         }
     };
     // the goal is reached from either end of its edge: keep the best and stop once nothing cheaper is left
-    double best = from.edge == to.edge ? std::abs(to.offset - from.offset) : kInf;
-    const double len = t.edge(from.edge).length;
-    relaxExit(from.edge, Direction::Forward, len - from.offset);
-    relaxExit(from.edge, Direction::Backward, from.offset);
+    double best = kInf;
+    for (const TrackPosition& f : from) {
+        if (const auto it = goals.find(f.edge.index()); it != goals.end())
+            for (const double o : it->second) best = std::min(best, std::abs(o - f.offset));
+        const double len = t.edge(f.edge).length;
+        relaxExit(f.edge, Direction::Forward, len - f.offset);
+        relaxExit(f.edge, Direction::Backward, f.offset);
+    }
     while (!q.empty()) {
         const auto [c, st] = q.top();
         q.pop();
@@ -65,8 +73,8 @@ std::optional<double> trackDistance(const RailSnapshot& s, TrackPosition from, T
         const EdgeHandle e(st / 2);
         const Direction d = st % 2 ? Direction::Backward : Direction::Forward;
         const double l = t.edge(e).length;
-        if (e == to.edge) {
-            best = std::min(best, c + (d == Direction::Forward ? to.offset : l - to.offset));
+        if (const auto it = goals.find(e.index()); it != goals.end()) {
+            for (const double o : it->second) best = std::min(best, c + (d == Direction::Forward ? o : l - o));
             continue;
         }
         relaxExit(e, d, c + l);
@@ -145,6 +153,10 @@ MacroVerification verifyMacro(const RailSnapshot& s, const content::MacroNetwork
             if (d < best.distanceM) best.at = {EdgeHandle(e), off}, best.distanceM = d;
         }
         if (best.distanceM == kInf) continue;
+        for (u32 e = p.firstEdge; e < p.firstEdge + p.edgeCount; ++e) {
+            const auto [off, d] = nearestOn(s, EdgeHandle(e), target);
+            if (d <= best.distanceM + 25.0) best.tracks.push_back({EdgeHandle(e), off}); // the station's tracks side by side
+        }
         if (best.distanceM > fac.accuracyM + 50.0)
             report.warnings.push_back(std::format("{}: its track is {:.0f} m from its macro position (accuracy {:.0f} m)", fac.id.str(), best.distanceM, fac.accuracyM));
         anchorOf[f] = v.anchors.size();
@@ -174,7 +186,7 @@ MacroVerification verifyMacro(const RailSnapshot& s, const content::MacroNetwork
             const FacilityAnchor& y = v.anchors[*anchorOf[*b]];
             // other facilities block the run (a link joins neighbours); sections never do
             facilityPart[x.part] = facilityPart[y.part] = false;
-            const auto run = trackDistance(s, x.at, y.at, facilityPart);
+            const auto run = trackDistance(s, x.tracks, y.tracks, facilityPart);
             facilityPart[x.part] = !s.parts[x.part].section, facilityPart[y.part] = !s.parts[y.part].section;
             if (!run) {
                 v.links[li] = LinkValidation::Mismatch;

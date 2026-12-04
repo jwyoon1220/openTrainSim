@@ -34,6 +34,7 @@ struct PathRequest {
     TrackPosition to;
     VehicleProfile vehicle;
     double reversalCost = 600.0; // metres a reversal counts as
+    std::vector<char> avoid;     // per edge, non-zero: not run (but for the goal's edge), e.g. a track a train stands on
 };
 
 struct Path {

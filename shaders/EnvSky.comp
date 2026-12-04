@@ -1,0 +1,44 @@
+#version 460
+// The sky's environment map, level 0 (src/render/SkyEnvironment.hpp): Sky.glsl's radiance in
+// every direction (no sun or moon disc: they light the scene as directional lights); below the
+// horizon a dim ground. One thread also writes the sun's and moon's irradiance.
+#include "phx/Bindless.glsl"
+#include "Sky.glsl"
+#include "Env.glsl"
+layout(push_constant, scalar) uniform Push {
+    vec4 sun;   // xyz towards the sun, w: moon lit fraction
+    vec4 moon;  // xyz towards the moon, w: cloud cover 0..1
+    uint64_t light;
+    uint storage, size;
+} pc;
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x == 0u && p.y == 0u) {
+        vec3 o = vec3(0.0, kEarthR + kViewerH, 0.0);
+        vec3 tS = pc.sun.y > -0.02 ? exp(-skyDepthToTop(o, normalize(pc.sun.xyz))) : vec3(0.0);
+        vec3 tM = pc.moon.y > -0.02 ? exp(-skyDepthToTop(o, normalize(pc.moon.xyz))) : vec3(0.0);
+        // above the clouds: surfaces take the clouds' shadow themselves (Clouds.glsl); the mean
+        // share getting through (w) is for the eye's adaptation
+        float through = 1.0 - 0.92 * pc.moon.w;
+        EnvLightRef(pc.light).e.c[9] = vec4(kSunE * tS, 0.0);
+        EnvLightRef(pc.light).e.c[10] = vec4(kMoonE * pc.sun.w * tM, through);
+    }
+    if (p.x >= pc.size || p.y >= pc.size) return;
+    vec3 dir = envOctDir((vec2(p) + 0.5) / float(pc.size));
+    vec3 skyDir = dir.y < 0.0 ? normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-4, 0.0)) : dir;
+    vec3 viewT;
+    vec3 L = skyRadiance(skyDir, normalize(pc.sun.xyz), normalize(pc.moon.xyz), pc.sun.w, viewT);
+    // cloud cover: towards an overcast sky (grey, brighter overhead, as bright as the clear sky's
+    // zenith lit by the sun through the cloud)
+    if (pc.moon.w > 0.0) {
+        vec3 vz;
+        vec3 Lz = skyRadiance(vec3(0.0, 1.0, 0.0), normalize(pc.sun.xyz), normalize(pc.moon.xyz), pc.sun.w, vz);
+        float lum = dot(Lz, vec3(0.2126, 0.7152, 0.0722)) * (1.0 + 2.5 * clamp(pc.sun.y * 3.0, 0.0, 1.0));
+        vec3 grey = vec3(lum) * vec3(0.95, 0.98, 1.03) * (0.45 + 0.55 * max(skyDir.y, 0.0));
+        L = mix(L, grey, pc.moon.w * 0.92);
+    }
+    if (dir.y < 0.0) L *= mix(vec3(0.45, 0.42, 0.36), vec3(0.25, 0.24, 0.21), clamp(-dir.y * 3.0, 0.0, 1.0)); // the ground: dim, earthy
+    imageStore(gStorage[pc.storage], ivec2(p), vec4(L, 1.0));
+}

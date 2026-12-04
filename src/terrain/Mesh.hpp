@@ -4,6 +4,7 @@
 #include "bve/Object.hpp"
 #include "terrain/Model.hpp"
 
+#include <functional>
 #include <string>
 
 namespace ots::terrain {
@@ -22,6 +23,9 @@ struct TileSpec {
 };
 
 StaticMesh buildTile(const TerrainModel& model, const TerrainTextures& tex, const TileSpec& tile);
+// … from any ground (the world runtime's terrain, world/WorldTerrain): heights at plan points.
+using GroundFn = std::function<GroundPoint(glm::dvec2)>;
+StaticMesh buildTile(const GroundFn& ground, const TerrainTextures& tex, const TileSpec& tile);
 // Lining of a generated tunnel between two track positions.
 StaticMesh buildLining(const TerrainModel& model, const TerrainTextures& tex, double from, double to, const glm::dvec3& origin);
 // Portal wall at a track position; `entrance` faces trains coming towards it.

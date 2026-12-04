@@ -6,6 +6,7 @@
 #include "bve/ObjectLibrary.hpp"
 #include "render/TextureCache.hpp"
 
+#include <array>
 #include <deque>
 #include <mutex>
 #include <vector>
@@ -16,6 +17,10 @@ struct GPUDraw {
     u32 vertexOffset = 0, firstIndex = 0, indexCount = 0;
     MaterialId material = kNone;
     bool doubleSided = false;
+    // automatic LOD (meshoptimizer, big draws only): simplified index ranges of the same vertices
+    // and their geometric error (m, object space); count 0: none
+    std::array<u32, 2> lodFirst{}, lodCount{};
+    std::array<f32, 2> lodError{};
 };
 
 struct GPUMesh {
@@ -29,10 +34,27 @@ struct GPUMesh {
 struct GeometrySettings {
     u32 vertexHeapMB = 64, indexHeapMB = 16;
     f32 keepSeconds = 30.0f; // evict objects unused for this long
+    bool diskCache = true;   // packed meshes kept on disk (MeshCache::meshCacheFile)
 };
 
 class MeshCache {
 public:
+    // Told when a static object becomes drawable (resident, its textures settled) and when it
+    // stops being (evicted): the GPU scene keeps its object table by this.
+    class Listener {
+    public:
+        virtual ~Listener() = default;
+        virtual void objectReady(ObjectId id, const GPUMesh& mesh) = 0;
+        virtual void objectGone(ObjectId id) = 0;
+    };
+    void setListener(Listener* l) { listener_ = l; }
+    // Asset cooking (openTrainSim --cook): parses, packs and simplifies a static object into the
+    // disk cache now (no GPU), and lists the textures its materials use. False: nothing to cook
+    // (animated, procedural, unreadable).
+    static bool cook(ObjectLibrary& lib, ObjectId id, std::vector<Material>& materials);
+    // Keeps a static object resident (LRU) and loading at `priority`, without drawing it now.
+    void keep(ObjectId id, u64 frame, JobPriority priority) { (void)drawable(id, frame, priority); }
+
     MeshCache(phx::VulkanContext& ctx, phx::UploadQueue& upload, ThreadPool& pool, ObjectLibrary& lib, MaterialTable& materials,
               GeometrySettings settings);
     ~MeshCache();
@@ -70,11 +92,15 @@ private:
         u64 lastUsed = 0;
         u64 readyVersion = 0; // MaterialTable::version() when `ready` was computed (0 = never)
         bool ready = false;
+        bool announced = false; // the listener was told it is drawable
+        bool nearTextures = false; // its textures were asked for in full (streaming)
         GPUMesh mesh;
     };
     struct PackedDraw {
         u32 vertexBase, indexBase, indexCount, material;
         bool doubleSided;
+        std::array<u32, 2> lodBase{}, lodCount{};
+        std::array<f32, 2> lodError{};
     };
     struct Packed {
         ObjectId id;
@@ -90,6 +116,10 @@ private:
     bool upload(Packed& p);
     void evict(ObjectId id);
     static void pack(const StaticMesh& mesh, Packed& out);
+    static void simplify(Packed& out, PackedDraw& d);
+    static std::filesystem::path meshCacheFile(const ObjectRecord& r);
+    static bool loadCachedMesh(const std::filesystem::path& file, Packed& p);
+    static void saveCachedMesh(const std::filesystem::path& file, const Packed& p);
 
     phx::VulkanContext& ctx_;
     phx::UploadQueue& upload_;
@@ -104,6 +134,9 @@ private:
     std::size_t resident_ = 0, inFlight_ = 0;
     u64 frame_ = 0;
     double framesPerSecond_ = 60.0;
+    Listener* listener_ = nullptr;
+    std::vector<ObjectId> unannounced_; // resident static objects not yet drawable
+    u64 announcedVersion_ = ~0ull;
 };
 
 } // namespace ots

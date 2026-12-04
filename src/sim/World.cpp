@@ -107,6 +107,9 @@ RemoteTrainState Simulation::localState() const {
                        t.leftDoors, t.rightDoors, t.hornPrimary, t.hornSecondary, t.headlights, std::nullopt};
     // exactly, for newer ones: the train coordinate of the front and the track graph link there
     if (const auto l = t.linkAt(t.front)) s.track = RemoteTrainState::Track{l->edge, l->dir, l->k, t.front};
+    // on a compiled world (the world runtime): its edge position
+    if (t.follower())
+        if (const auto g = t.follower()->graphPosition(t.front)) s.world = RemoteTrainState::World{g->edge, g->offset, g->backward, t.front};
     return s;
 }
 
@@ -127,6 +130,11 @@ void Simulation::updateRemotes() {
         t.reverser = n.reverser, t.powerNotch = t.powerActual = n.power, t.brakeNotch = t.brakeActual = n.brake;
         t.leftDoors = n.leftDoors, t.rightDoors = n.rightDoors;
         t.hornPrimary = n.hornPrimary, t.hornSecondary = n.hornSecondary, t.headlights = n.headlights;
+        if (a.world && b.world && remoteWorldHook) { // on the compiled world
+            remoteWorldHook(p, k < 0.5 ? a : b, a.world->x + (b.world->x - a.world->x) * k);
+            p.present = true;
+            continue;
+        }
         if (a.track && b.track && !route.network.empty()) {
             // on the track graph in the sender's train coordinate: the chain anchored at the
             // link the nearer state names, the front between the two
@@ -190,7 +198,7 @@ void Simulation::start(std::optional<std::size_t> station) {
         // still standing where the player starts (interval shorter than the stop): it waits
         // and enters behind the player instead
         for (TrafficTrain& t : traffic)
-            if (t.active() && t.train().rear() < train->routeExtent().second + 1.0 && t.train().front > train->routeExtent().first) {
+            if (t.active() && !t.onWorld() && t.train().rear() < train->routeExtent().second + 1.0 && t.train().front > train->routeExtent().first) {
                 t.postpone(time);
                 phx::log::warn("Traffic {}: still at the start position, enters after the player", t.name());
             }
@@ -227,6 +235,7 @@ int directionBit(int d) { return d > 0 ? 1 : 2; }
 } // namespace
 
 bool Simulation::spawnAreaClear(const TrafficTrain& t) const {
+    if (t.onWorld()) return true; // the world driver waits for its start itself
     const double front = t.spawnFront(), lo = front - t.train().length() - 30.0, hi = front + 30.0;
     bool clear = true;
     forEachTrain([&](const TrainSim& o, auto&&, bool) { clear = clear && !o.occupiesMain(lo, hi); });
@@ -280,9 +289,10 @@ void Simulation::updateTraffic(double dt) {
 // Trains cannot pass through each other: whoever is behind stops at the rear of the one ahead.
 void Simulation::separateTrains() {
     order_.clear();
-    if (playerPresent_) order_.push_back(train.get());
+    // trains on the world's railway (a follower) keep apart by their drivers, not along rail 0
+    if (playerPresent_ && !train->follower()) order_.push_back(train.get());
     for (TrafficTrain& t : traffic)
-        if (t.active()) order_.push_back(&t.train());
+        if (t.active() && !t.train().follower()) order_.push_back(&t.train());
     for (PlayerTrain& p : players)
         if (p.present) order_.push_back(p.train.get());
     // by rail 0's track position of the high end (trains on other lines are skipped below)
@@ -314,7 +324,7 @@ void Simulation::separateTrains() {
     // off rail 0's line rail 0's track positions do not order the trains: the local train against
     // every other train on a common edge of another line, by the track positions of that edge
     // (other players' trains are placed by their owners, AI trains stay on rail 0's line)
-    if (playerPresent_ && train->onBranch())
+    if (playerPresent_ && !train->follower() && train->onBranch())
         for (const TrainSim* other : order_) {
             if (other == train.get() || !train->sharesTrack(*other)) continue;
             for (const u32 e : train->trackChain()) {
@@ -442,7 +452,24 @@ void Simulation::updatePlugin(double dt) {
             if (std::getenv("OTS_PLUGIN_TRACE")) phx::log::info("beacon {} {} at {:.0f} m (aspect {})", b.type, b.optional, b.trackPos, aspect);
         }
     // signals ahead along the path: from the current section up to the first red (max 16)
-    {
+    if (tracksideHook) { // the world runtime: its signals along the train's way
+        const safety::Trackside ts = tracksideHook();
+        const double lead = ts.along(t.routePosition(t.lead()));
+        const auto [behind, _] = ts.signalsBetween(lead, lead);
+        const std::size_t k = behind > 0 ? behind - 1 : 0;
+        // which block it is in: its signal's position (the list is rebuilt each time)
+        const std::size_t cur = behind > 0 ? std::size_t(std::llround(ts.signalPosition(k) * 16.0)) : sections.size();
+        std::vector<std::pair<int, double>> sig;
+        for (std::size_t j = k; j < ts.sectionCount() && sig.size() < 16; ++j) {
+            sig.push_back({ts.aspect(j), ts.signalPosition(j) - lead});
+            if (ts.aspect(j) == 0) break;
+        }
+        bool changed = cur != lastSection_ || sig.size() != lastSignals_.size();
+        for (std::size_t i = 0; !changed && i < sig.size(); ++i) changed = sig[i].first != lastSignals_[i].first;
+        if (changed) plugin->signal(sig);
+        lastSection_ = cur;
+        lastSignals_ = std::move(sig);
+    } else {
         const std::vector<safety::PathSection> order = pathSections(t).value_or(std::vector<safety::PathSection>{});
         const double lead = t.routePosition(t.lead());
         const int rh = t.routeHeading();
@@ -481,7 +508,21 @@ void Simulation::updatePlugin(double dt) {
     v.elapsedMs = dt * 1000.0;
     v.driver = {t.reverser, t.powerNotch, brk, t.constSpeed, t.holdBrake, 0, t.headlights ? 1 : 0};
     v.camera = cameraMode == 0 ? 2 : 8;
-    if (const auto handles = plugin->elapse(v)) {
+    // Pipelined (the host is another process): the answer to the previous step's state, which
+    // the host worked out while that step's frame was drawn, then this step's state for the next.
+    // The plugin acts one step (1/60 s) late, as on a real train's cycle; OTS_PLUGIN_SYNC=1 waits
+    // for each answer instead.
+    static const bool sync = std::getenv("OTS_PLUGIN_SYNC") != nullptr;
+    std::optional<PluginHandles> handles;
+    if (sync) {
+        handles = plugin->elapse(v);
+    } else {
+        const bool answered = plugin->elapsePending();
+        if (answered) handles = plugin->collectElapse();
+        plugin->requestElapse(v);
+        if (!answered) return; // the first step: nothing to apply yet
+    }
+    if (handles) {
         const PluginHandles& out = *handles;
         if (lastSafetyBrake_ != out.brake || lastSafetyPower_ != out.power)
             phx::log::info("plugin {:.0f} m {:.1f} km/h: driver P{} B{} -> safety P{} B{}{}", t.front, t.speed * 3.6, t.powerNotch, brk, out.power,
@@ -530,7 +571,9 @@ void Simulation::update(double dt) {
     // messages on screen (plugin, radio, cab) leave when their time is up, plugin or not
     std::erase_if(messages, [&](const PluginMessage& m) { return m.until < time || m.until > time + 3600.0; });
     updatePlugin(dt);
-    if (onboard) {
+    if (onboard && tracksideHook) {
+        onboard->update(tracksideHook(), *train, dt);
+    } else if (onboard) {
         if (const auto order = pathSections(*train)) { // the signals along its path
             onboard->update(safety::Trackside(route, sections, *order, train->routeHeading()), *train, dt);
         } else { // unsignalled track (siding, loop): no signal restricts it
@@ -691,7 +734,6 @@ void Simulation::grantStretches() {
     if (places.empty()) return;
     std::vector<int> held = heldStretches();
     std::vector<int> load = placeLoad();
-    const std::size_t n = held.size();
     auto bit = directionBit;
     for (TrafficTrain& t : traffic) {
         if (!t.active()) continue;
@@ -1092,6 +1134,23 @@ std::optional<std::vector<safety::PathSection>> Simulation::pathSections(const T
         }
     }
     return out;
+}
+
+bool applyTrainOrder(Simulation& sim, const std::string& key, const TrainOrder& order, u32 localId) {
+    if (key == Simulation::trainKey(localId)) return sim.playerOrder = order, true;
+    for (PlayerTrain& p : sim.players)
+        if (key == Simulation::trainKey(p.id)) return p.order = order, true;
+    for (TrafficTrain& t : sim.traffic)
+        if (key == Simulation::trainKey(t)) return t.order = order, true;
+    return false;
+}
+
+std::string Simulation::kilometrePostOf(const TrainSim& t) const {
+    if (chainageHook) return chainageHook(t).value_or("이정 없음"); // the world runtime: its lines' references
+    const auto lk = t.linkAt(t.lead());
+    const u32 ln = lk ? route.network.edges[lk->edge].line : 0;
+    const Chainage& ch = route.chainageOf(ln);
+    return kilometrePostLabel(route.lineName(ln), ch.origin, ch.km(lk ? lk->s(t.lead()) : t.routePosition(t.lead())));
 }
 
 std::optional<Simulation::SignalAhead> Simulation::signalAhead() const {

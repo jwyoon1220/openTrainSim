@@ -8,7 +8,9 @@
 //   { "format": "ots-save", "formatVersion": 1, "infraHash": "…16 hex…",
 //     "world": { "packages": [ { "id", "version" } ], "select": { … }, "scenarios": [ … ] },
 //     "trains": [ { "name", "edge": "<edge address>", "offset": m, "dir": "forward" } ],
-//     "switches": { "<switch address>": state }, "routes": [ "<route address>" ] }
+//     "switches": { "<switch address>": state }, "routes": [ "<route address>" ],
+//     "time": s, "finished": [ "<AI train name>" ] }   (the last two: the game's, optional;
+//   a train may also carry "speed" m/s along its dir and "heading" ±1, the cab it is driven from)
 //
 // Loading: the same infraHash resolves directly. Otherwise each key is looked up in the new
 // world through the packages' migrations.json; any key left unresolved, or an offset off its
@@ -32,6 +34,8 @@ struct SavedTrain {
     Address edge;
     double offset = 0.0;
     Direction dir = Direction::Forward;
+    double speed = 0.0; // m/s along `dir` (optional in the file)
+    int heading = 1;    // the cab driven from: 1 the end facing `dir`, −1 the other (optional)
 };
 
 struct SaveData {
@@ -42,6 +46,10 @@ struct SaveData {
     std::vector<SavedTrain> trains;
     std::map<Address, u8> switches;
     std::vector<Address> routes;
+    // the game's (optional): the clock (seconds since midnight) and the AI trains that have
+    // finished their runs
+    std::optional<double> time;
+    std::vector<std::string> finished;
 };
 
 [[nodiscard]] std::string writeSave(const SaveData& s);

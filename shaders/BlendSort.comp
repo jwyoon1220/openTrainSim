@@ -1,0 +1,43 @@
+#version 460
+// Translucent draws of the GPU scene back to front (src/render/GPUScene.hpp): one workgroup sorts
+// the blend bucket's (distance, index) keys with a bitonic sort in shared memory (equal distances
+// keep the order Cull.comp appended them in) and writes the sorted indirect commands.
+#include "phx/Bindless.glsl"
+
+struct DrawCmd { uint indexCount; uint instanceCount; uint firstIndex; int vertexOffset; uint firstInstance; };
+layout(buffer_reference, scalar) buffer CountRef { uint c[]; };
+layout(buffer_reference, scalar) buffer DrawCmdRef { DrawCmd c[]; };
+layout(buffer_reference, scalar) readonly buffer KeyRef { uvec2 k[]; };
+layout(push_constant, scalar) uniform Push {
+    uint64_t counts, cmds, keys;
+    uint bucketCapacity, blendCapacity, blendBucket, sortedBucket;
+} pc;
+
+const uint N = 4096u;
+layout(local_size_x = 1024) in;
+shared uvec2 s[N];
+
+// a before b: farther first, then the earlier appended
+bool before(uvec2 a, uvec2 b) { return a.x > b.x || (a.x == b.x && a.y < b.y); }
+
+void main() {
+    uint n = min(CountRef(pc.counts).c[pc.blendBucket], min(pc.blendCapacity, N));
+    for (uint i = gl_LocalInvocationID.x; i < N; i += 1024u) s[i] = i < n ? KeyRef(pc.keys).k[i] : uvec2(0u, 0xFFFFFFFFu);
+    barrier();
+    for (uint size = 2u; size <= N; size <<= 1u) {
+        for (uint stride = size >> 1u; stride > 0u; stride >>= 1u) {
+            for (uint i = gl_LocalInvocationID.x; i < N; i += 1024u) {
+                uint j = i ^ stride;
+                if (j > i) {
+                    bool asc = (i & size) == 0u;
+                    uvec2 a = s[i], b = s[j];
+                    if (before(b, a) == asc) { s[i] = b; s[j] = a; }
+                }
+            }
+            barrier();
+        }
+    }
+    for (uint i = gl_LocalInvocationID.x; i < n; i += 1024u)
+        DrawCmdRef(pc.cmds).c[pc.sortedBucket * pc.bucketCapacity + i] = DrawCmdRef(pc.cmds).c[pc.blendBucket * pc.bucketCapacity + s[i].y];
+    if (gl_LocalInvocationID.x == 0u) CountRef(pc.counts).c[pc.sortedBucket] = n;
+}

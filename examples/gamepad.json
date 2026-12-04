@@ -1,0 +1,27 @@
+// 게임패드 매핑 예시 (docs/architecture.md "입력"). <사용자 데이터>/gamepad.json에 두거나
+// 설정 파일 [input] gamepad = <파일>로 지정합니다. 적지 않은 입력은 기본값을 씁니다.
+// 입력 이름은 Xbox 배치(GLFW 표준 매핑), 명령 이름은 openBVE controls.cfg와 같습니다.
+{
+    "deadZone": 0.2,     // 스틱 데드존
+    "lookSpeed": 2.5,    // 오른쪽 스틱 최대 회전 속도 (rad/s)
+    "repeat": 0.25,      // 누르고 있으면 반복하는 간격 (초)
+    "buttons": {
+        "rightTrigger": { "command": "POWER_INCREASE", "repeat": true },
+        "rightBumper":  { "command": "POWER_DECREASE", "repeat": true },
+        "leftTrigger":  { "command": "BRAKE_INCREASE", "repeat": true },
+        "leftBumper":   { "command": "BRAKE_DECREASE", "repeat": true },
+        "a": "HORN_PRIMARY",
+        "b": "BRAKE_EMERGENCY",
+        "x": "DOORS_LEFT",
+        "y": "DOORS_RIGHT",
+        "dpadUp": "REVERSER_FORWARD",
+        "dpadDown": "REVERSER_BACKWARD",
+        "dpadLeft": "SECURITY_S",
+        "dpadRight": "SECURITY_A1",
+        "back": "CAMERA_EXTERIOR",
+        "start": "MISC_PAUSE",
+        "leftThumb": "CAMERA_INTERIOR",
+        "rightThumb": "CAMERA_RESET",
+        "guide": null
+    }
+}

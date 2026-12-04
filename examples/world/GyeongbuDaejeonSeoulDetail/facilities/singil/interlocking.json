@@ -1,0 +1,32 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "routes": [
+    { "id": "r1", "entry": "home1", "exit": "start10", "path": ["e1"] },
+    { "id": "r2", "entry": "home2", "exit": "shunt12", "path": ["e4", "e22", "e23", "e6"] },
+    { "id": "r3", "entry": "home2", "path": ["e4", "e22", "e23", "e24"] },
+    { "id": "r4", "entry": "home3", "exit": "start9", "path": ["e13"] },
+    { "id": "r5", "entry": "home4", "exit": "start8", "path": ["e15", "e16"] },
+    { "id": "r6", "entry": "home5", "exit": "start11", "path": ["e19", "e20", "e10", "e2", "e7", "e18"] },
+    { "id": "r7", "entry": "home5", "path": ["e19", "e20", "e10", "e2", "e1"] },
+    { "id": "r8", "entry": "home5", "path": ["e19", "e20", "e21", "e5"] },
+    { "id": "r9", "entry": "home6", "exit": "shunt13", "path": ["e26", "e6"] },
+    { "id": "r10", "entry": "home6", "path": ["e26", "e25"] },
+    { "id": "r11", "entry": "home7", "exit": "start8", "path": ["e28", "e29", "e9", "e14", "e8", "e16"] },
+    { "id": "r12", "entry": "home7", "path": ["e28", "e29", "e9", "e14", "e13"] },
+    { "id": "r13", "entry": "home7", "exit": "start11", "path": ["e28", "e29", "e17", "e18"] },
+    { "id": "r14", "entry": "start8", "path": ["e16"] },
+    { "id": "r15", "entry": "start9", "path": ["e13", "e14", "e9", "e29", "e11", "e30"] },
+    { "id": "r16", "entry": "start9", "path": ["e13", "e14", "e9", "e29", "e28"] },
+    { "id": "r17", "entry": "start9", "path": ["e13", "e14", "e27"] },
+    { "id": "r18", "entry": "start10", "exit": "shunt12", "path": ["e1", "e2", "e10", "e20", "e12", "e23", "e6"] },
+    { "id": "r19", "entry": "start10", "path": ["e1", "e2", "e10", "e20", "e12", "e23", "e24"] },
+    { "id": "r20", "entry": "start10", "path": ["e1", "e2", "e10", "e20", "e19"] },
+    { "id": "r21", "entry": "start10", "path": ["e1", "e2", "e3", "e30"] },
+    { "id": "r22", "entry": "start11", "path": ["e18"] },
+    { "id": "r23", "entry": "shunt12", "path": ["e6", "e26"] },
+    { "id": "r24", "entry": "shunt13", "exit": "start11", "path": ["e6", "e23", "e12", "e20", "e10", "e2", "e7", "e18"] },
+    { "id": "r25", "entry": "shunt13", "path": ["e6", "e23", "e12", "e20", "e10", "e2", "e1"] },
+    { "id": "r26", "entry": "shunt13", "path": ["e6", "e23", "e12", "e20", "e21", "e5"] },
+    { "id": "r27", "entry": "shunt13", "path": ["e6", "e23", "e22", "e4"] }
+  ]
+}

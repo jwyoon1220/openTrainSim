@@ -42,6 +42,7 @@
   "name": "예제 세계 alpha → bravo",
   "from": "zz.example.station.alpha:edge.e1@10",     // edge 주소@m, 거꾸로 달리면 끝에 :backward
   "to": "zz.example.station.bravo:edge.e6@90",
+  "via": ["zz.example.station.charlie"],              // 서는 시설(선택, 순서대로): 그 승강장 선로 하나를 지남
   "train": "../trains/test-emu",                      // 이 파일 기준
   "startTime": "08:00",
   "utcOffset": 0,                                     // 시계의 시간대(시): 하늘의 해·별 위치
@@ -54,7 +55,7 @@
 
 **처리 순서:**
 1. 세계를 컴파일합니다. 사용자 캐시 디렉터리(`~/.cache/openTrainSim/world`, Windows `%LOCALAPPDATA%\openTrainSim\cache\world`)의 `.otscache`를 씁니다.
-2. `from`에서 `to`까지 경로를 찾습니다(`PathFinder`, §7.4 호환성). 운전실 하나로 달리므로 역전하는 경로는 쓰지 않습니다. `vehicle.signalling`을 빼면 세계에 있는 신호 체계를 모두 갖춘 것으로 봅니다.
+2. `from`에서 `to`까지 경로를 찾습니다(`PathFinder`, §7.4 호환성). 운전실 하나로 달리므로 역전하는 경로는 쓰지 않습니다. `via`가 있으면 그 시설마다 승강장 선로(승강장 가운데) 가운데 "거기까지 + 거기서 `to`까지"가 가장 짧은 것을 골라 구간별로 잇습니다. 큰 역은 통과선에 승강장이 없어서, 최단 경로만으로는 서지 않고 지나갑니다(경부선 세계의 천안·평택·수원·영등포). 승강장 선로가 모두 이 방향으로 달릴 수 없는 단방향 선로면 경고하고 서지 않고 지나갑니다(경부선 상행의 천안). `vehicle.signalling`을 빼면 세계에 있는 신호 체계를 모두 갖춘 것으로 봅니다.
 3. 경로를 자체 노선(`docs/route-format.md`)으로 옮깁니다.
    - 평면: edge의 직선·원곡선·clothoid가 그대로 `curves`가 됩니다(clothoid는 그 길이의 `transition`). 거꾸로 지나는 edge는 곡선 방향을 뒤집습니다.
    - 종단: 구배는 `grades`, 종곡선은 그 길이와 구배차로 `verticalRadius`가 됩니다.
@@ -90,6 +91,38 @@
 - 양개 분기기와 옆 선로끼리 갈라지는 복잡한 구내는 편개·건넘선·시저스로만 옮깁니다.
 - 렌더러는 노선 좌표(rail 0 시작이 원점)로 그립니다. 세계 전체를 ECEF/파티션 ENU로 그리는 일은 파티션 스트리밍과 함께 합니다.
 
+## 세계 모드 (세계 런타임)
+
+세계를 노선으로 옮기지 않고 컴파일된 선로(`RailSnapshot`) 위를 그대로 달립니다. `drive`가 없는 세계 파일이나 `--world-start`를 주면 이 모드입니다.
+
+```
+./build/openTrainSim examples/world/ExampleWorld.world.json --world-start zz.example.station.alpha --train examples/trains/test-emu
+./build/openTrainSim examples/world/Overtake/Overtake.world.json --world-start zz.passing.station.garam --traffic examples/world/Overtake/World.traffic.json
+./build/ots_check --world-traffic examples/world/Overtake/Overtake.world.json examples/trains/test-emu examples/world/Overtake/World.traffic.json 15
+```
+
+- **시작:** 시설 주소(그 시설 첫 승강장의 먼 끝 10 m 앞, edge 방향) 또는 edge 위치 `<시설>:edge.<이름>@<m>[:backward]`. 세계 파일의 `"start"`, `"train"`, `"utcOffset"`도 읽습니다.
+- **열차:** 열차 좌표를 위상 위 링크 사슬로 옮기는 `world::WorldFollower`(`TrainSim`의 `TrackFollower`)가 전철기 상태대로 edge를 따라갑니다. 자세는 edge 선형 → ECEF → 시작점의 ENU(앵커) → 엔진 축이라 지구 곡률이 정확하고, 셰이더 곡률은 쓰지 않습니다. 기울기는 그 자리의 연직 기준입니다.
+- **그리기(파티션 스트리밍):** 파티션은 컴파일된 부분(시설·구간)입니다. 위상·선형은 상주하고, 카메라에서 시야 거리 + 1.5 km 안에 들어온 파티션의 배치(edge 선형을 따라 25 m 조각 선로, 승강장, 신호기)를 만들고 + 3 km 밖으로 나가면 버립니다(`world::WorldScene`). 메시는 다른 노선처럼 메시 캐시가 올리고 내립니다.
+- **전차선:** 전철화된 edge(`electrification`) 위에 심플 커티너리를 그립니다(`world/WorldCatenary`).
+  - 나란한 선로는 전주 위치를 함께 씁니다. 긴 edge부터, 이미 있는 전주의 단면이 25 m 안에서 같은 방향으로 지나는 edge를 그 전주가 지지합니다.
+  - 지지점 사이가 곡선이 허용하는 경간보다 길면 전주를 고르게 더 세웁니다. 경간은 현과 곡선의 엇갈림이 편위 포함 0.3 m 안이 되게 √(2.4 R)이고, 25–60 m(직선 50 m)입니다.
+  - 전주는 자체 노선과 같은 `buildMast`입니다(한 선로: 가동 브래킷, 12 m 안에 셋 이상: 문형). 경간마다 전차선(±0.2 m 편위가 전주마다 번갈음), 처지는 조가선, 5 m마다 드로퍼를 그립니다. 메시는 길이(0.05 m)와 편위로 공유합니다.
+  - 전주는 그 단면을 지나는 다른 모든 선로(전철화 안 된 측선, 비스듬한 건넘선 포함, 옆으로 30 m 안)의 중심에서 2.6 m 떨어지게, 걸리면 그 선로 바깥으로 옮겨 섭니다(`buildMast`의 `obstacles`, `mastPositions`). 대전조차장·신탄진–대전조차장에서 선로 중심 2.5 m 안의 전주가 55개에서 0개가 되었습니다.
+- **캔트:** `geometry.json`의 `cant`대로 선로 조각이 중심선을 축으로 기울고(양수: 왼쪽 레일이 높음), 열차도 따라 기웁니다.
+- **분기기(`world/WorldTurnouts`):** 두 갈래의 선로 조각은 다른 edge처럼 그리고, 분기기마다 부속을 더합니다. 첨단에는 텅레일 둘(전환된 쪽은 기본레일에 붙고 다른 쪽은 0.12 m 벌어짐), 그 옆에 전철기와 동작간·연결간을 둡니다. 두 갈래 중심이 궤간(1.435 m)만큼 벌어지는 곳(크로싱)에는 노스와 크로싱 받침을, 반대편 바깥 레일 안쪽에는 가드레일(플랜지웨이 45 mm, 5 m)을 둡니다. 갈래를 첨단 기준 틀에서 0.5 m마다 찍어 만들고, 분기기마다 메시 하나입니다. 텅레일은 장면을 만들 때의 전환 상태로 그리고, 게임 중에 전환해도 다시 그리지는 않습니다.
+- **HUD 분기기 표시:** 앞 2 km 안의 첫 대향 분기기를 `switch ahead 17 m   normal   w2   [K]`로 보입니다(정위/반위, 분기기 이름, 진로에 쇄정되어 있으면 `locked`). 배향(합류) 분기기는 보이지 않습니다. `K`로 전환합니다.
+- **신호기 모양:** `kind`가 `shunt`인 신호는 왜소형 입환신호기입니다. 백색등 둘이 수평이면 정지, 45°면 진행입니다(등열식). 나머지는 색등식 5등 신호기입니다. 표지(`signs.json`)는 종류별 판을 기둥에 달아 그립니다(절연구간 예고 주황 원판에 검은 사선 둘, 타행 흰 원판에 검은 사선, 절연구간 흰 사각판에 빨간 사선, 역행 흰 원판에 검은 고리와 빨간 "기", 속도제한 흰 판의 숫자, 정지위치 낮은 빨강·흰 판, 차막이). `track`(선번호, 숫자 3자리까지)이 있는 신호기는 등 아래에 검은 바탕 흰 숫자의 선번호표지를 답니다("3번선 출발 진행").
+- **신호:** 폐색(`blocks.json`, 없는 edge는 edge 하나가 폐색)의 점유는 열차 아래 edge 구간입니다. 신호는 전철기 상태대로 앞을 보며 빈 폐색 수로 현시하고(2현시 R/G, 3현시 R/Y/G, 그 밖 R/YY/Y/YG/G), 진로(`interlocking.json`)의 진입 신호는 그 진로가 전철기 상태대로 놓이고 비어 있을 때만 진행입니다. HUD에 다음 신호가 보이고, `K`가 앞의 대향 전철기를 바꿉니다(진로가 쇄정했거나 열차가 그 위에 있으면 거부).
+- **거리표:** HUD에 앞 끝 아래의 이정을 `<노선> <기점> 기점 12k345`로 보입니다. 노선 LRS(`references.json`) 가운데 그 자리를 덮는 첫 기준(직전에 쓴 기준이 아직 덮으면 그것)을 쓰고, 노선과 기점(`lines.json` `references[].origin`)의 이름은 언어 파일에서 옵니다. 단위가 `m`이면 km로 바꿉니다. 덮는 기준이 없으면 `<시설 이름> (이정 없음)`입니다. 선로 옆에는 그 기준의 이정대로 km표(1 km)와 m표(200 m)가 섭니다(이정이 커지는 쪽 왼쪽, 복선은 한 번).
+- **관제:** F7(관제센터 키)로 2D 세계 관제반을 엽니다. 배선도, 진로 설정·해정, 전철기 전환([ctc.md](ctc.md) "세계 관제반").
+- **보안장치:** 내 열차의 ATS·TVM430·ATP와 열차 플러그인이 세계 신호를 받습니다. 지금 전철기 상태대로 열차 앞 10 km(뒤 30 m 포함: 방금 지난 신호)의 신호, edge 속성의 최고 속도(ATP 속도 프로파일·TVM 선로 속도)와 신호 체계(`signalling`: `ats`, `atp`, `tvm430` → 장치 구역)를 매 단계 모읍니다. 차상장치가 받는 현시는 내 열차의 점유를 빼고 계산합니다(지나는 신호가 제 열차 때문에 정지로 바뀌지 않게).
+- **AI 열차:** `traffic.json`의 열차에 `"from"`, `"to"`(시설 주소나 edge 위치)를 적습니다. 경로 탐색 경로를 따라 전철기를 미리 놓고, 제한 속도·신호·앞 열차를 지키고, 지나는 역(경로 위 승강장이 있는 시설)에 서고, `to`에서 끝납니다(`docs/traffic.md` "세계 모드").
+- **멀티플레이:** `drive`가 없는 세계는 `infraHash`로 접속 조건을 맞춥니다. 열차 상태에 세계 위치(edge, offset, 방향, 열차 좌표; 데이터그램 확장 태그 2)를 실어 보내고, 받는 쪽은 그 edge 위치에 원격 열차를 놓습니다(100 ms 보간 지연). 원격 열차는 받는 쪽의 폐색 점유·신호·관제반·웹 관제반에도 나옵니다.
+- **저장:** `Ctrl+S` / `Ctrl+L`, `--load`([게임 저장](#게임-저장-세계-모드)).
+- **지형:** 세계 파일 옆 `<이름>.terrain.json`(또는 `--terrain`)이 있으면 DEM 지형을 선로에 맞춰 만들고 파티션과 함께 스트리밍합니다(`docs/terrain.md` "세계 모드"). 지오이드고는 `geoidHeight`, 없으면 추정합니다.
+- **아직:** 3D 관제센터 건물은 이 모드에서 빠집니다(2D 관제반). 지형은 터널(라이닝·갱문)까지 만듭니다(`docs/terrain.md` "세계 모드").
+
 ## 시나리오
 
 시나리오는 `type: "scenario"` 패키지이고 `scenario.json`에 변경 목록을 둡니다(명세 §12, 스키마 `docs/schema/Scenario.schema.json`). 세계 설정의 `packages`에 패키지를 넣고 `scenarios`에 그 주소를 적으면, 모든 시설·구간을 읽은 뒤 적은 순서로 적용합니다.
@@ -115,7 +148,7 @@
 ```
 facilities/<디렉터리>/facility.json      (구간은 sections/<디렉터리>/section.json)
                       ports.json topology.json geometry.json signals.json blocks.json
-                      interlocking.json platforms.json attributes.json references.json
+                      interlocking.json platforms.json attributes.json references.json signs.json
 connections.json                         패키지 간 포트 연결
 migrations.json                          영속 키 이전 (§13)
 ```
@@ -196,7 +229,8 @@ migrations.json                          영속 키 이전 (§13)
 ### signals.json, platforms.json, blocks.json, interlocking.json
 
 ```jsonc
-{ "signals": [ { "id": "home", "edge": "e6", "offset": 250, "facing": "backward", "kind": "home", "aspects": 3 } ] }
+{ "signals": [ { "id": "home", "edge": "e6", "offset": 250, "facing": "backward", "kind": "home", "aspects": 3 },
+               { "id": "start1", "edge": "e3", "offset": 508, "facing": "forward", "kind": "starting", "aspects": 5, "track": "3" } ] }
 { "platforms": [ { "id": "p1", "edge": "e2", "from": 20, "to": 180, "side": "left" } ] }
 { "blocks": [ { "id": "b3", "edges": ["e3", "e4", "e5"] } ] }
 { "routes": [ { "id": "arr1", "entry": "home", "exit": "shunt", "path": ["e6", "e2"], "switches": { "w1": 0 } } ] }   // exit, switches는 선택
@@ -210,6 +244,18 @@ migrations.json                          영속 키 이전 (§13)
 - **검사:**
   - 오류: 정의되지 않은 참조, 중복 이름, edge 범위를 벗어난 offset, 한 edge가 두 폐색에 속함
   - 경고: 쓰이지 않는 전철기, 진로에 쓰이지 않는 신호기, 폐색에 없는 edge
+
+### signs.json (표지와 절연구간)
+
+```jsonc
+{ "signs": [ { "id": "g1", "edge": "e4", "offset": 10, "facing": "forward", "kind": "neutral_warning" },
+             { "id": "g4", "edge": "e7", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" } ],
+  "neutralSections": [ { "id": "n1", "edge": "e4", "from": 610, "to": 632 } ] }
+```
+
+- `kind`: `neutral_warning`(절연구간 예고), `neutral_off`(타행), `neutral_start`(절연구간), `neutral_on`(역행), `stop`(정지위치), `speed`(속도제한, `text`에 km/h), `buffer`(차막이). 다른 종류는 경고하고 그리지 않습니다. 표지는 `facing` 방향으로 달리는 열차의 왼쪽에 서고, 차막이는 선로 위에 놓입니다.
+- 주소는 `<부분>:sign.<id>`, `<부분>:neutral.<id>`입니다.
+- 절연구간(`from`–`to`)에 열차가 조금이라도 걸려 있으면 역행 전원이 끊깁니다(노치를 넣어도 견인력 0). HUD에 "절연구간: 전원 없음"이 뜹니다. 표지는 보이기만 하고, 속도제한은 `attributes.json`의 `maxSpeedKmh`가 정합니다.
 
 ### references.json (노선 LRS, 명세 §9.2)
 
@@ -241,11 +287,11 @@ migrations.json                          영속 키 이전 (§13)
 
 ## 거시–미시 검증 (C2)
 
-`verifyMacro`가 상세가 있는 시설마다 기준점을 정합니다. 기준점은 자기 선로 위에서 거시 위치에 가장 가까운 점입니다.
+`verifyMacro`가 상세가 있는 시설마다 기준점을 정합니다. 기준점은 자기 선로 위에서 거시 위치에 가장 가까운 점입니다. 역에는 선로가 여럿 나란히 있으므로, 각 edge에서 거시 위치에 가장 가까운 점 가운데 기준점보다 25 m 넘게 멀지 않은 것을 모두 그 시설의 선로로 봅니다(복복선 역).
 
 **연결마다 판정:**
 - `confirmed`
-  - 선로가 다른 시설을 지나지 않고 두 기준점을 잇습니다.
+  - 한 시설의 선로 가운데 하나가 다른 시설을 지나지 않고 다른 시설의 선로 가운데 하나에 닿습니다(다중 출발·다중 목표 최단 경로, 거꾸로 가지 않음).
   - 그 거리가 `lengthM`과 맞습니다(허용 1 m + 두 시설의 정확도 + 2 %).
 - `mismatch`: 길이 다름, 또는 길이 없음. 오류입니다.
 - `unverified`: 한쪽이라도 상세가 없습니다.
@@ -268,6 +314,7 @@ migrations.json                          영속 키 이전 (§13)
   - 위상은 빌더를 거쳐 다시 만들어 한 번 더 검사합니다.
 - **읽기 검사:** 오프셋, 크기, 개수, 인덱스를 모두 확인합니다. 내용 해시(`infraHash`)가 맞지 않거나 컴파일러 버전이 다르면 거부하고 다시 컴파일합니다.
 - **결정성:** 같은 입력은 바이트 단위로 같은 캐시가 됩니다(`--world-selftest`가 검사).
+- **골격·형상 분리(세계 모드, 명세 §6.1):** 세계 모드는 캐시를 `openCacheLazy`로 엽니다. 파일 전체를 한 번 검사(해시, 모든 범위)한 뒤 골격(주소, 위상, 속성, 신호, 승강장, 폐색, 진로, LRS, 부분, edge 시작점·방위)만 남기고, edge 선형의 요소(평면·종단·캔트)는 파일에 둡니다. 한 부분의 edge는 연속이라 그 요소도 구역마다 한 덩어리이고, 처음 필요할 때(`RailSnapshot::alignment`) 그 덩어리만 읽습니다. 동시에 두는 부분은 최대 64개(가장 오래 안 쓴 것부터 버림)입니다. 파일 형식은 그대로(버전 1)입니다. 컴파일 직후 처음 한 번은 전체가 메모리에 있습니다.
 
 | 해시 | 입력 | 쓰임 |
 |---|---|---|
@@ -290,6 +337,14 @@ migrations.json                          영속 키 이전 (§13)
 3. 풀리지 않는 키나 범위를 벗어난 offset이 하나라도 있으면 목록과 함께 로드를 거부합니다.
 
 `unmigratedKeys(이전, 새)`는 마이그레이션 없이 사라진 키를 나열합니다(패키지 갱신 경고).
+
+### 게임 저장 (세계 모드)
+
+세계 모드에서 `Ctrl+S`는 저장, `Ctrl+L`은 마지막 저장 불러오기입니다. 파일은 `<사용자 데이터>/saves/<세계 이름>.save.json`입니다(리눅스 `~/.local/share/openTrainSim`, 윈도우 `%APPDATA%\openTrainSim`). `--load <파일>`로 저장에서 시작합니다.
+
+- 형식은 위의 `ots-save`입니다. 게임이 더 적는 것(모두 선택): 열차마다 `speed`(m/s, `dir` 방향)와 `heading`(운전하는 운전실 ±1), 시계 `time`(자정부터 초), 운행을 마친 AI 열차 이름 `finished`. 내 열차의 이름은 `#player`입니다.
+- 불러오기는 모든 키를 지금 세계에 풀고(바뀐 패키지는 `migrations.json`으로), 하나라도 안 풀리거나 저장의 AI 열차가 이번 운행(`traffic.json`)에 없으면 아무것도 옮기지 않고 거부합니다.
+- 풀리면 모든 진로를 해정하고 저장된 전철기 상태를 놓은 뒤, 내 열차와 AI 열차를 저장된 자리에 둡니다. AI 열차는 그 자리에서 `to`까지 경로를 다시 찾고, 단선 구간 잡기는 달리면서 다시 쌓습니다. 마친 열차는 마친 것으로, 저장된 진로는 다시 설정합니다(그 위에 열차가 있으면 빠짐).
 
 ## 경로 탐색 (C5, 명세 §7.4)
 
@@ -338,5 +393,5 @@ migrations.json                          영속 키 이전 (§13)
 
 ## 아직 하지 않은 것
 
-- **게임 연결:** 게임은 세계의 한 경로와 그 옆 선로를 `Route`로 옮겨 달립니다([세계 달리기](#세계-달리기)). 세계 전체(경로 밖 선로, 여러 열차의 서로 다른 경로)를 달리려면 렌더링·열차 이동을 `RailSnapshot`으로 옮겨야 하며, 파티션 스트리밍과 함께 다룹니다(명세 §15 "연기"). 세계 파일로 접속할 때 `Hello::routeHash`는 이미 `infraHash`와 경로에서 만듭니다.
+- **게임 연결:** 두 가지입니다. `drive` 경로를 노선으로 옮겨 달리기([세계 달리기](#세계-달리기))와 세계를 그대로 달리기([세계 모드](#세계-모드-세계-런타임)). 세계 모드의 남은 일은 위 목록에 있습니다.
 - **시나리오:** `add`(선로 추가), `lines`(노선 소속 변경), `names`(이름 키 변경)는 아직 컴파일하지 않습니다(오류로 알림).

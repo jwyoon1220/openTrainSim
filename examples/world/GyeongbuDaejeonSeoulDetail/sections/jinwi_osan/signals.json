@@ -1,0 +1,13 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signals": [
+    { "id": "s1", "edge": "e1", "offset": 668.27, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s2", "edge": "e2", "offset": 504.2, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s3", "edge": "e5", "offset": 510.1, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s4", "edge": "e7", "offset": 670.68, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s5", "edge": "e9", "offset": 888.57, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s6", "edge": "e10", "offset": 888.23, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s7", "edge": "e11", "offset": 547.9, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s8", "edge": "e12", "offset": 547.83, "facing": "forward", "kind": "block", "aspects": 5 }
+  ]
+}

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <map>
 #include <random>
 #include <unordered_map>
@@ -1487,6 +1488,15 @@ TrackPose poseInBlocks(const std::vector<RouteBlock>& blocks, double blockLength
 TrackPose Route::poseAt(double trackPos) const { return poseInBlocks(blocks, blockLength, trackPos); }
 
 TrackPose RouteBranch::poseAt(double s) const { return poseInBlocks(blocks, blockLength, s); }
+
+std::string kilometrePost(double km) {
+    const long long m = std::llround(std::abs(km) * 1000.0);
+    return std::format("{}{}k{:03}", km < 0.0 && m > 0 ? "-" : "", m / 1000, m % 1000);
+}
+
+std::string kilometrePostLabel(std::string_view line, std::string_view origin, double km) {
+    return origin.empty() ? std::format("{} {}", line, kilometrePost(km)) : std::format("{} {} 기점 {}", line, origin, kilometrePost(km));
+}
 
 std::string Route::lineName(u32 line) const {
     if (line == 0 || line > branches.size()) return "본선";

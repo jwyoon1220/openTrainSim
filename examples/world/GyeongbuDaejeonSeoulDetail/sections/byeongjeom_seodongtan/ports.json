@@ -1,0 +1,13 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "ports": [
+    { "name": "c34_91", "at": "e1.start" },
+    { "name": "c34_127", "at": "e2.end" },
+    { "name": "c33_176", "at": "e3.end" },
+    { "name": "c33_177", "at": "e4.end" },
+    { "name": "c33_223", "at": "e5.start" },
+    { "name": "c33_224", "at": "e6.start" },
+    { "name": "c34_266", "at": "e7.start" },
+    { "name": "c34_269", "at": "e8.end" }
+  ]
+}

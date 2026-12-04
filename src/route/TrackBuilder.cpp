@@ -1,6 +1,7 @@
 #include "route/TrackBuilder.hpp"
 
 #include "bve/Route.hpp"
+#include "route/BallastTexture.hpp"
 #include "route/MeshMaker.hpp"
 
 #include <algorithm>
@@ -74,7 +75,7 @@ std::vector<glm::vec2> railRing(bool detailed) {
 
 constexpr f32 kRailBase = -0.174f, kPad = 0.008f;
 constexpr f32 kSleeperTop = kRailBase - kPad, kSleeperH = 0.20f;
-constexpr f32 kBedTop = kSleeperTop - 0.13f;   // ballast surface in the cribs
+constexpr f32 kBedTop = kSleeperTop - 0.05f;   // ballast surface in the cribs: just under the sleeper tops
 constexpr f32 kRailCentre = 0.0325f;            // gauge face → rail centre line
 constexpr double kRailSpan = 1.5;               // rail centre distance used for cant (m)
 constexpr double kSleeperPitch = 0.6, kSleeperFirst = 0.3;
@@ -180,8 +181,38 @@ private:
         for (; i + 1 != a.end(); ++i, ++j) m_.quad(part, f0.at(i->x, i->y), f1.at(j->x, j->y), f1.at((j + 1)->x, (j + 1)->y), f0.at((i + 1)->x, (i + 1)->y));
     }
 
+    // A quad of the ballast bed, its texture laid by lateral and along-track metres.
+    void sweepBallast(SubMesh& part, const Frame& f0, const Frame& f1, double d0, double d1, std::initializer_list<glm::dvec2> a, std::initializer_list<glm::dvec2> c) {
+        auto i = a.begin(), j = c.begin();
+        const f32 v0 = f32((b_.start + d0) / kBallastTile), v1 = f32((b_.start + d1) / kBallastTile);
+        for (; i + 1 != a.end(); ++i, ++j) {
+            const glm::vec3 p0 = f0.at(i->x, i->y), p1 = f1.at(j->x, j->y), p2 = f1.at((j + 1)->x, (j + 1)->y), p3 = f0.at((i + 1)->x, (i + 1)->y);
+            const glm::vec3 cr = glm::cross(p1 - p0, p3 - p0);
+            if (!(glm::length(cr) > 1e-12f)) continue;
+            const glm::vec3 n = glm::normalize(cr);
+            // u across: the distance along the profile from its first point (slopes keep their scale)
+            auto u = [](std::initializer_list<glm::dvec2> prof, const glm::dvec2* upto) {
+                double s = 0.0;
+                for (auto k = prof.begin(); k != upto; ++k) s += glm::length(*(k + 1) - *k);
+                return f32(s / kBallastTile);
+            };
+            const u32 base = u32(part.vertices.size());
+            part.vertices.push_back({p0, n, {u(a, i), v0}});
+            part.vertices.push_back({p1, n, {u(c, j), v1}});
+            part.vertices.push_back({p2, n, {u(c, j + 1), v1}});
+            part.vertices.push_back({p3, n, {u(a, i + 1), v0}});
+            part.indices.insert(part.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+        }
+    }
+
     void bed() {
-        SubMesh& bedPart = m_.part(rgb(112, 107, 100));
+        // crushed granite (route/BallastTexture): textured, normal-mapped, rough
+        SubMesh& bedPart = m_.part(rgb(255, 255, 255, 254)); // (its own part: no other part is this colour)
+        if (bedPart.material.texture.empty()) {
+            const BallastTextures& t = BallastTextures::ensure();
+            bedPart.material.texture = t.albedo, bedPart.material.normalTexture = t.normal, bedPart.material.ormTexture = t.orm;
+            bedPart.material.wrap = WrapMode::Repeat, bedPart.material.roughness = 0.9f;
+        }
         SubMesh& ground = m_.part(rgb(96, 120, 70));
         for (std::size_t i = 0; i + 1 < samples_.size(); ++i) {
             auto c0 = clusters(samples_[i]), c1 = clusters(samples_[i + 1]);
@@ -194,8 +225,8 @@ private:
             const double sb = kBedTop, ty = toeY_;
             for (std::size_t k = 0; k < c0.size(); ++k) {
                 const double lo0 = c0[k].first, hi0 = c0[k].second, lo1 = c1[k].first, hi1 = c1[k].second;
-                sweep(bedPart, f0, f1, {{lo0 - toe_, ty}, {lo0 - shoulder_, sb}, {hi0 + shoulder_, sb}, {hi0 + toe_, ty}},
-                      {{lo1 - toe_, ty}, {lo1 - shoulder_, sb}, {hi1 + shoulder_, sb}, {hi1 + toe_, ty}});
+                sweepBallast(bedPart, f0, f1, samples_[i], samples_[i + 1], {{lo0 - toe_, ty}, {lo0 - shoulder_, sb}, {hi0 + shoulder_, sb}, {hi0 + toe_, ty}},
+                             {{lo1 - toe_, ty}, {lo1 - shoulder_, sb}, {hi1 + shoulder_, sb}, {hi1 + toe_, ty}});
             }
             if (!b_.ground) continue;
             // ground to the horizon (and between the groups); blocks overlap by 1 m to hide seams
@@ -407,62 +438,76 @@ private:
         }
     }
 
-    // Loose ballast stones on the bed (near detail, no shadow).
+    // Loose ballast stones on the bed (near detail, no shadow): angular chips of crushed granite,
+    // flat-shaded (every face its own normal), packed on the crest between and beside the
+    // sleepers, thinner on the slopes. The textured bed (route/BallastTexture) shows between them.
     void stones() {
-        const std::array<u32, 5> colors{rgb(138, 134, 126), rgb(118, 114, 108), rgb(156, 150, 140), rgb(104, 100, 96), rgb(128, 120, 110)};
-        std::array<SubMesh*, 5> parts{};
+        const std::array<u32, 6> colors{rgb(122, 122, 121), rgb(104, 105, 107), rgb(138, 136, 131), rgb(92, 92, 94), rgb(120, 113, 104), rgb(150, 148, 143)};
+        std::array<SubMesh*, 6> parts{};
         for (std::size_t k = 0; k < parts.size(); ++k) parts[k] = &m_.part(colors[k]);
         Rng rng{0x5EEDBA11A57ull ^ std::hash<std::string>{}(b_.key())};
-        const double half = 0.5 * b_.gauge;
-        double area = 0.0;
+        constexpr double kCrest = 90.0, kSlope = 25.0; // stones per m² (over the textured bed)
+        double weightSum = 0.0;
         for (std::size_t i = 0; i + 1 < samples_.size(); ++i)
-            for (const auto& [lo, hi] : clusters(0.5 * (samples_[i] + samples_[i + 1]))) area += (hi - lo + 2.0 * toe_) * (samples_[i + 1] - samples_[i]);
-        const int count = int(area * 60.0);
+            for (const auto& [lo, hi] : clusters(0.5 * (samples_[i] + samples_[i + 1])))
+                weightSum += ((hi - lo + 2.0 * shoulder_) * kCrest + 2.0 * (toe_ - shoulder_) * kSlope) * (samples_[i + 1] - samples_[i]);
+        const int count = int(weightSum);
         for (int n = 0; n < count; ++n) {
             const double d = rng.range(0.0f, f32(b_.length));
             const auto groups = clusters(d);
             if (groups.empty()) continue;
+            // a group, then crest or slope by their stone counts
             double total = 0.0;
-            for (const auto& [a, e] : groups) total += e - a + 2.0 * toe_;
+            for (const auto& [a, e] : groups) total += (e - a + 2.0 * shoulder_) * kCrest + 2.0 * (toe_ - shoulder_) * kSlope;
             double pick = rng.uni() * total, lo = groups.front().first, hi = groups.front().second;
             for (const auto& [a, e] : groups) {
-                if (pick < e - a + 2.0 * toe_) {
+                const double w = (e - a + 2.0 * shoulder_) * kCrest + 2.0 * (toe_ - shoulder_) * kSlope;
+                if (pick < w) {
                     lo = a, hi = e;
                     break;
                 }
-                pick -= e - a + 2.0 * toe_;
+                pick -= w;
             }
-            const double x = rng.range(f32(lo - toe_), f32(hi + toe_));
-            const f32 r = rng.range(0.028f, 0.05f);
+            const double crestW = (hi - lo + 2.0 * shoulder_) * kCrest, slopeW = 2.0 * (toe_ - shoulder_) * kSlope;
+            double x;
+            if (rng.uni() * (crestW + slopeW) < crestW) x = rng.range(f32(lo - shoulder_), f32(hi + shoulder_));
+            else {
+                const double o = rng.range(f32(shoulder_), f32(toe_));
+                x = rng.uni() < 0.5 ? lo - o : hi + o;
+            }
+            const f32 r = rng.range(0.018f, 0.04f);
             double y = kBedTop;
             if (x < lo - shoulder_) y += (toeY_ - kBedTop) * (lo - shoulder_ - x) / (toe_ - shoulder_);
             if (x > hi + shoulder_) y += (toeY_ - kBedTop) * (x - hi - shoulder_) / (toe_ - shoulder_);
-            y += r * rng.range(0.0f, 0.5f);
+            y += r * rng.range(-0.1f, 0.45f);
             // not inside a sleeper
-            if (y + r > kSleeperTop - kSleeperH && x > lo - 1.3 && x < hi + 1.3) {
+            if (x > lo - 1.3 && x < hi + 1.3) {
                 const double ds = std::fmod(b_.start + d - kSleeperFirst + 6000.0, kSleeperPitch);
-                if (std::min(ds, kSleeperPitch - ds) < 0.15) continue;
+                if (std::min(ds, kSleeperPitch - ds) < 0.13 + r) continue;
             }
             const Frame f = frame(d);
             SubMesh& p = *parts[rng.next() % parts.size()];
             const f32 yaw = rng.range(0.0f, 6.2831853f), cy = std::cos(yaw), sy = std::sin(yaw);
+            // an irregular octahedron: six corners pushed about, flattened a little, sharp edges
             glm::vec3 v[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+            const glm::vec3 stretch(rng.range(0.8f, 1.35f), rng.range(0.5f, 0.8f), rng.range(0.8f, 1.35f));
             for (glm::vec3& q : v) {
-                q *= r * rng.range(0.7f, 1.3f);
-                q.y *= 0.6f;
-                q += glm::vec3(rng.range(-0.25f, 0.25f), rng.range(-0.15f, 0.15f), rng.range(-0.25f, 0.25f)) * r;
+                q = q * stretch * r * rng.range(0.75f, 1.2f);
+                q += glm::vec3(rng.range(-0.35f, 0.35f), rng.range(-0.2f, 0.2f), rng.range(-0.35f, 0.35f)) * r;
                 q = f.at(x + q.x * cy - q.z * sy, y + q.y, q.x * sy + q.z * cy);
             }
-            // shared vertices with radial normals: 6 vertices a stone (the bed holds tens of thousands)
-            const glm::vec3 centre = 0.5f * (v[0] + v[1]);
+            // six shared corners (a bed holds tens of thousands of stones: 6 vertices each, not 24),
+            // their normals pushed about so the faces read as broken planes, not a smooth pebble
+            const glm::vec3 centre = (v[0] + v[1] + v[2] + v[3] + v[4] + v[5]) / 6.0f;
             const u32 base = u32(p.vertices.size());
             for (const glm::vec3& q : v) {
-                const glm::vec3 n = q - centre;
-                p.vertices.push_back({q, glm::length(n) > 1e-9f ? glm::normalize(n) : glm::vec3(0, 1, 0), glm::vec2(0.0f)});
+                glm::vec3 nrm = q - centre;
+                nrm = glm::length(nrm) > 1e-9f ? glm::normalize(nrm) : glm::vec3(0, 1, 0);
+                nrm = glm::normalize(nrm + glm::vec3(rng.range(-0.6f, 0.6f), rng.range(0.0f, 0.5f), rng.range(-0.6f, 0.6f)));
+                p.vertices.push_back({q, nrm, glm::vec2(0.0f)});
             }
             for (const u32 t : {0u, 2u, 4u, 4u, 2u, 1u, 1u, 2u, 5u, 5u, 2u, 0u, 4u, 3u, 0u, 1u, 3u, 4u, 5u, 3u, 1u, 0u, 3u, 5u}) p.indices.push_back(base + t);
         }
-        (void)half;
     }
 };
 
@@ -543,7 +588,46 @@ SwitchBlade buildSwitchBlade(const Fitting& f, double gauge, bool curvedBlade, d
 
 // ---------------------------------------------------------------- masts
 
-StaticMesh buildMast(const std::vector<double>& offsets, const Catenary& c, double s) {
+// The tracks standing together are carried together (a mast each side, a portal from three
+// tracks on); groups far apart (the platform tracks of a big station) each get their own. A mast
+// keeps 2.6 m from every track's centre (its own, the others carried, the obstacles): pushed
+// outward (dir −1 left, +1 right) past whatever it would stand on.
+struct MastLayout {
+    std::vector<std::vector<double>> groups;
+    std::vector<double> clear;
+    MastLayout(const std::vector<double>& offsets, const std::vector<double>& obstacles) {
+        std::vector<double> sorted(offsets);
+        std::ranges::sort(sorted);
+        for (const double v : sorted) {
+            if (groups.empty() || v - groups.back().back() > 12.0) groups.push_back({v});
+            else groups.back().push_back(v);
+        }
+        clear = sorted;
+        clear.insert(clear.end(), obstacles.begin(), obstacles.end());
+    }
+    [[nodiscard]] f32 clearOut(f32 x, f32 dir) const {
+        for (int it = 0; it < 8; ++it) {
+            bool moved = false;
+            for (const double o : clear)
+                if (std::abs(f32(o) - x) < 2.6f) x = f32(o) + dir * 3.0f, moved = true;
+            if (!moved) break;
+        }
+        return x;
+    }
+};
+
+std::vector<double> mastPositions(const std::vector<double>& offsets, const std::vector<double>& obstacles) {
+    std::vector<double> out;
+    if (offsets.empty()) return out;
+    const MastLayout lay(offsets, obstacles);
+    for (const auto& g : lay.groups) {
+        out.push_back(lay.clearOut(f32(g.front()) - 3.0f, -1.0f));
+        if (g.size() >= 2) out.push_back(lay.clearOut(f32(g.back()) + 3.0f, 1.0f));
+    }
+    return out;
+}
+
+StaticMesh buildMast(const std::vector<double>& offsets, const Catenary& c, double s, const std::vector<double>& obstacles) {
     MeshMaker m;
     if (offsets.empty()) return m.take();
     const u32 galv = rgb(140, 144, 146), pipe = rgb(165, 168, 170), insul = rgb(120, 70, 45), concrete = rgb(165, 162, 155);
@@ -571,17 +655,11 @@ StaticMesh buildMast(const std::vector<double>& offsets, const Catenary& c, doub
         m.rod(p, onTube, {xw, H + 0.02f, 0.0f}, 0.014f, 6);
         m.rod(m.part(rgb(60, 60, 62)), {xw, H + sys - 0.02f, 0.0f}, {xw, H + sys + 0.06f, 0.0f}, 0.03f, 6); // messenger clamp
     };
-    // the tracks standing together are carried together (a mast each side, a portal from three
-    // tracks on); groups far apart (the platform tracks of a big station) each get their own
-    std::vector<double> sorted(offsets);
-    std::ranges::sort(sorted);
-    std::vector<std::vector<double>> groups;
-    for (const double v : sorted) {
-        if (groups.empty() || v - groups.back().back() > 12.0) groups.push_back({v});
-        else groups.back().push_back(v);
-    }
+    const MastLayout lay(offsets, obstacles);
+    const auto& groups = lay.groups;
+    auto clearOut = [&](f32 x, f32 dir) { return lay.clearOut(x, dir); };
     for (const std::vector<double>& g : groups) {
-        const f32 xl = f32(g.front()) - 3.0f, xr = f32(g.back()) + 3.0f;
+        const f32 xl = clearOut(f32(g.front()) - 3.0f, -1.0f), xr = clearOut(f32(g.back()) + 3.0f, 1.0f);
         if (g.size() >= 3) { // portal: two masts and a beam, a drop tube over every track
             mast(xl), mast(xr);
             m.box({xl, top - 0.55f, -0.15f}, {xr, top - 0.25f, 0.15f}, galv);

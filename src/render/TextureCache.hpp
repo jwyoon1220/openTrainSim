@@ -28,6 +28,11 @@ struct TextureSettings {
     // Keep decoded, mip-mapped, block-compressed results on disk (like a page cache): later
     // runs skip decoding and compression entirely.
     bool diskCache = true;
+    // Mip streaming: a texture first wanted for something far (View or later) is uploaded
+    // without its top `streamSkip` levels (1/16 of the memory for 2); its full chain follows when
+    // something near wants it (prioritize(…, Near)), read again from the disk cache.
+    bool streaming = true;
+    u32 streamSkip = 2;
 };
 
 class TextureCache {
@@ -41,7 +46,13 @@ public:
     // global limit. OpenEXR files are encoded as (value / hdrScale)^(1/4) in RGBA8 so faint
     // stars keep their range; decode with pow(c, 4) * hdrScale.
     TextureId acquireRaw(const std::string& path, u32 maxSize, f32 hdrScale, JobPriority priority = JobPriority::Near);
+    // Data, not colour (normal maps, occlusion / roughness / metallic): sampled as stored.
+    // Colour textures (acquire) are sampled as sRGB, i.e. decoded to linear light.
+    TextureId acquireLinear(const std::string& path, JobPriority priority = JobPriority::View);
     void release(TextureId id);
+    // Asset cooking (openTrainSim --cook): decodes, mip-maps and compresses a colour texture into
+    // the disk cache now (no GPU); true if it is there (or was already).
+    static bool cook(const std::string& path, bool colorKey, u8 r, u8 g, u8 b, const TextureSettings& s);
     // Raises a texture still decoding (or waiting for upload) to `priority`.
     void prioritize(TextureId id, JobPriority priority);
     // Uploads finished decodes (within the upload budget), frees unreferenced textures.
@@ -56,6 +67,9 @@ public:
     // Textures still decoding / waiting for upload at `upTo` or more urgent (a scan).
     [[nodiscard]] std::size_t pendingCount(JobPriority upTo) const;
     [[nodiscard]] std::size_t uncompressedBytes() const { return rawBytes_; }
+    // Streaming: textures resident without their top levels, and full chains read so far.
+    [[nodiscard]] std::size_t partialCount() const { return partialCount_; }
+    [[nodiscard]] std::size_t upgradeCount() const { return upgrades_; }
     // Bumped whenever a texture's state (and so a material's slot / alpha mode) can change.
     [[nodiscard]] u64 version() const { return version_; }
 
@@ -67,6 +81,7 @@ private:
         bool colorKey = false;
         u8 r = 0, g = 0, b = 0;
         u32 rawMaxSize = 0; // acquireRaw: > 0
+        bool linear = false; // acquireLinear: stored values, no sRGB decoding
         f32 hdrScale = 1.0f;
         State state = State::Free;
         u32 refs = 0;
@@ -77,6 +92,8 @@ private:
         u32 generation = 0;
         JobPriority priority = JobPriority::Idle;
         JobTicket job;
+        u32 skipped = 0;        // top mip levels not resident (streaming)
+        bool upgrading = false; // its full chain is being read
     };
     struct Done {
         TextureId id;
@@ -85,7 +102,11 @@ private:
         phx::tex::PreparedTexture tex;
         std::size_t raw;
     };
+    void submitDecode(TextureId id, JobPriority priority);
+    static void dropTopLevels(phx::tex::PreparedTexture& t, u32 levels);
     void destroy(Entry& e);
+    static bool decodeTexture(const std::string& path, bool colorKey, u8 r, u8 g, u8 b, const TextureSettings& s, bool raw, f32 hdrScale,
+                              phx::tex::PreparedTexture& out, std::size_t& rawBytes);
     phx::VulkanContext& ctx_;
     phx::Bindless& bindless_;
     phx::UploadQueue& upload_;
@@ -104,7 +125,7 @@ private:
         std::size_t bytes, raw;
     };
     std::vector<Zombie> zombies_;
-    std::size_t residentBytes_ = 0, residentCount_ = 0, pendingCount_ = 0, rawBytes_ = 0;
+    std::size_t residentBytes_ = 0, residentCount_ = 0, pendingCount_ = 0, rawBytes_ = 0, partialCount_ = 0, upgrades_ = 0;
     u64 version_ = 1;
     struct RawRequest {
         u32 maxSize = 0;
@@ -112,6 +133,7 @@ private:
         std::string key;
     };
     RawRequest pendingRaw_; // set by acquireRaw() around its acquire() call
+    bool pendingLinear_ = false; // set by acquireLinear() around its acquire() call
 };
 
 enum class AlphaMode : u8 { Opaque, AlphaTest, Blend, Additive };
@@ -122,6 +144,8 @@ public:
     // Its texture is decoded at `priority` (raised if already queued lower).
     MaterialId acquire(const Material& m, JobPriority priority = JobPriority::View);
     void release(MaterialId id);
+    // Its textures wanted at `priority` (streaming: Near brings their full mip chains).
+    void prioritize(MaterialId id, JobPriority priority);
     [[nodiscard]] bool ready(MaterialId id) const;
     [[nodiscard]] AlphaMode mode(MaterialId id) const;
     // Writes the GPU table (index = MaterialId); returns the entry count.
@@ -133,7 +157,7 @@ public:
 private:
     struct Entry {
         Material m;
-        TextureId texture = kNone;
+        TextureId texture = kNone, normal = kNone, orm = kNone;
         u32 refs = 0;
     };
     TextureCache& textures_;

@@ -72,7 +72,12 @@ public:
     [[nodiscard]] bool running() const;
     // One frame: driver handles + vehicle state in, safety handles out (panel, messages,
     // sounds ... updated); nullopt when the host is gone.
-    std::optional<PluginHandles> elapse(const PluginVehicle& v);
+    std::optional<PluginHandles> elapse(const PluginVehicle& v) { return requestElapse(v) ? collectElapse() : std::nullopt; }
+    // Pipelined: sends a step's state; collectElapse() reads the answer later (the next step),
+    // so the host process computes while the simulation and the frame go on.
+    bool requestElapse(const PluginVehicle& v);
+    std::optional<PluginHandles> collectElapse();
+    [[nodiscard]] bool elapsePending() const { return pending_; }
     void setReverser(int r), setPower(int p), setBrake(int b);
     void keyDown(int virtualKey), keyUp(int virtualKey);
     void horn(int type);
@@ -92,6 +97,7 @@ public:
     void soundEnded(int handle);
 
 private:
+    bool pending_ = false; // an ELAPSE sent, its answer not read yet
     bool send(std::string_view line);
     std::optional<std::string> readLine(); // nullopt: host gone or hung
     // Platform pipe I/O (sim/Plugin.cpp).

@@ -74,7 +74,17 @@
 
 | D7 | 완료 | 지선(`lines`), 연동 진로 점유 검사, 교행역 수용량(교착 방지), 복선 하행선 운행, 시저스, 시나리오(속성·비활성화·형상), 지오이드 상수, 메소 시뮬레이션. 예제 `examples/world/DoubleTrack` |
 
-남은 것: 파티션 스트리밍과 세계 전체 주행(렌더러·열차 이동을 `RailSnapshot`으로), 시나리오의 추가·노선 소속·이름 키, CTC 표시반을 `Schematic`으로.
+## 트랙 E 세계 런타임 (`docs/world-compile.md` "세계 모드")
+
+| 단계 | 상태 | 내용 |
+|---|---|---|
+| E1 | 완료 | 열차가 컴파일된 선로를 직접 따라감(`TrackFollower`, `WorldFollower`) |
+| E2 | 완료 | 파티션 스트리밍 그리기(`WorldScene`), 세계 모드 진입(`--world-start`) |
+| E3 | 완료 | 세계 신호·폐색·진로 진입 신호, HUD 다음 신호, `K` 전철기 |
+| E4 | 완료 | AI 열차(경로, 단선 교행, 다른 길), `--world-traffic` |
+| E5 | 완료 | 보안장치 지상 정보 완료(세계 신호·edge 최고 속도·신호 체계 구역 → ATS/TVM/ATP·플러그인). 세계 관제반 완료(`WorldControl`, `WorldBoard`: 배선도, 진로 설정·해정·자동 해정, 전철기 쇄정). 웹 관제반(`net/HTTPServer`, `ctc/CTCWeb`, 세계·노선 둘 다). 원격 열차 세계 위치(데이터그램 태그 2). 저장·불러오기(`WorldSave`, Ctrl+S/L, `--load`). 지형(`WorldTerrain`, 터널·라이닝·갱문 포함). 골격·형상 분리 캐시(`openCacheLazy`). |
+
+남은 것(트랙 D): 시나리오의 추가·노선 소속·이름 키.
 
 **연기:** 파티션 스트리밍(+ 세계 전체 주행).
 

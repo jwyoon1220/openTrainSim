@@ -204,6 +204,7 @@ add_library(phx_engine STATIC
     phx/gpu/Swapchain.cpp
     phx/gpu/Textures.cpp
     phx/gpu/Upload.cpp
+    phx/gpu/RenderGraph.cpp
     phx/gpu/VMAImpl.cpp
     phx/gpu/VulkanContext.cpp
     phx/platform/UIInput.cpp

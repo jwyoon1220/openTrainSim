@@ -36,6 +36,15 @@ struct RemoteTrainState {
         double k = 0.0, x = 0.0;
     };
     std::optional<Track> track;
+    // … on a compiled world (the world runtime): the edge position of the front, which way the
+    // sender's train coordinate x grows there, and x. None: not in world mode.
+    struct World {
+        u32 edge = 0;
+        double offset = 0.0;
+        bool backward = false;
+        double x = 0.0;
+    };
+    std::optional<World> world;
 };
 
 // Another player's train. Its physics run on its owner's machine; here it is placed from the
@@ -48,6 +57,7 @@ struct PlayerTrain {
     std::vector<StationProgress> stations;
     std::deque<RemoteTrainState> states; // ascending tick
     bool present = false;                // first state received
+    TrainOrder order;                    // the dispatcher's, as last given (shown on the CTC)
 };
 
 // Dispatcher order for one signal section (human or automatic dispatcher). None leaves the
@@ -108,6 +118,7 @@ public:
     // The local train on the track (default) or not there at all (checks of AI traffic alone):
     // absent, it neither moves nor counts for signals, separation or the stretches.
     void setPlayerPresent(bool present) { playerPresent_ = present; }
+    [[nodiscard]] bool playerOnTrack() const { return playerPresent_; }
 
     // Switches (route.network.switches): thrown by the driver (next one ahead), the dispatcher
     // or the network. Refused (false) while a train stands on the switch.
@@ -200,6 +211,34 @@ public:
     [[nodiscard]] std::optional<SignalAhead> signalAhead() const; // next section start
     // The world runtime's signalling instead of the route's sections (world/WorldSignals).
     std::function<std::optional<SignalAhead>()> signalAheadHook;
+    // The world runtime's next facing switch (the HUD's "switch ahead": route.network is empty there).
+    struct SwitchInfo {
+        double distance = 0.0;
+        bool reverse = false;
+        std::string name;
+        bool locked = false;
+    };
+    std::function<std::optional<SwitchInfo>()> switchInfoHook;
+    // … and the kilometre post under a train's leading end (kilometrePostLabel; none: no line
+    // reference covers it).
+    std::function<std::optional<std::string>(const TrainSim&)> chainageHook;
+    // The kilometre post under a train's leading end, as the HUD and the CTC show it.
+    [[nodiscard]] std::string kilometrePostOf(const TrainSim& t) const;
+    // The dispatcher's order to the local driven train (shown on its HUD).
+    TrainOrder playerOrder;
+    // A train's key for orders: "p<id>" for a driven one (the local train: `localId`, 0 offline),
+    // "ai:<name>" for an AI train.
+    [[nodiscard]] static std::string trainKey(const TrafficTrain& t) { return "ai:" + t.name(); }
+    [[nodiscard]] static std::string trainKey(u32 player) { return "p" + std::to_string(player); }
+    // What the CTC calls the local driven train (its train number when the game knows one).
+    std::string playerName = "운전 열차";
+    // … and what the player's train protection receivers see (signals, line speeds and equipment
+    // zones along its way), called each step before the devices update and for a plugin's signal
+    // list. The Trackside refers to the hook's own lists: use it before calling the hook again.
+    std::function<safety::Trackside()> tracksideHook;
+    // … and where another player's train goes on it (updateRemotes): `at` the received state
+    // to anchor at (its tick changes when a newer one is nearer), `x` the front between the two.
+    std::function<void(PlayerTrain&, const RemoteTrainState& at, double x)> remoteWorldHook;
     // The blocks along a train's path (docs/railway-world-architecture-spec.md A4), in travel
     // order: its signalled track's from the start up to where the path, as the switches are set,
     // leaves it for another signalled track (a crossover set reverse); then the block of that
@@ -272,5 +311,9 @@ public:
 private:
     const Simulation& sim_;
 };
+
+// Applies the dispatcher's order to the train `key` names (Simulation::trainKey); `localId` is
+// the local driven train's player id (0 offline). False: no such train here.
+bool applyTrainOrder(Simulation& sim, const std::string& key, const TrainOrder& order, u32 localId);
 
 } // namespace ots

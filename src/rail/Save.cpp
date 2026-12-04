@@ -3,6 +3,7 @@
 #include "rail/Cache.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <format>
 #include <set>
@@ -50,15 +51,25 @@ std::string writeSave(const SaveData& s) {
     o += "]\n  },\n  \"trains\": [";
     for (std::size_t i = 0; i < s.trains.size(); ++i) {
         const SavedTrain& t = s.trains[i];
-        o += std::format("{}\n    {{ \"name\": {}, \"edge\": {}, \"offset\": {}, \"dir\": \"{}\" }}", i ? "," : "", quote(t.name), quote(t.edge.str()), num(t.offset),
+        o += std::format("{}\n    {{ \"name\": {}, \"edge\": {}, \"offset\": {}, \"dir\": \"{}\"", i ? "," : "", quote(t.name), quote(t.edge.str()), num(t.offset),
                          t.dir == Direction::Forward ? "forward" : "backward");
+        if (t.speed != 0.0) o += std::format(", \"speed\": {}", num(t.speed));
+        if (t.heading != 1) o += std::format(", \"heading\": {}", t.heading);
+        o += " }";
     }
     o += "\n  ],\n  \"switches\": {";
     first = true;
     for (const auto& [a, st] : s.switches) o += std::format("{}\n    {}: {}", first ? "" : ",", quote(a.str()), st), first = false;
     o += "\n  },\n  \"routes\": [";
     for (std::size_t i = 0; i < s.routes.size(); ++i) o += std::format("{}{}", i ? ", " : "", quote(s.routes[i].str()));
-    return o + "]\n}\n";
+    o += "]";
+    if (s.time) o += std::format(",\n  \"time\": {}", num(*s.time));
+    if (!s.finished.empty()) {
+        o += ",\n  \"finished\": [";
+        for (std::size_t i = 0; i < s.finished.size(); ++i) o += std::format("{}{}", i ? ", " : "", quote(s.finished[i]));
+        o += "]";
+    }
+    return o + "\n}\n";
 }
 
 Expected<SaveData> readSave(std::string_view text) {
@@ -93,7 +104,9 @@ Expected<SaveData> readSave(std::string_view text) {
         if (!e) return Unexpected("save: " + e.error());
         const std::string d = t.str("dir", "forward");
         if (d != "forward" && d != "backward") return Unexpected(std::format("save: train dir '{}'", d));
-        s.trains.push_back({t.str("name"), *e, t.num("offset", 0.0), d == "forward" ? Direction::Forward : Direction::Backward});
+        const double speed = t.num("speed", 0.0), heading = t.num("heading", 1.0);
+        if (!std::isfinite(speed) || (heading != 1.0 && heading != -1.0)) return Unexpected(std::format("save: train {} speed / heading", t.str("name")));
+        s.trains.push_back({t.str("name"), *e, t.num("offset", 0.0), d == "forward" ? Direction::Forward : Direction::Backward, speed, int(heading)});
     }
     for (const auto& [k, v] : (*j)["switches"].members()) {
         auto a = content::parseAddress(k);
@@ -105,6 +118,12 @@ Expected<SaveData> readSave(std::string_view text) {
         if (!a) return Unexpected("save: " + a.error());
         s.routes.push_back(*a);
     }
+    if ((*j)["time"].isNumber()) {
+        const double t = (*j)["time"].number();
+        if (!std::isfinite(t) || t < 0.0 || t >= 86400.0 * 7) return Unexpected(std::string("save: time"));
+        s.time = t;
+    }
+    for (const JSON& n : (*j)["finished"].items()) s.finished.push_back(n.string());
     return s;
 }
 

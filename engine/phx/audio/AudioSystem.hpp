@@ -7,12 +7,19 @@
 // with the radius halved for sounds outside the frame the listener is inside of. Only the
 // loudest `voices` sounds get a real OpenAL source; the rest keep playing virtually (their play
 // cursor advances) and come back seamlessly when they become audible.
+//
+// Acoustics (OpenAL Soft EFX, when the device has it): every voice sends to one reverb whose
+// character follows setEnvironment() (open air, tunnel, station, cutting, crossfaded); sounds
+// outside the frame the listener is inside of are low-passed (a closed cab), the inside frame's
+// own sounds send little to the outside reverb; and a moving source is pitched by its Doppler
+// shift (from how fast its distance changes).
 
 #include <glm/glm.hpp>
 
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -34,6 +41,9 @@ struct AudioFrame {
     glm::dvec3 X{1, 0, 0}, Y{0, 1, 0}, Z{0, 0, 1}; // right, up, forward
 };
 
+// The space around the listener (the reverb).
+enum class AcousticSpace : int { Open, Tunnel, Station, Cutting, Count };
+
 struct AudioListener {
     glm::dvec3 position{0.0};
     glm::dvec3 right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, 1};
@@ -42,7 +52,7 @@ struct AudioListener {
 
 class AudioSystem {
 public:
-    AudioSystem() = default;
+    AudioSystem();
     ~AudioSystem();
     AudioSystem(const AudioSystem&) = delete;
     AudioSystem& operator=(const AudioSystem&) = delete;
@@ -74,7 +84,14 @@ public:
     // Once per frame. `frames` resolves frame anchors.
     void update(double dt, const AudioListener& listener, std::span<const AudioFrame> frames);
 
+    // The reverb crossfades to `space` over about a second.
+    void setEnvironment(AcousticSpace space);
+    [[nodiscard]] AcousticSpace environment() const { return space_; }
+    [[nodiscard]] bool hasEffects() const { return efx_ != nullptr; }
+
     float masterVolume = 1.0f;
+    float doppler = 1.0f;       // 0: no Doppler shift
+    float cabMuffle = 0.3f;     // high-frequency gain of outside sounds heard in a closed cab (1: none)
     bool muted = false;
     [[nodiscard]] int activeSounds() const { return int(sounds_.size() + streams_.size()); }
     [[nodiscard]] int audibleVoices() const { return audible_; }
@@ -93,6 +110,7 @@ private:
         double cursor = 0.0; // seconds into the buffer (virtual playback)
         int voice = -1;      // index into voices_, -1 = virtual
         double gain = 0.0;   // this frame
+        double distance = -1.0, shift = 1.0; // Doppler: last distance (-1: none), pitch factor
     };
     struct Stream {
         SoundId id = 0;
@@ -104,7 +122,14 @@ private:
         std::vector<unsigned> buffers; // queued round-robin
         std::vector<int16_t> scratch;  // one buffer of samples
         StreamFill fill;
+        double distance = -1.0, shift = 1.0;
     };
+    struct Efx;
+    void initEffects();
+    void updateEffects(double dt);
+    // A source's filters for this frame: in the listener's frame or outside it.
+    void route(unsigned source, bool insideListenerFrame, bool listenerInside);
+    double dopplerShift(double& lastDistance, double& shift, double distance, double dt) const;
     Sound* find(SoundId s);
     [[nodiscard]] const Sound* find(SoundId s) const;
     Stream* findStream(SoundId s);
@@ -121,6 +146,8 @@ private:
     std::vector<Stream> streams_;
     SoundId nextId_ = 1;
     int audible_ = 0;
+    std::unique_ptr<Efx> efx_;
+    AcousticSpace space_ = AcousticSpace::Open;
 };
 
 } // namespace phx

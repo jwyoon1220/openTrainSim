@@ -83,6 +83,7 @@ struct PartBuild {
         Direction facing = Direction::Forward;
         std::string kind;
         u8 aspects = 2;
+        std::string track;
         bool used = false;
     };
     std::vector<Signal> signals;
@@ -94,6 +95,20 @@ struct PartBuild {
         i8 side = 0;
     };
     std::vector<Platform> platforms;
+    struct Sign {
+        std::string name;
+        u32 edge = 0;
+        double offset = 0.0;
+        Direction facing = Direction::Forward;
+        std::string kind, text;
+    };
+    std::vector<Sign> signs;
+    struct Neutral {
+        std::string name;
+        u32 edge = 0;
+        double from = 0.0, to = 0.0;
+    };
+    std::vector<Neutral> neutrals;
     struct Block {
         std::string name;
         std::vector<u32> edges;
@@ -606,6 +621,9 @@ void Compiler::readObjects(PartBuild& p) {
             x.facing = f == "backward" ? Direction::Backward : Direction::Forward;
             x.kind = s.str("kind", "block");
             x.aspects = u8(std::clamp(int(s.num("aspects", 2)), 2, 9));
+            x.track = s.str("track", "");
+            if (x.track.size() > 3 || !std::ranges::all_of(x.track, [](char ch) { return ch >= '0' && ch <= '9'; }))
+                error(std::format("{}: {}: track '{}' (up to 3 digits)", where, x.name, x.track)), x.track.clear();
             if (!offsetOk(x.edge, x.offset, x.name)) continue;
             p.signalIdx[x.name] = u32(p.signals.size());
             p.signals.push_back(std::move(x));
@@ -628,6 +646,39 @@ void Compiler::readObjects(PartBuild& p) {
             if (side != "left" && side != "right" && side != "both") error(std::format("{}: {}: side '{}' (left, right or both)", where, x.name, side));
             if (x.from >= x.to) error(std::format("{}: {}: from {:.3f} is not before to {:.3f}", where, x.name, x.from, x.to));
             if (offsetOk(x.edge, x.from, x.name) && offsetOk(x.edge, x.to, x.name)) p.platforms.push_back(std::move(x));
+        }
+    }
+    if (const auto j = component(p, "signs", where)) {
+        std::set<std::string> seen;
+        static const std::set<std::string, std::less<>> kinds{"neutral_warning", "neutral_off", "neutral_start", "neutral_on", "stop", "speed", "buffer"};
+        for (const JSON& s : (*j)["signs"].items()) {
+            PartBuild::Sign x;
+            x.name = s.str("id");
+            if (!content::isIdentifier(x.name, true) || !seen.insert(x.name).second) {
+                error(std::format("{}: sign id '{}' is not a name or is used twice", where, x.name));
+                continue;
+            }
+            const auto e = localEdge(p, s["edge"], where, x.name);
+            if (!e) continue;
+            x.edge = *e, x.offset = s.num("offset", 0.0), x.kind = s.str("kind"), x.text = s.str("text", "");
+            const std::string f = s.str("facing", "forward");
+            if (f != "forward" && f != "backward") error(std::format("{}: {}: facing '{}' (forward or backward)", where, x.name, f));
+            x.facing = f == "backward" ? Direction::Backward : Direction::Forward;
+            if (!kinds.contains(x.kind)) warn(std::format("{}: {}: sign kind '{}' is not drawn", where, x.name, x.kind));
+            if (offsetOk(x.edge, x.offset, x.name)) p.signs.push_back(std::move(x));
+        }
+        for (const JSON& s : (*j)["neutralSections"].items()) {
+            PartBuild::Neutral x;
+            x.name = s.str("id");
+            if (!content::isIdentifier(x.name, true) || !seen.insert(x.name).second) {
+                error(std::format("{}: neutral section id '{}' is not a name or is used twice", where, x.name));
+                continue;
+            }
+            const auto e = localEdge(p, s["edge"], where, x.name);
+            if (!e) continue;
+            x.edge = *e, x.from = s.num("from", 0.0), x.to = s.num("to", 0.0);
+            if (x.from >= x.to) error(std::format("{}: {}: from {:.3f} is not before to {:.3f}", where, x.name, x.from, x.to));
+            if (offsetOk(x.edge, x.from, x.name) && offsetOk(x.edge, x.to, x.name)) p.neutrals.push_back(std::move(x));
         }
     }
     if (const auto j = component(p, "blocks", where)) {
@@ -1116,7 +1167,9 @@ std::optional<RailSnapshot> Compiler::run() {
         for (const PartBuild::Switch& w : p.switches) s.switches.push_back(sub("switch", w.name));
         for (const PartBuild::Port& x : p.ports) s.ports.push_back({sub("port", x.name), Topology::Builder::port(EdgeHandle(p.edgeBase + x.at.edge), x.at.end), {}});
         for (const PartBuild::Signal& x : p.signals)
-            s.signals.push_back({sub("signal", x.name), {EdgeHandle(p.edgeBase + x.edge), x.offset}, x.facing, x.kind, x.aspects});
+            s.signals.push_back({sub("signal", x.name), {EdgeHandle(p.edgeBase + x.edge), x.offset}, x.facing, x.kind, x.aspects, x.track});
+        for (const PartBuild::Sign& x : p.signs) s.signs.push_back({sub("sign", x.name), {EdgeHandle(p.edgeBase + x.edge), x.offset}, x.facing, x.kind, x.text});
+        for (const PartBuild::Neutral& x : p.neutrals) s.neutralSections.push_back({sub("neutral", x.name), EdgeHandle(p.edgeBase + x.edge), x.from, x.to});
         for (const PartBuild::Platform& x : p.platforms) s.platforms.push_back({sub("platform", x.name), EdgeHandle(p.edgeBase + x.edge), x.from, x.to, x.side, pi});
         for (const PartBuild::Block& x : p.blocks) {
             BlockDef d{sub("block", x.name), {}};

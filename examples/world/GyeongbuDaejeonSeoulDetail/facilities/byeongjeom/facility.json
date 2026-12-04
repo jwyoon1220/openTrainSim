@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.station.byeongjeom",
+  "uuid": "48c08aee-948b-459b-953f-e5651582eb08",
+  "frame": { "origin": [37.206834, 127.0331291, 47.25] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic", "platforms": "approximate" },
+  "verification": "unverified",
+  "existence": "existing"
+}

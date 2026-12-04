@@ -1,6 +1,7 @@
 #include "terrain/Terrain.hpp"
 
 #include "phx/core/Log.hpp"
+#include "terrain/Buildings.hpp"
 #include "terrain/Geo.hpp"
 #include "terrain/Mesh.hpp"
 #include "terrain/Model.hpp"
@@ -14,6 +15,7 @@
 #include <limits>
 #include <cmath>
 #include <format>
+#include <map>
 #include <set>
 
 namespace ots {
@@ -182,6 +184,62 @@ void addTunnels(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& model
     }
 }
 
+// OSM buildings on the ground, merged per 200 m plan cell (one object each, built on the loader
+// threads: the ground under every footprint is read there).
+void addBuildings(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& model, const TerrainSettings& s, const std::string& tag, TerrainStats& stats) {
+    auto list = loadBuildings(s.buildings);
+    if (!list) {
+        phx::log::warn("Buildings {}: {}", pathString(s.buildings), list.error());
+        return;
+    }
+    const auto tex = std::make_shared<const BuildingTextures>(BuildingTextures::ensure());
+    const TrackIndex& track = model->track();
+    const GeoMapping& geo = model->geo();
+    constexpr double kCell = 200.0;
+    std::map<std::pair<i64, i64>, std::vector<PlacedBuilding>> cells;
+    u32 seed = 0;
+    for (const Building& b : *list) {
+        LatLon c{};
+        for (const LatLon& p : b.ring) c.lat += p.lat / double(b.ring.size()), c.lon += p.lon / double(b.ring.size());
+        const auto hit = track.nearest(geo.toWorld(c), model->reach());
+        if (!hit) continue;
+        PlacedBuilding pb;
+        for (const LatLon& p : b.ring) pb.ring.push_back(geo.toWorld(p, hit->trackPos));
+        glm::dvec2 centre(0.0);
+        for (const glm::dvec2& p : pb.ring) centre += p / double(pb.ring.size());
+        double radius = 0.0, area = 0.0;
+        for (std::size_t i = 0; i < pb.ring.size(); ++i) {
+            const glm::dvec2 a = pb.ring[i], d = pb.ring[(i + 1) % pb.ring.size()];
+            radius = std::max(radius, glm::length(a - centre));
+            area += a.x * d.y - d.x * a.y;
+        }
+        const auto at = track.nearest(centre, model->reach());
+        if (!at || std::abs(at->lateral) - radius < s.buildingClearance) continue; // over or beside the track
+        if (area > 0.0) std::ranges::reverse(pb.ring);                         // clockwise from above
+        pb.height = b.height, pb.kind = b.kind, pb.seed = seed++ * 2654435761u >> 7;
+        cells[{i64(std::floor(centre.x / kCell)), i64(std::floor(centre.y / kCell))}].push_back(std::move(pb));
+        ++stats.buildings;
+    }
+    for (auto& [key, list] : cells) {
+        const glm::dvec2 centre((double(key.first) + 0.5) * kCell, (double(key.second) + 0.5) * kCell);
+        const auto hit = track.nearest(centre, model->reach() + kCell);
+        if (!hit) continue;
+        const glm::dvec3 origin(centre.x, hit->railY, centre.y);
+        auto shared = std::make_shared<std::vector<PlacedBuilding>>(std::move(list));
+        const ObjectId id = procedural(lib, std::format("buildings/{}/{}_{}", tag, key.first, key.second), [model, tex, shared, origin] {
+            std::vector<PlacedBuilding> placed = *shared;
+            for (PlacedBuilding& b : placed) { // on the lowest ground under it (a little into it)
+                double base = 1e9;
+                for (const glm::dvec2& p : b.ring) base = std::min(base, model->ground(p).y);
+                b.base = base - 0.3;
+            }
+            return buildBuildings(placed, origin, *tex);
+        });
+        out.add(id, origin, hit->trackPos);
+        ++stats.buildingCells;
+    }
+}
+
 } // namespace
 
 std::filesystem::path findTerrainFile(const std::filesystem::path& routeFile) {
@@ -232,6 +290,8 @@ Expected<TerrainSettings> loadTerrainSettings(const std::filesystem::path& file,
         if (!z) return Unexpected(std::format("zones[{}]: {}", i, z.error()));
         out.zones.push_back(*z);
     }
+    if (j["buildings"].isString()) out.buildings = combinePath(file.parent_path(), j["buildings"].string());
+    out.buildingClearance = j.num("buildingClearance", out.buildingClearance);
     const JSON& m = j["mesh"];
     out.nearSpacing = std::clamp(m.num("nearSpacing", out.nearSpacing), 1.0, 64.0);
     out.midSpacing = std::clamp(m.num("midSpacing", out.midSpacing), out.nearSpacing, 128.0);
@@ -269,6 +329,7 @@ Expected<TerrainStats> buildTerrain(Route& route, ObjectLibrary& lib, const Terr
     const std::string tag = std::format("{:x}", std::hash<std::string>{}(pathString(route.file)));
     stats.tiles = addTiles(lib, placements, model, textures, tag);
     addTunnels(lib, placements, model, textures, tag);
+    if (!settings.buildings.empty()) addBuildings(lib, placements, model, settings, tag, stats);
     std::move(placements).commit();
     return stats;
 }

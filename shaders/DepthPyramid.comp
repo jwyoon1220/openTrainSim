@@ -1,0 +1,26 @@
+#version 460
+// Hierarchical depth (src/render/HiZ.hpp) for occlusion culling: each texel the farthest depth
+// (reverse-Z: the smallest value) of the 2×2 below it. Level 0 from the scene's depth (any size:
+// the footprint is covered, odd edges included).
+#include "phx/Bindless.glsl"
+layout(push_constant, scalar) uniform Push {
+    uint source;     // level 0: the depth's sampled slot; else the level above's storage slot
+    uint target;     // storage slot (r32f) of this level
+    uvec2 srcSize, dstSize;
+    uint fromDepth;
+} pc;
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= pc.dstSize.x || p.y >= pc.dstSize.y) return;
+    // the source texels this one covers (scaled: level 0 need not be a power of two of the depth)
+    uvec2 a = p * pc.srcSize / pc.dstSize, b = max(a + 1u, ((p + 1u) * pc.srcSize + pc.dstSize - 1u) / pc.dstSize);
+    float far = 1.0;
+    for (uint y = a.y; y < min(b.y, pc.srcSize.y); ++y)
+        for (uint x = a.x; x < min(b.x, pc.srcSize.x); ++x) {
+            float d = pc.fromDepth != 0u ? texelFetch(gTextures[nonuniformEXT(pc.source)], ivec2(x, y), 0).r : imageLoad(gStorageR32[pc.source], ivec2(x, y)).r;
+            far = min(far, d);
+        }
+    imageStore(gStorageR32[pc.target], ivec2(p), vec4(far));
+}

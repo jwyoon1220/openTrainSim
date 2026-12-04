@@ -146,8 +146,117 @@ TextureId TextureCache::acquireRaw(const std::string& path, u32 maxSize, f32 hdr
     return id;
 }
 
+// Decodes a texture (or reads it from the disk cache), writing the cache when it was decoded.
+bool TextureCache::decodeTexture(const std::string& path, bool colorKey, u8 r, u8 g, u8 b, const TextureSettings& s, bool raw, f32 hdrScale,
+                                 phx::tex::PreparedTexture& out, std::size_t& raw_) {
+    bool ok = false;
+        const std::filesystem::path cacheFile =
+            s.diskCache ? textureCacheFile(path, colorKey, r, g, b, s, raw ? hdrScale : 0.0f) : std::filesystem::path{};
+        if (!cacheFile.empty() && loadCachedTexture(cacheFile, out, raw_)) {
+            return true;
+        }
+        int w = 0, h = 0, n = 0;
+        if (raw && path.size() > 4 && (path.ends_with(".exr") || path.ends_with(".EXR"))) {
+            float* hdr = nullptr;
+            const char* err = nullptr;
+            if (LoadEXR(&hdr, &w, &h, path.c_str(), &err) == TINYEXR_SUCCESS && w > 0 && h > 0) {
+                const std::size_t count = std::size_t(w) * std::size_t(h);
+                std::vector<u8> rgba(count * 4);
+                const float inv = 1.0f / hdrScale;
+                for (std::size_t i = 0; i < count; ++i) {
+                    for (int c = 0; c < 3; ++c) {
+                        const float v = std::clamp(hdr[i * 4 + c] * inv, 0.0f, 1.0f);
+                        rgba[i * 4 + c] = u8(std::lround(std::sqrt(std::sqrt(v)) * 255.0f));
+                    }
+                    rgba[i * 4 + 3] = 255;
+                }
+                std::free(hdr);
+                phx::tex::PrepareOptions opt;
+                opt.maxSize = s.maxSize;
+                opt.compression = phx::tex::Compression::None;
+                opt.mipmaps = true;
+                raw_ = count * 4 * 4 / 3;
+                out = phx::tex::prepare(rgba, u32(w), u32(h), opt);
+                ok = true;
+                if (!cacheFile.empty()) storeCachedTexture(cacheFile, out, raw_);
+            } else if (err) {
+                phx::log::warn("EXR {}: {}", path, err);
+                FreeEXRErrorMessage(err);
+            }
+            return ok;
+        }
+        unsigned char* px = stbi_load(path.c_str(), &w, &h, &n, 4);
+        if (px && w > 0 && h > 0) {
+            std::vector<u8> rgba(px, px + std::size_t(w) * std::size_t(h) * 4);
+            stbi_image_free(px);
+            if (colorKey) {
+                for (std::size_t i = 0; i < rgba.size(); i += 4)
+                    if (rgba[i] == r && rgba[i + 1] == g && rgba[i + 2] == b) rgba[i + 3] = 0;
+            }
+            bool hasAlpha, translucent;
+            phx::tex::analyseAlpha(rgba.data(), u32(w), u32(h), hasAlpha, translucent);
+            phx::tex::PrepareOptions opt;
+            opt.maxSize = s.maxSize;
+            opt.compression = s.compress ? phx::tex::Compression::BC : phx::tex::Compression::None;
+            opt.mipmaps = s.mipmaps;
+            opt.alphaTest = hasAlpha && !translucent;
+            raw_ = std::size_t(w) * std::size_t(h) * 4 * 4 / 3;
+            out = phx::tex::prepare(rgba, u32(w), u32(h), opt);
+            ok = true;
+            if (!cacheFile.empty()) storeCachedTexture(cacheFile, out, raw_);
+        } else if (px) {
+            stbi_image_free(px);
+        }
+        return ok;
+}
+
+bool TextureCache::cook(const std::string& path, bool colorKey, u8 r, u8 g, u8 b, const TextureSettings& s) {
+    const std::filesystem::path f = textureCacheFile(path, colorKey, r, g, b, s);
+    std::error_code ec;
+    if (!f.empty() && std::filesystem::exists(f, ec)) return true; // cooked already
+    phx::tex::PreparedTexture t;
+    std::size_t raw = 0;
+    return decodeTexture(path, colorKey, r, g, b, s, false, 0.0f, t, raw);
+}
+
+TextureId TextureCache::acquireLinear(const std::string& path, JobPriority priority) {
+    pendingLinear_ = true;
+    const TextureId id = acquire(path, false, 0, 0, 0, priority);
+    pendingLinear_ = false;
+    return id;
+}
+
+void TextureCache::submitDecode(TextureId id, JobPriority priority) {
+    Entry& e = entries_[id];
+    TextureSettings s = settings_;
+    const bool raw = e.rawMaxSize > 0;
+    const f32 hdrScale = e.hdrScale;
+    if (raw) {
+        s.maxSize = e.rawMaxSize;
+        s.compress = false;
+        s.mipmaps = true;
+    }
+    const u32 gen = e.generation;
+    e.job = pool_.submit([this, id, gen, path = e.path, colorKey = e.colorKey, r = e.r, g = e.g, b = e.b, s, raw, hdrScale] {
+        Done d{id, gen, false, {}, 0};
+        d.ok = decodeTexture(path, colorKey, r, g, b, s, raw, hdrScale, d.tex, d.raw);
+        std::lock_guard lock(doneMutex_);
+        done_.push_back(std::move(d));
+    }, priority);
+}
+
+// The texture without its first `levels` mip levels (the data of a level follows the one before).
+void TextureCache::dropTopLevels(phx::tex::PreparedTexture& t, u32 levels) {
+    if (levels == 0 || levels >= t.levels.size()) return;
+    const u32 cut = t.levels[levels].offset;
+    t.levels.erase(t.levels.begin(), t.levels.begin() + levels);
+    for (phx::tex::MipLevel& l : t.levels) l.offset -= cut;
+    t.width = t.levels[0].width, t.height = t.levels[0].height;
+    t.data.erase(t.data.begin(), t.data.begin() + cut);
+}
+
 TextureId TextureCache::acquire(const std::string& path, bool colorKey, u8 r, u8 g, u8 b, JobPriority priority) {
-    const std::string key = pendingRaw_.maxSize ? pendingRaw_.key : colorKey ? std::format("{}|{},{},{}", path, r, g, b) : path;
+    const std::string key = pendingRaw_.maxSize ? pendingRaw_.key : pendingLinear_ ? "linear|" + path : colorKey ? std::format("{}|{},{},{}", path, r, g, b) : path;
     auto it = index_.find(key);
     if (it != index_.end()) {
         ++entries_[it->second].refs;
@@ -171,6 +280,7 @@ TextureId TextureCache::acquire(const std::string& path, bool colorKey, u8 r, u8
     e.colorKey = colorKey;
     e.r = r, e.g = g, e.b = b;
     e.rawMaxSize = pendingRaw_.maxSize;
+    e.linear = pendingLinear_;
     e.hdrScale = pendingRaw_.hdrScale;
     e.refs = 1;
     e.state = State::Decoding;
@@ -178,87 +288,19 @@ TextureId TextureCache::acquire(const std::string& path, bool colorKey, u8 r, u8
     ++version_;
     index_.emplace(key, id);
     ++pendingCount_;
-    TextureSettings s = settings_;
-    const bool raw = e.rawMaxSize > 0;
-    const f32 hdrScale = e.hdrScale;
-    if (raw) {
-        s.maxSize = e.rawMaxSize;
-        s.compress = false;
-        s.mipmaps = true;
-    }
-    e.job = pool_.submit([this, id, gen, path, colorKey, r, g, b, s, raw, hdrScale] {
-        Done d{id, gen, false, {}, 0};
-        const std::filesystem::path cacheFile =
-            s.diskCache ? textureCacheFile(path, colorKey, r, g, b, s, raw ? hdrScale : 0.0f) : std::filesystem::path{};
-        if (!cacheFile.empty() && loadCachedTexture(cacheFile, d.tex, d.raw)) {
-            d.ok = true;
-            std::lock_guard lock(doneMutex_);
-            done_.push_back(std::move(d));
-            return;
-        }
-        int w = 0, h = 0, n = 0;
-        if (raw && path.size() > 4 && (path.ends_with(".exr") || path.ends_with(".EXR"))) {
-            float* hdr = nullptr;
-            const char* err = nullptr;
-            if (LoadEXR(&hdr, &w, &h, path.c_str(), &err) == TINYEXR_SUCCESS && w > 0 && h > 0) {
-                const std::size_t count = std::size_t(w) * std::size_t(h);
-                std::vector<u8> rgba(count * 4);
-                const float inv = 1.0f / hdrScale;
-                for (std::size_t i = 0; i < count; ++i) {
-                    for (int c = 0; c < 3; ++c) {
-                        const float v = std::clamp(hdr[i * 4 + c] * inv, 0.0f, 1.0f);
-                        rgba[i * 4 + c] = u8(std::lround(std::sqrt(std::sqrt(v)) * 255.0f));
-                    }
-                    rgba[i * 4 + 3] = 255;
-                }
-                std::free(hdr);
-                phx::tex::PrepareOptions opt;
-                opt.maxSize = s.maxSize;
-                opt.compression = phx::tex::Compression::None;
-                opt.mipmaps = true;
-                d.raw = count * 4 * 4 / 3;
-                d.tex = phx::tex::prepare(rgba, u32(w), u32(h), opt);
-                d.ok = true;
-                if (!cacheFile.empty()) storeCachedTexture(cacheFile, d.tex, d.raw);
-            } else if (err) {
-                phx::log::warn("EXR {}: {}", path, err);
-                FreeEXRErrorMessage(err);
-            }
-            std::lock_guard lock(doneMutex_);
-            done_.push_back(std::move(d));
-            return;
-        }
-        unsigned char* px = stbi_load(path.c_str(), &w, &h, &n, 4);
-        if (px && w > 0 && h > 0) {
-            std::vector<u8> rgba(px, px + std::size_t(w) * std::size_t(h) * 4);
-            stbi_image_free(px);
-            if (colorKey) {
-                for (std::size_t i = 0; i < rgba.size(); i += 4)
-                    if (rgba[i] == r && rgba[i + 1] == g && rgba[i + 2] == b) rgba[i + 3] = 0;
-            }
-            bool hasAlpha, translucent;
-            phx::tex::analyseAlpha(rgba.data(), u32(w), u32(h), hasAlpha, translucent);
-            phx::tex::PrepareOptions opt;
-            opt.maxSize = s.maxSize;
-            opt.compression = s.compress ? phx::tex::Compression::BC : phx::tex::Compression::None;
-            opt.mipmaps = s.mipmaps;
-            opt.alphaTest = hasAlpha && !translucent;
-            d.raw = std::size_t(w) * std::size_t(h) * 4 * 4 / 3;
-            d.tex = phx::tex::prepare(rgba, u32(w), u32(h), opt);
-            d.ok = true;
-            if (!cacheFile.empty()) storeCachedTexture(cacheFile, d.tex, d.raw);
-        } else if (px) {
-            stbi_image_free(px);
-        }
-        std::lock_guard lock(doneMutex_);
-        done_.push_back(std::move(d));
-    }, priority);
+    submitDecode(id, priority);
     return id;
 }
 
 void TextureCache::prioritize(TextureId id, JobPriority priority) {
     if (id == kNone || id >= entries_.size()) return;
     Entry& e = entries_[id];
+    if (e.state == State::Resident && e.skipped > 0 && !e.upgrading && priority <= JobPriority::Near) {
+        e.upgrading = true; // its full chain: read again (the disk cache) and swapped in
+        e.priority = priority;
+        submitDecode(id, priority);
+        return;
+    }
     if (e.state != State::Decoding || !(priority < e.priority)) return;
     e.priority = priority;
     pool_.raise(e.job, priority);
@@ -284,7 +326,12 @@ void TextureCache::update() {
     for (std::size_t i = 0; i < waiting_.size(); ++i) {
         Done& d = waiting_[i];
         Entry& e = entries_[d.id];
-        if (e.generation != d.generation || e.state != State::Decoding) continue; // stale
+        const bool upgrade = e.state == State::Resident && e.upgrading;
+        if (e.generation != d.generation || !(e.state == State::Decoding || upgrade)) continue; // stale
+        if (upgrade && !d.ok) {
+            e.upgrading = false, e.job = {};
+            continue;
+        }
         if (!d.ok) {
             phx::log::warn("Texture unreadable: {}", e.path);
             e.state = State::Failed;
@@ -298,13 +345,42 @@ void TextureCache::update() {
             ++keep;
             continue;
         }
-        e.image = phx::createTextureImage(ctx_, d.tex);
-        if (!upload_.uploadImage(e.image.image, d.tex)) {
-            phx::destroyImage(ctx_, e.image);
+        // colour textures are sampled as sRGB (linear light in the shaders); data and the raw sky
+        // maps as stored
+        if (!e.linear && e.rawMaxSize == 0) {
+            switch (d.tex.format) {
+            case VK_FORMAT_R8G8B8A8_UNORM: d.tex.format = VK_FORMAT_R8G8B8A8_SRGB; break;
+            case VK_FORMAT_BC1_RGB_UNORM_BLOCK: d.tex.format = VK_FORMAT_BC1_RGB_SRGB_BLOCK; break;
+            case VK_FORMAT_BC3_UNORM_BLOCK: d.tex.format = VK_FORMAT_BC3_SRGB_BLOCK; break;
+            case VK_FORMAT_BC7_UNORM_BLOCK: d.tex.format = VK_FORMAT_BC7_SRGB_BLOCK; break;
+            default: break;
+            }
+        }
+        // streaming: wanted only for something far, so the top levels can wait
+        u32 skip = 0;
+        if (!upgrade && settings_.streaming && e.rawMaxSize == 0 && e.priority > JobPriority::Near && d.tex.levels.size() > settings_.streamSkip + 2 &&
+            std::max(d.tex.width, d.tex.height) >= 512)
+            skip = settings_.streamSkip;
+        if (skip) dropTopLevels(d.tex, skip);
+        phx::Image image = phx::createTextureImage(ctx_, d.tex);
+        if (!upload_.uploadImage(image.image, d.tex)) {
+            phx::destroyImage(ctx_, image);
             if (keep != i) waiting_[keep] = std::move(d); // self-move would empty the texels
             ++keep;
             continue;
         }
+        if (upgrade) { // the partial image retires (frames in flight may sample it), new slots
+            zombies_.push_back({e.image, 4u, e.bytes, e.raw});
+            if (e.slotRepeat) bindless_.freeSampled(e.slotRepeat);
+            if (e.slotClamp) bindless_.freeSampled(e.slotClamp);
+            e.slotRepeat = e.slotClamp = 0;
+            e.upgrading = false;
+            --partialCount_, ++upgrades_;
+            ++pendingCount_; // (balanced below)
+        }
+        e.image = image;
+        e.skipped = skip;
+        if (skip) ++partialCount_;
         e.hasAlpha = d.tex.hasAlpha;
         e.translucent = d.tex.translucent;
         e.bytes = d.tex.data.size();
@@ -329,6 +405,8 @@ void TextureCache::update() {
             pool_.cancel(e.job);
         }
         e.job = {};
+        if (e.skipped) --partialCount_;
+        e.skipped = 0, e.upgrading = false;
         index_.erase(e.key);
         if (e.slotRepeat) bindless_.freeSampled(e.slotRepeat);
         if (e.slotClamp) bindless_.freeSampled(e.slotClamp);
@@ -380,9 +458,24 @@ u32 TextureCache::slot(TextureId id, bool clamp) {
 
 // ------------------------------------------------------------------ materials
 
+namespace {
+std::string materialKey(const Material& m) {
+    return std::format("{}|{:08x}|{:06x}|{}{}{}{}|{}|{}|{}|{}|{}|{:.3f}|{:.3f}|{:.3f}|{:.3f}", m.texture, m.color, m.emissive, int(m.colorKey), int(m.keyR),
+                       int(m.keyG), int(m.keyB), int(m.blend), int(m.wrap), m.glowHalfDistance, m.normalTexture, m.ormTexture, m.roughness, m.metallic,
+                       m.normalScale, m.emissiveStrength);
+}
+} // namespace
+
+void MaterialTable::prioritize(MaterialId id, JobPriority priority) {
+    if (id >= entries_.size()) return;
+    const Entry& e = entries_[id];
+    textures_.prioritize(e.texture, priority);
+    textures_.prioritize(e.normal, priority);
+    textures_.prioritize(e.orm, priority);
+}
+
 MaterialId MaterialTable::acquire(const Material& m, JobPriority priority) {
-    const std::string key = std::format("{}|{:08x}|{:06x}|{}{}{}{}|{}|{}|{}", m.texture, m.color, m.emissive, int(m.colorKey), int(m.keyR),
-                                        int(m.keyG), int(m.keyB), int(m.blend), int(m.wrap), m.glowHalfDistance);
+    const std::string key = materialKey(m);
     auto it = index_.find(key);
     if (it != index_.end()) {
         ++entries_[it->second].refs;
@@ -402,6 +495,8 @@ MaterialId MaterialTable::acquire(const Material& m, JobPriority priority) {
     e.m = m;
     e.refs = 1;
     e.texture = m.texture.empty() ? kNone : textures_.acquire(m.texture, m.colorKey, m.keyR, m.keyG, m.keyB, priority);
+    e.normal = m.normalTexture.empty() ? kNone : textures_.acquireLinear(m.normalTexture, priority);
+    e.orm = m.ormTexture.empty() ? kNone : textures_.acquireLinear(m.ormTexture, priority);
     index_.emplace(key, id);
     return id;
 }
@@ -412,14 +507,18 @@ void MaterialTable::release(MaterialId id) {
     if (e.refs == 0 || --e.refs != 0) return;
     ++version_;
     textures_.release(e.texture);
-    e.texture = kNone;
+    textures_.release(e.normal);
+    textures_.release(e.orm);
+    e.texture = e.normal = e.orm = kNone;
     const Material& m = e.m;
-    index_.erase(std::format("{}|{:08x}|{:06x}|{}{}{}{}|{}|{}|{}", m.texture, m.color, m.emissive, int(m.colorKey), int(m.keyR), int(m.keyG),
-                             int(m.keyB), int(m.blend), int(m.wrap), m.glowHalfDistance));
+    index_.erase(materialKey(m));
     free_.push_back(id);
 }
 
-bool MaterialTable::ready(MaterialId id) const { return textures_.settled(entries_[id].texture); }
+bool MaterialTable::ready(MaterialId id) const {
+    const Entry& e = entries_[id];
+    return textures_.settled(e.texture) && textures_.settled(e.normal) && textures_.settled(e.orm);
+}
 
 AlphaMode MaterialTable::mode(MaterialId id) const {
     const Entry& e = entries_[id];
@@ -436,11 +535,23 @@ u32 MaterialTable::write(GPUMaterial* dst, u32 capacity) {
     const u32 n = std::min<u32>(capacity, u32(entries_.size()));
     for (u32 i = 0; i < n; ++i) {
         const Entry& e = entries_[i];
-        GPUMaterial g{0, e.m.color, e.m.emissive, 0};
+        GPUMaterial g{};
+        g.color = e.m.color;
+        g.emissive = (e.m.emissive & 0xFFFFFFu) | (u32(std::clamp(e.m.emissiveStrength * 16.0f, 0.0f, 255.0f)) << 24);
         if (e.refs && e.texture != kNone) {
             g.texture = textures_.slot(e.texture, e.m.wrap == WrapMode::Clamp);
             if (g.texture) g.flags |= kMatTextured;
         }
+        if (e.refs && e.normal != kNone)
+            if ((g.normal = textures_.slot(e.normal, false))) g.flags |= kMatNormalMap;
+        if (e.refs && e.orm != kNone)
+            if ((g.orm = textures_.slot(e.orm, false))) g.flags |= kMatOrmMap;
+        // roughness: given, or the engine's guess for content without (openBVE): glass and other
+        // see-through surfaces smooth, the rest matte
+        const AlphaMode am = e.refs ? mode(i) : AlphaMode::Opaque;
+        const f32 rough = e.m.roughness >= 0.0f ? e.m.roughness : am == AlphaMode::Blend ? 0.08f : 0.8f;
+        auto unorm = [](f32 v) { return u32(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+        g.pbr = unorm(rough) | (unorm(e.m.metallic) << 8) | (unorm(e.m.normalScale / 4.0f) << 16);
         switch (e.refs ? mode(i) : AlphaMode::Opaque) {
         case AlphaMode::AlphaTest: g.flags |= kMatAlphaTest; break;
         case AlphaMode::Blend: g.flags |= kMatBlend; break;

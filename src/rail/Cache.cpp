@@ -19,11 +19,11 @@ constexpr std::size_t kAlign = 64, kHeaderSize = 40, kSectionEntry = 32;
 
 enum Kind : u32 {
     StrBlob = 1, StrOffsets, Nodes, Edges, Switches, Transitions, Conditions, Frames, Geometry, HElems, VElems, Cant, Attributes,
-    Ports, Signals, Platforms, Blocks, BlockEdges, Routes, RouteSteps, RouteSwitches, Parts, EdgeParts, LrsRefs, LrsIntervals, LrsEquations,
+    Ports, Signals, Platforms, Blocks, BlockEdges, Routes, RouteSteps, RouteSwitches, Parts, EdgeParts, LrsRefs, LrsIntervals, LrsEquations, Signs, Neutrals,
     KindEnd
 };
 // bytes per record of each kind (0: the blob, any size)
-constexpr std::array<std::size_t, KindEnd> kRecord{0, 0, 4, 4, 24, 8, 16, 8, 24, 64, 32, 24, 16, 48, 12, 32, 32, 12, 4, 28, 8, 8, 40, 4, 28, 40, 32};
+constexpr std::array<std::size_t, KindEnd> kRecord{0, 0, 4, 4, 24, 8, 16, 8, 24, 64, 32, 24, 16, 48, 12, 32, 32, 12, 4, 28, 8, 8, 40, 4, 28, 40, 32, 32, 24};
 
 void put32(std::string& o, u32 v) {
     for (int i = 0; i < 4; ++i) o.push_back(char((v >> (8 * i)) & 0xFF));
@@ -107,7 +107,7 @@ void encode(const RailSnapshot& s, Writer& w) {
     w.count(Ports, s.ports.size());
     for (const SignalDef& x : s.signals) {
         std::string& o = w.sec(Signals);
-        put32(o, w.str(x.id)), put32(o, x.at.edge.index()), put32(o, u32(x.facing)), put32(o, w.str(x.kind)), put32(o, x.aspects), put32(o, 0), putf(o, x.at.offset);
+        put32(o, w.str(x.id)), put32(o, x.at.edge.index()), put32(o, u32(x.facing)), put32(o, w.str(x.kind)), put32(o, x.aspects), put32(o, w.str(x.track)), putf(o, x.at.offset);
     }
     w.count(Signals, s.signals.size());
     for (const PlatformDef& x : s.platforms) {
@@ -115,6 +115,16 @@ void encode(const RailSnapshot& s, Writer& w) {
         put32(o, w.str(x.id)), put32(o, x.edge.index()), put32(o, u32(i32(x.side))), put32(o, x.part), putf(o, x.from), putf(o, x.to);
     }
     w.count(Platforms, s.platforms.size());
+    for (const SignDef& x : s.signs) {
+        std::string& o = w.sec(Signs);
+        put32(o, w.str(x.id)), put32(o, x.at.edge.index()), put32(o, u32(x.facing)), put32(o, w.str(x.kind)), put32(o, w.str(x.text)), put32(o, 0), putf(o, x.at.offset);
+    }
+    w.count(Signs, s.signs.size());
+    for (const NeutralSectionDef& x : s.neutralSections) {
+        std::string& o = w.sec(Neutrals);
+        put32(o, w.str(x.id)), put32(o, x.edge.index()), putf(o, x.from), putf(o, x.to);
+    }
+    w.count(Neutrals, s.neutralSections.size());
     u64 nbe = 0;
     for (const BlockDef& x : s.blocks) {
         put32(w.sec(Blocks), w.str(x.id)), put32(w.sec(Blocks), u32(nbe)), put32(w.sec(Blocks), u32(x.edges.size()));
@@ -212,6 +222,23 @@ u64 fnv1a(std::string_view bytes, u64 h) {
 
 u64 compilerHash() { return fnv1a(std::format("{} / cache {}", kCompilerVersion, kCacheVersion)); }
 
+CompileResult compileCachedLazy(const content::PackageSet& set, const content::MacroNetwork& macro, const CompileOptions& options, const std::filesystem::path& dir,
+                                std::size_t budget) {
+    const std::filesystem::path file = dir / (hex64(inputHash(set, options)) + ".otscache");
+    if (auto lazy = openCacheLazy(file, budget)) { // a hit: the skeleton, geometry by part
+        CompileResult r;
+        r.snapshot = std::move(*lazy);
+        std::filesystem::path notes = file;
+        notes.replace_extension(".warnings.txt");
+        std::ifstream w(notes, std::ios::binary);
+        for (std::string line; std::getline(w, line);)
+            if (!line.empty()) r.report.warnings.push_back(std::move(line));
+        return r;
+    }
+    CompileResult r = compileCached(set, macro, options, dir); // compiled (and written): whole
+    return r;
+}
+
 std::string hex64(u64 v) { return std::format("{:016x}", v); }
 
 u64 infraHash(const RailSnapshot& s) {
@@ -241,7 +268,90 @@ std::string writeCache(const RailSnapshot& s) {
     return out;
 }
 
-Expected<RailSnapshot> readCache(std::string_view bytes) {
+namespace {
+// Where each edge's elements are in the element sections (a lazily opened cache).
+struct ElementRanges {
+    u32 hf, hn, vf, vn, cf, cn;
+};
+struct LazyInfo {
+    std::array<u64, KindEnd> offset{}, count{};
+    std::vector<ElementRanges> ranges; // per edge
+};
+Expected<RailSnapshot> readCacheImpl(std::string_view bytes, LazyInfo* lazy);
+
+// Reads a part's elements from the cache file (openCacheLazy).
+class FileGeometryLoader final : public RailSnapshot::GeometryLoader {
+public:
+    FileGeometryLoader(std::filesystem::path file, LazyInfo info) : file_(std::move(file)), info_(std::move(info)) {}
+    Expected<void> load(u32 part, std::vector<EdgeGeometry>& geometry, const std::vector<Part>& parts) override {
+        const Part& p = parts[part];
+        if (p.edgeCount == 0) return {};
+        const ElementRanges& a = info_.ranges[p.firstEdge];
+        const ElementRanges& b = info_.ranges[p.firstEdge + p.edgeCount - 1];
+        std::ifstream in(file_, std::ios::binary);
+        if (!in) return Unexpected(std::format("otscache {}: cannot open", file_.string()));
+        // one block per section: the part's edges are consecutive, so are their elements
+        auto block = [&](Kind k, u32 first, u32 end) -> std::string {
+            std::string d(std::size_t(end - first) * kRecord[k], '\0');
+            in.seekg(std::streamoff(info_.offset[k] + u64(first) * kRecord[k]));
+            in.read(d.data(), std::streamsize(d.size()));
+            return in ? d : std::string();
+        };
+        const std::string hd = block(HElems, a.hf, b.hf + b.hn), vd = block(VElems, a.vf, b.vf + b.vn), cd = block(Cant, a.cf, b.cf + b.cn);
+        if (hd.size() != std::size_t(b.hf + b.hn - a.hf) * kRecord[HElems]) return Unexpected(std::format("otscache {}: part {} geometry unreadable", file_.string(), part));
+        for (u32 e = p.firstEdge; e < p.firstEdge + p.edgeCount; ++e) {
+            const ElementRanges& r = info_.ranges[e];
+            EdgeGeometry& g = geometry[e];
+            g.horizontal.clear(), g.vertical.clear(), g.cant.clear();
+            Cursor ch(std::string_view(hd).substr(std::size_t(r.hf - a.hf) * kRecord[HElems], std::size_t(r.hn) * kRecord[HElems]));
+            for (u32 i = 0; i < r.hn; ++i) {
+                HorizontalElement x;
+                const u32 kind = ch.u();
+                ch.u();
+                x.kind = HorizontalElement::Kind(kind), x.length = ch.f(), x.k0 = ch.f(), x.k1 = ch.f();
+                if (kind > 2 || !(x.length > 0.0)) return Unexpected(std::format("otscache {}: part {} element", file_.string(), part));
+                g.horizontal.push_back(x);
+            }
+            Cursor cv(std::string_view(vd).substr(std::size_t(r.vf - a.vf) * kRecord[VElems], std::size_t(r.vn) * kRecord[VElems]));
+            for (u32 i = 0; i < r.vn; ++i) {
+                const double l = cv.f(), g0 = cv.f(), g1 = cv.f();
+                g.vertical.push_back({l, g0, g1});
+            }
+            Cursor cc(std::string_view(cd).substr(std::size_t(r.cf - a.cf) * kRecord[Cant], std::size_t(r.cn) * kRecord[Cant]));
+            for (u32 i = 0; i < r.cn; ++i) {
+                const double x = cc.f();
+                g.cant.emplace_back(x, cc.f());
+            }
+            if (ch.bad_ || cv.bad_ || cc.bad_) return Unexpected(std::format("otscache {}: part {} truncated", file_.string(), part));
+        }
+        return {};
+    }
+
+private:
+    std::filesystem::path file_;
+    LazyInfo info_;
+};
+} // namespace
+
+Expected<RailSnapshot> readCache(std::string_view bytes) { return readCacheImpl(bytes, nullptr); }
+
+Expected<RailSnapshot> openCacheLazy(const std::filesystem::path& file, std::size_t budget) {
+    std::string bytes;
+    {
+        std::ifstream in(file, std::ios::binary);
+        if (!in) return Unexpected(std::format("otscache: cannot open {}", file.string()));
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    LazyInfo info;
+    auto s = readCacheImpl(bytes, &info); // checked whole (hash, every range); the elements stay in the file
+    if (!s) return s;
+    bytes = {};
+    s->setGeometryLoader(std::make_shared<FileGeometryLoader>(file, std::move(info)), budget);
+    return s;
+}
+
+namespace {
+Expected<RailSnapshot> readCacheImpl(std::string_view bytes, LazyInfo* lazy) {
     auto bad = [](std::string why) { return Unexpected("otscache: " + why); };
     if (bytes.size() < kHeaderSize || bytes.substr(0, 8) != "OTSCACHE") return bad("not a cache file");
     Cursor h(bytes.substr(8, kHeaderSize - 8));
@@ -263,6 +373,7 @@ Expected<RailSnapshot> readCache(std::string_view bytes) {
         if (kRecord[kind] ? size != n * kRecord[kind] || n > size : size != n) return bad(std::format("section {}: size {} for {} records", kind, size, n));
         data[kind] = bytes.substr(std::size_t(offset), std::size_t(size));
         count[kind] = n;
+        if (lazy) lazy->offset[kind] = offset, lazy->count[kind] = n;
     }
     if (hashSections(data, count) != infra) return bad("content does not match its hash"); // integrity, without copying
     // strings
@@ -347,7 +458,26 @@ Expected<RailSnapshot> readCache(std::string_view bytes) {
             s.frames.push_back(f);
         }
     }
-    {
+    if (lazy) { // only where each edge's elements are (checked); read per part later
+        if (count[Geometry] != nEdges) why = "geometry count";
+        Cursor c(data[Geometry]);
+        for (u64 i = 0; i < count[Geometry] && why.empty(); ++i) {
+            EdgeGeometry g;
+            g.frame = idx(c.u(), count[Frames], "frame");
+            ElementRanges r{};
+            r.hf = c.u(), r.hn = c.u(), r.vf = c.u(), r.vn = c.u(), r.cf = c.u(), r.cn = c.u();
+            c.u();
+            g.start.x = c.f(), g.start.y = c.f(), g.start.z = c.f(), g.azimuth = c.f();
+            if (u64(r.hf) + r.hn > count[HElems] || u64(r.vf) + r.vn > count[VElems] || u64(r.cf) + r.cn > count[Cant] || r.hn == 0 ||
+                (i > 0 && (r.hf != lazy->ranges.back().hf + lazy->ranges.back().hn || r.vf != lazy->ranges.back().vf + lazy->ranges.back().vn ||
+                           r.cf != lazy->ranges.back().cf + lazy->ranges.back().cn))) {
+                why = "geometry ranges";
+                break;
+            }
+            lazy->ranges.push_back(r);
+            s.geometry.push_back(std::move(g));
+        }
+    } else {
         std::vector<HorizontalElement> hs;
         Cursor ch(data[HElems]);
         for (u64 i = 0; i < count[HElems]; ++i) {
@@ -422,7 +552,7 @@ Expected<RailSnapshot> readCache(std::string_view bytes) {
             const u32 e = idx(c.u(), nEdges, "edge"), d = c.u();
             if (d > 1) why = "direction";
             x.facing = Direction(d), x.kind = str(c.u()), x.aspects = u8(c.u());
-            c.u();
+            x.track = str(c.u());
             x.at = {EdgeHandle(e), c.f()};
             offsetOn(e, x.at.offset);
             s.signals.push_back(std::move(x));
@@ -442,6 +572,29 @@ Expected<RailSnapshot> readCache(std::string_view bytes) {
             }
             c.skip(12 - p.completeness.size());
             s.parts.push_back(std::move(p));
+        }
+    }
+    {
+        Cursor c(data[Signs]);
+        for (u64 i = 0; i < count[Signs]; ++i) {
+            SignDef x;
+            x.id = addr(c.u());
+            const u32 e = idx(c.u(), nEdges, "edge"), d = c.u();
+            if (d > 1) why = "direction";
+            x.facing = Direction(d), x.kind = str(c.u()), x.text = str(c.u());
+            c.u();
+            x.at = {EdgeHandle(e), c.f()};
+            offsetOn(e, x.at.offset);
+            s.signs.push_back(std::move(x));
+        }
+    }
+    {
+        Cursor c(data[Neutrals]);
+        for (u64 i = 0; i < count[Neutrals]; ++i) {
+            NeutralSectionDef x;
+            x.id = addr(c.u()), x.edge = EdgeHandle(idx(c.u(), nEdges, "edge")), x.from = c.f(), x.to = c.f();
+            offsetOn(x.edge.index(), x.from), offsetOn(x.edge.index(), x.to);
+            s.neutralSections.push_back(std::move(x));
         }
     }
     {
@@ -548,6 +701,7 @@ Expected<RailSnapshot> readCache(std::string_view bytes) {
     s.infraHash = infra;
     return s;
 }
+} // namespace
 
 u64 localeHash(const content::PackageSet& set) {
     u64 h = fnv1a("");

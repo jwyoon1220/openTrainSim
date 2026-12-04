@@ -1,0 +1,32 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "edges": [
+    { "id": "e1", "from": "n2", "to": "n1" },
+    { "id": "e2", "from": "n1", "to": "n3" },
+    { "id": "e3", "from": "n3", "to": "n4" },
+    { "id": "e4", "from": "n6", "to": "n5" },
+    { "id": "e5", "from": "n5", "to": "n7" },
+    { "id": "e6", "from": "n7", "to": "n8" },
+    { "id": "e7", "from": "n3", "to": "n1" },
+    { "id": "e8", "from": "n5", "to": "n9" },
+    { "id": "e9", "from": "n9", "to": "n10" },
+    { "id": "e10", "from": "n10", "to": "n7" },
+    { "id": "e11", "from": "n9", "to": "n11" },
+    { "id": "e12", "from": "n11", "to": "n12" },
+    { "id": "e13", "from": "n12", "to": "n13" },
+    { "id": "e14", "from": "n13", "to": "n10" },
+    { "id": "e15", "from": "n12", "to": "n11" },
+    { "id": "e16", "from": "n13", "to": "n14" }
+  ],
+  "switches": [
+    { "id": "w1", "toe": "e4.end", "normal": "e5.start", "reverse": "e8.start" },
+    { "id": "w2", "toe": "e6.start", "normal": "e5.end", "reverse": "e10.end" },
+    { "id": "w3", "toe": "e3.start", "normal": "e7.start", "reverse": "e2.end" },
+    { "id": "w4", "toe": "e1.end", "normal": "e2.start", "reverse": "e7.end" },
+    { "id": "w5", "toe": "e13.start", "normal": "e12.end", "reverse": "e15.start" },
+    { "id": "w6", "toe": "e16.start", "normal": "e13.end", "reverse": "e14.start" },
+    { "id": "w7", "toe": "e9.end", "normal": "e10.start", "reverse": "e14.end" },
+    { "id": "w8", "toe": "e11.end", "normal": "e15.end", "reverse": "e12.start" },
+    { "id": "w9", "toe": "e8.end", "normal": "e11.start", "reverse": "e9.start" }
+  ]
+}

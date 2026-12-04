@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include "util/Trace.hpp"
+
 namespace ots {
 
 // Pace = the frame limiter's sleep (vsync), Wait = blocked on the GPU / the swapchain: both
@@ -42,8 +44,13 @@ public:
     void lap(CPUStage stage) {
         const auto now = Clock::now();
         if (started_) current_[std::size_t(stage)] += ms(now - last_);
+        if (trace_ && started_) trace_->add(kCpuStageNames[std::size_t(stage)], TraceWriter::Main, trace_->us(last_), trace_->us(now) - trace_->us(last_));
         last_ = now;
     }
+    // Every lap also goes to the trace (null: off).
+    void setTrace(TraceWriter* t) { trace_ = t; }
+    [[nodiscard]] TraceWriter* trace() const { return trace_; }
+    [[nodiscard]] Clock::time_point frameStart() const { return frameStart_; }
 
     [[nodiscard]] float stageMs(CPUStage s) const { return smoothed_[std::size_t(s)]; }
     [[nodiscard]] float frameMs() const { return frameMs_; }
@@ -74,6 +81,7 @@ private:
     std::array<float, kHistory> history_{};
     std::size_t head_ = 0, count_ = 0;
     float frameMs_ = 0.0f;
+    TraceWriter* trace_ = nullptr;
 };
 
 } // namespace ots

@@ -1,0 +1,52 @@
+#version 460
+// Clustered lamps (src/render/LightList.hpp): one thread per cluster (screen tile × depth slice,
+// slices exponential in view depth) lists the lamps whose sphere touches the cluster's box in
+// view space; shaders/Lights.glsl walks the list of a pixel's cluster.
+#include "phx/Bindless.glsl"
+struct Lamp { vec4 position; vec4 color; vec4 direction; vec4 params; };
+struct LightHeader {
+    uint count, tilesX, tilesY, slices;
+    float tileSize, zNear, zLogScale, pad;
+    uint64_t clusters;
+    uint64_t indices;
+};
+layout(buffer_reference, scalar) readonly buffer LightHeaderRef { LightHeader h; Lamp lamps[]; };
+layout(buffer_reference, scalar) writeonly buffer ClusterRef { uvec2 c[]; };
+layout(buffer_reference, scalar) writeonly buffer IndexRef { uint i[]; };
+layout(push_constant, scalar) uniform Push {
+    uint64_t header;
+    vec4 axisX, axisY, axisZ; // camera axes (view space: x right, y up, z forward)
+    vec2 projScale;           // ndc = (x / z · projScale.x, y / z · projScale.y)
+    vec2 extent;              // render resolution (pixels)
+    uint perCluster;
+} pc;
+layout(local_size_x = 64) in;
+
+void main() {
+    LightHeaderRef lr = LightHeaderRef(pc.header);
+    LightHeader h = lr.h;
+    uint total = h.tilesX * h.tilesY * h.slices;
+    uint c = gl_GlobalInvocationID.x;
+    if (c >= total) return;
+    uint tx = c % h.tilesX, ty = (c / h.tilesX) % h.tilesY, slice = c / (h.tilesX * h.tilesY);
+    // the cluster's view-space box: the tile's NDC rectangle between its slice's depths
+    float z0 = h.zNear * exp(float(slice) / h.zLogScale), z1 = h.zNear * exp(float(slice + 1u) / h.zLogScale);
+    vec2 p0 = vec2(tx, ty) * h.tileSize, p1 = min(p0 + h.tileSize, pc.extent);
+    vec2 n0 = p0 / pc.extent * 2.0 - 1.0, n1 = p1 / pc.extent * 2.0 - 1.0;
+    vec3 lo = vec3(1e30), hi = vec3(-1e30);
+    for (int k = 0; k < 8; ++k) {
+        vec2 n = vec2((k & 1) != 0 ? n1.x : n0.x, (k & 2) != 0 ? n1.y : n0.y);
+        float z = (k & 4) != 0 ? z1 : z0;
+        vec3 v = vec3(n.x * z / pc.projScale.x, n.y * z / pc.projScale.y, z);
+        lo = min(lo, v), hi = max(hi, v);
+    }
+    uint n = 0u, base = c * pc.perCluster;
+    for (uint i = 0u; i < h.count && n < pc.perCluster; ++i) {
+        Lamp L = lr.lamps[i];
+        vec3 w = L.position.xyz;
+        vec3 v = vec3(dot(w, pc.axisX.xyz), dot(w, pc.axisY.xyz), dot(w, pc.axisZ.xyz));
+        vec3 q = clamp(v, lo, hi);
+        if (dot(q - v, q - v) <= L.position.w * L.position.w) IndexRef(h.indices).i[base + n++] = i;
+    }
+    ClusterRef(h.clusters).c[c] = uvec2(base, n);
+}

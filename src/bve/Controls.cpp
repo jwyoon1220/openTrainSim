@@ -54,6 +54,7 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
     {Command::RouteInformation, "ROUTE_INFORMATION"},
     {Command::RadioCall, "RADIO_CALL"}, {Command::RadioOption1, "RADIO_OPTION1"}, {Command::RadioOption2, "RADIO_OPTION2"}, {Command::RadioPtt, "RADIO_PTT"},
     {Command::SwitchToggle, "SWITCH_TOGGLE"}, {Command::CameraControlCenter, "CAMERA_CTC"}, {Command::PlayerInteract, "PLAYER_INTERACT"}, {Command::ChangeEnds, "CHANGE_ENDS"},
+    {Command::GameSave, "GAME_SAVE"}, {Command::GameLoad, "GAME_LOAD"},
 });
 
 const std::unordered_map<std::string, int>& keyTable() {
@@ -208,6 +209,8 @@ SWITCH_TOGGLE, keyboard, K, 0
 CAMERA_CTC, keyboard, F7, 0
 PLAYER_INTERACT, keyboard, E, 0
 CHANGE_ENDS, keyboard, C, 0
+GAME_SAVE, keyboard, S, 2
+GAME_LOAD, keyboard, L, 2
 )";
     bindings_.clear();
     for (const std::string& line : splitLines(kDefault)) {

@@ -72,18 +72,10 @@ constexpr std::size_t kSurfaces = 4;
 // Height samples of a tile with a one-vertex border (for normals).
 class TileGrid {
 public:
-    TileGrid(const TerrainModel& model, const TileSpec& t) : n_(int(std::lround(t.size / t.spacing)) + 1), stride_(n_ + 2) {
-        const glm::dvec2 centre = t.corner + glm::dvec2(0.5 * t.size);
-        const double halfDiagonal = (0.5 * t.size + t.spacing) * std::numbers::sqrt2;
-        // every vertex's closest track sample lies within (centre distance + 2 · half diagonal)
-        const auto centreHit = model.track().nearest(centre, model.reach());
-        const auto near = model.track().neighbourhood(centre, (centreHit ? std::abs(centreHit->lateral) + 2.0 * t.spacing : model.reach()) +
-                                                                  2.0 * halfDiagonal + TrackIndex::kStep);
+    TileGrid(const GroundFn& ground, const TileSpec& t) : n_(int(std::lround(t.size / t.spacing)) + 1), stride_(n_ + 2) {
         points_.resize(std::size_t(stride_) * std::size_t(stride_));
         for (int j = -1; j <= n_; ++j)
-            for (int i = -1; i <= n_; ++i)
-                at(i, j) = near.empty() ? model.ground(t.corner + glm::dvec2(i, j) * t.spacing)
-                                        : model.ground(t.corner + glm::dvec2(i, j) * t.spacing, near);
+            for (int i = -1; i <= n_; ++i) at(i, j) = ground(t.corner + glm::dvec2(i, j) * t.spacing);
     }
     [[nodiscard]] int size() const { return n_; }
     [[nodiscard]] const GroundPoint& operator()(int i, int j) const { return points_[index(i, j)]; }
@@ -115,7 +107,18 @@ TerrainTextures TerrainTextures::ensure() {
 }
 
 StaticMesh buildTile(const TerrainModel& model, const TerrainTextures& tex, const TileSpec& t) {
-    const TileGrid grid(model, t);
+    const glm::dvec2 centre = t.corner + glm::dvec2(0.5 * t.size);
+    const double halfDiagonal = (0.5 * t.size + t.spacing) * std::numbers::sqrt2;
+    // every vertex's closest track sample lies within (centre distance + 2 · half diagonal)
+    const auto centreHit = model.track().nearest(centre, model.reach());
+    const auto near = model.track().neighbourhood(centre, (centreHit ? std::abs(centreHit->lateral) + 2.0 * t.spacing : model.reach()) +
+                                                              2.0 * halfDiagonal + TrackIndex::kStep);
+    if (near.empty()) return buildTile([&](glm::dvec2 p) { return model.ground(p); }, tex, t);
+    return buildTile([&](glm::dvec2 p) { return model.ground(p, near); }, tex, t);
+}
+
+StaticMesh buildTile(const GroundFn& ground, const TerrainTextures& tex, const TileSpec& t) {
+    const TileGrid grid(ground, t);
     const int n = grid.size();
     std::array<SubMesh, kSurfaces> parts;
     parts[std::size_t(Surface::Grass)].material = textured(tex.grass);

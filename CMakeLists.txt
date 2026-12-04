@@ -77,12 +77,21 @@ set(OTS_CORE_SOURCES
     src/safety/TVM430.cpp
     src/safety/ATP.cpp
     src/route/NativeRoute.cpp
+    src/route/AssetLibrary.cpp
     src/route/WorldRoute.cpp
     src/world/WorldFollower.cpp
     src/world/WorldScene.cpp
+    src/world/WorldCatenary.cpp
+    src/world/WorldTurnouts.cpp
     src/world/WorldRun.cpp
     src/world/WorldSignals.cpp
+    src/world/WorldDriver.cpp
+    src/world/WorldSession.cpp
+    src/world/WorldControl.cpp
+    src/world/WorldSave.cpp
+    src/world/WorldTerrain.cpp
     src/route/TrackBuilder.cpp
+    src/route/BallastTexture.cpp
     src/route/DesignRules.cpp
     src/bve/TrackNetwork.cpp
     src/bve/LegacyRouteAdapter.cpp
@@ -110,6 +119,7 @@ set(OTS_CORE_SOURCES
     src/terrain/Model.cpp
     src/terrain/Mesh.cpp
     src/terrain/Terrain.cpp
+    src/terrain/Buildings.cpp
     src/sky/Astronomy.cpp
     src/sky/Atmosphere.cpp
     src/audio/SoundCFG.cpp
@@ -148,14 +158,30 @@ endif ()
 add_library(ots_game STATIC
     src/render/TextureCache.cpp
     src/render/MeshCache.cpp
+    src/render/GPUScene.cpp
+    src/render/SkyEnvironment.cpp
+    src/render/LightList.cpp
+    src/render/HiZ.cpp
     src/render/Renderer.cpp
+    src/render/RenderDevice.cpp
+    src/render/RenderTargets.cpp
+    src/render/ScenePipelines.cpp
+    src/render/SceneStreamer.cpp
+    src/render/DynamicScene.cpp
+    src/render/FrameArena.cpp
+    src/render/FrameLighting.cpp
+    src/render/FrameRecorder.cpp
+    src/render/FrameView.cpp
     src/render/HUD.cpp
     src/audio/TrainSounds.cpp
     src/audio/SoundManager.cpp
+    src/audio/Acoustics.cpp
     src/audio/Mic.cpp
     src/cab/Cab.cpp
     src/ctc/ControlCenter.cpp
     src/game/Game.cpp
+    src/game/WorldBoard.cpp
+    src/game/Gamepad.cpp
     src/game/Autopilot.cpp
     src/game/Camera.cpp
     src/game/ControlDesk.cpp
@@ -188,7 +214,13 @@ else ()
     add_library(ots_opus INTERFACE)
     target_link_libraries(ots_opus INTERFACE opus)
 endif ()
-add_library(ots_net STATIC src/net/TLS.cpp src/net/QUIC.cpp src/net/Protocol.cpp src/net/Session.cpp src/net/Voice.cpp)
+# Mesh simplification for automatic LOD (render/MeshCache): meshoptimizer.
+include(FetchContent)
+FetchContent_Declare(meshoptimizer URL https://github.com/zeux/meshoptimizer/archive/refs/tags/v0.22.tar.gz EXCLUDE_FROM_ALL SYSTEM)
+FetchContent_MakeAvailable(meshoptimizer)
+target_link_libraries(ots_game PRIVATE meshoptimizer)
+
+add_library(ots_net STATIC src/net/TLS.cpp src/net/QUIC.cpp src/net/Protocol.cpp src/net/Session.cpp src/net/Voice.cpp src/net/HTTPServer.cpp src/ctc/CTCWeb.cpp)
 target_link_libraries(ots_net PUBLIC ots_core ots_ngtcp2 PRIVATE ots_opus)
 target_compile_options(ots_net PRIVATE ${OTS_WARNINGS})
 add_executable(ots_server tools/Server.cpp ${OTS_WIN_RESOURCES})
@@ -236,7 +268,7 @@ if (MINGW)
 endif ()
 phx_audio_executable(openTrainSim)
 
-file(GLOB OTS_SHADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vert ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.frag)
+file(GLOB OTS_SHADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vert ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.frag ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.comp)
 phx_add_shaders(ots_shaders SOURCES ${OTS_SHADERS} INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/shaders
                 DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/Common.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/MeshBody.glsl
                         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/Sky.glsl)
@@ -247,6 +279,20 @@ add_executable(ots_check tools/Check.cpp tools/CheckWorld.cpp ${OTS_WIN_RESOURCE
 target_link_libraries(ots_check PRIVATE ots_core ots_net ots_radio ots_stt)
 if (MINGW)
     target_link_options(ots_check PRIVATE -static)
+endif ()
+
+# Browser route editor (docs/route-format.md "브라우저 편집기").
+add_executable(ots_editor tools/Editor.cpp)
+target_link_libraries(ots_editor PRIVATE ots_core ots_net)
+if (MINGW)
+    target_link_options(ots_editor PRIVATE -static)
+endif ()
+
+# Surveyed line → detailed railway-world package (docs/world-export.md).
+add_executable(ots_world_export tools/WorldExport.cpp)
+target_link_libraries(ots_world_export PRIVATE ots_core)
+if (MINGW)
+    target_link_options(ots_world_export PRIVATE -static)
 endif ()
 
 # GIS survey: OpenStreetMap track centre lines + DEM → native route and terrain files (docs/survey.md).

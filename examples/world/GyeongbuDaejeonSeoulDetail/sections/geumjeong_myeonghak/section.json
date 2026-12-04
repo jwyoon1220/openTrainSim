@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.section.geumjeong_myeonghak",
+  "uuid": "ac4af0eb-204c-4247-b588-9beedf992401",
+  "frame": { "origin": [37.37882058, 126.93934839, 63.343] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate" },
+  "verification": "unverified",
+  "existence": "existing"
+}

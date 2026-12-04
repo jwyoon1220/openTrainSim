@@ -27,6 +27,7 @@ struct GroundPoint {
     bool water = false;    // at or below sea level
     bool core = false;     // over a tunnel, right above the tube
     bool mouth = false;    // beside the track outside a tunnel: core + mouth = portal opening
+    bool viaduct = false;  // under a viaduct (world terrain): natural ground below the girder
 };
 
 class TerrainModel {
@@ -39,6 +40,7 @@ public:
     [[nodiscard]] const TerrainSettings& settings() const { return settings_; }
     [[nodiscard]] const Route& route() const { return route_; }
     [[nodiscard]] const TrackIndex& track() const { return track_; }
+    [[nodiscard]] const GeoMapping& geo() const { return geo_; }
     // Lining profile top (arch crown) above the rail.
     [[nodiscard]] double crown() const { return 1.5 + settings_.tunnelRadius; }
     // Tunnel zones the route does not draw itself: these get a lining and portals.

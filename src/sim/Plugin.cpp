@@ -297,14 +297,19 @@ std::optional<std::string> TrainPlugin::readLine() {
     }
 }
 
-std::optional<PluginHandles> TrainPlugin::elapse(const PluginVehicle& v) {
-    sounds.clear();
-    if (!running()) return std::nullopt;
+bool TrainPlugin::requestElapse(const PluginVehicle& v) {
+    if (!running()) return false;
     const PluginHandles& d = v.driver;
-    if (!send(std::format("ELAPSE {:.4f} {:.4f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.5f} {:.5f} {:.0f} {:.0f} {} {} {} {} {} {} {} {}",
-                          v.location, v.speedKmh, v.bc, v.mr, v.er, v.bp, v.sap, v.radius, v.cant, v.pitch, v.totalMs, v.elapsedMs,
-                          d.reverser, d.power, d.brake, int(d.constSpeed), int(d.holdBrake), d.doorInterlock, d.headlights, v.camera)))
-        return std::nullopt;
+    pending_ = send(std::format("ELAPSE {:.4f} {:.4f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.5f} {:.5f} {:.0f} {:.0f} {} {} {} {} {} {} {} {}",
+                                v.location, v.speedKmh, v.bc, v.mr, v.er, v.bp, v.sap, v.radius, v.cant, v.pitch, v.totalMs, v.elapsedMs,
+                                d.reverser, d.power, d.brake, int(d.constSpeed), int(d.holdBrake), d.doorInterlock, d.headlights, v.camera));
+    return pending_;
+}
+
+std::optional<PluginHandles> TrainPlugin::collectElapse() {
+    sounds.clear();
+    if (!pending_ || !running()) return std::nullopt;
+    pending_ = false;
     auto integer = [](std::string_view s, int fallback = 0) { return parseIntVb6(s).value_or(fallback); };
     PluginHandles out;
     debug.clear();

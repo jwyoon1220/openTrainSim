@@ -6,6 +6,9 @@
 //
 // Without a follower a TrainSim runs on its Route as before (rail 0, the TrackNetwork).
 #include "bve/Route.hpp"
+#include "rail/Handle.hpp"
+
+#include <optional>
 
 namespace ots {
 
@@ -27,8 +30,19 @@ public:
     [[nodiscard]] virtual TrackPose pose(double x) const = 0;
     // The lowest speed limit of the track under [rear, front] (m/s; infinity: none).
     [[nodiscard]] virtual double speedLimit(double rear, double front) const = 0;
+    // Whether the overhead line feeds the train over [rear, front]: false while any of it is in a
+    // neutral section (절연구간), where the traction power is cut.
+    [[nodiscard]] virtual bool powered(double rear, double front) const { (void)rear, (void)front; return true; }
     // Gauge under the train (m): the cant's roll.
     [[nodiscard]] virtual double gauge() const = 0;
+    // Where x is on a compiled railway (edge index, offset along it, whether growing x runs
+    // against the edge): what other players receive (multiplayer, world runtime). None: no graph.
+    struct GraphPosition {
+        u32 edge = 0;
+        double offset = 0.0;
+        bool backward = false;
+    };
+    [[nodiscard]] virtual std::optional<GraphPosition> graphPosition(double x) const { (void)x; return std::nullopt; }
 };
 
 } // namespace ots

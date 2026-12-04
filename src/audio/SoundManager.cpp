@@ -1,5 +1,6 @@
 #include "audio/SoundManager.hpp"
 
+#include "audio/Acoustics.hpp"
 #include "audio/TrainSounds.hpp"
 #include "phx/audio/AudioSystem.hpp"
 #include "phx/core/Log.hpp"
@@ -14,12 +15,16 @@ namespace ots {
 SoundManager::SoundManager() = default;
 SoundManager::~SoundManager() = default; // TrainSounds before AudioSystem (member order)
 
-bool SoundManager::start(const SoundSettings& s, const Simulation& sim) {
+bool SoundManager::start(const SoundSettings& s, const Simulation& sim, const ObjectLibrary* lib) {
     train_.reset();
+    acoustics_.reset();
     audio_.reset();
     if (!s.enabled) return false;
     auto audio = std::make_unique<phx::AudioSystem>();
+    audio->doppler = float(std::clamp(s.doppler, 0.0, 4.0));
+    audio->cabMuffle = float(std::clamp(s.cabMuffle, 0.0, 1.0)); // (read when the effects are made)
     if (!audio->init(std::clamp(s.voices, 8, 256))) return false;
+    if (lib && s.reverb && audio->hasEffects()) acoustics_ = std::make_unique<AcousticMap>(sim.route, *lib);
     audio->masterVolume = float(std::clamp(s.volume, 0.0, 4.0));
     audio_ = std::move(audio);
     train_ = std::make_unique<TrainSounds>(*audio_, sim);
@@ -85,6 +90,7 @@ void SoundManager::update(Simulation& sim, double dt, const SoundListener& l) {
     const auto& cars = sim.train->cars;
     frames_.resize(cars.size());
     for (std::size_t i = 0; i < cars.size(); ++i) frames_[i] = {cars[i].position, cars[i].X, cars[i].Y, cars[i].Z};
+    if (acoustics_) audio_->setEnvironment(acoustics_->at(sim.train->front - 0.5 * sim.train->length()));
     audio_->update(dt, {l.position, l.right, l.up, l.forward, l.interior ? driverCar_ : -1}, frames_);
 }
 

@@ -5,6 +5,8 @@
 
 #include <AL/al.h>
 #include <AL/alc.h>
+#include <AL/efx.h>
+#include <AL/efx-presets.h>
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +32,191 @@ double anchoredGain(const SoundAnchor& at, double radius, double volume, const A
 }
 } // namespace
 
+// ---------------------------------------------------------------- acoustics (EFX)
+struct AudioSystem::Efx {
+    LPALGENEFFECTS genEffects = nullptr;
+    LPALDELETEEFFECTS deleteEffects = nullptr;
+    LPALEFFECTI effecti = nullptr;
+    LPALEFFECTF effectf = nullptr;
+    LPALEFFECTFV effectfv = nullptr;
+    LPALGENAUXILIARYEFFECTSLOTS genSlots = nullptr;
+    LPALDELETEAUXILIARYEFFECTSLOTS deleteSlots = nullptr;
+    LPALAUXILIARYEFFECTSLOTI sloti = nullptr;
+    LPALAUXILIARYEFFECTSLOTF slotf = nullptr;
+    LPALGENFILTERS genFilters = nullptr;
+    LPALDELETEFILTERS deleteFilters = nullptr;
+    LPALFILTERI filteri = nullptr;
+    LPALFILTERF filterf = nullptr;
+    ALuint effect = 0, slot = 0;
+    ALuint muffled = 0;   // direct path of outside sounds in a closed cab
+    ALuint dimSend = 0;   // reverb send of the cab's own sounds
+    bool eax = false;     // EAX reverb (else the standard one)
+    EFXEAXREVERBPROPERTIES now{}, target{};
+    bool dirty = true;
+};
+
+namespace {
+// Each space's reverb (OpenAL Soft's EFX presets, a little tuned for railways).
+EFXEAXREVERBPROPERTIES spacePreset(AcousticSpace s) {
+    switch (s) {
+    case AcousticSpace::Tunnel: { // a long concrete tube: dense, long, dark echoes
+        EFXEAXREVERBPROPERTIES p = EFX_REVERB_PRESET_DRIVING_TUNNEL;
+        p.flGain = 0.5f;
+        return p;
+    }
+    case AcousticSpace::Station: {
+        EFXEAXREVERBPROPERTIES p = EFX_REVERB_PRESET_CITY_SUBWAY;
+        p.flGain = 0.32f;
+        return p;
+    }
+    case AcousticSpace::Cutting: {
+        EFXEAXREVERBPROPERTIES p = EFX_REVERB_PRESET_OUTDOORS_VALLEY;
+        p.flGain = 0.25f;
+        return p;
+    }
+    default: {
+        EFXEAXREVERBPROPERTIES p = EFX_REVERB_PRESET_OUTDOORS_ROLLINGPLAINS;
+        p.flGain = 0.06f;
+        return p;
+    }
+    }
+}
+template <class F>
+F proc(const char* name) { return reinterpret_cast<F>(alGetProcAddress(name)); }
+} // namespace
+
+void AudioSystem::initEffects() {
+    auto* dev = static_cast<ALCdevice*>(device_);
+    if (!alcIsExtensionPresent(dev, "ALC_EXT_EFX")) {
+        log::info("audio: no EFX (reverb, cab filter off)");
+        return;
+    }
+    auto e = std::make_unique<Efx>();
+    e->genEffects = proc<LPALGENEFFECTS>("alGenEffects");
+    e->deleteEffects = proc<LPALDELETEEFFECTS>("alDeleteEffects");
+    e->effecti = proc<LPALEFFECTI>("alEffecti");
+    e->effectf = proc<LPALEFFECTF>("alEffectf");
+    e->effectfv = proc<LPALEFFECTFV>("alEffectfv");
+    e->genSlots = proc<LPALGENAUXILIARYEFFECTSLOTS>("alGenAuxiliaryEffectSlots");
+    e->deleteSlots = proc<LPALDELETEAUXILIARYEFFECTSLOTS>("alDeleteAuxiliaryEffectSlots");
+    e->sloti = proc<LPALAUXILIARYEFFECTSLOTI>("alAuxiliaryEffectSloti");
+    e->slotf = proc<LPALAUXILIARYEFFECTSLOTF>("alAuxiliaryEffectSlotf");
+    e->genFilters = proc<LPALGENFILTERS>("alGenFilters");
+    e->deleteFilters = proc<LPALDELETEFILTERS>("alDeleteFilters");
+    e->filteri = proc<LPALFILTERI>("alFilteri");
+    e->filterf = proc<LPALFILTERF>("alFilterf");
+    if (!e->genEffects || !e->effecti || !e->genSlots || !e->sloti || !e->genFilters || !e->filteri || !e->filterf) return;
+    alGetError();
+    e->genEffects(1, &e->effect);
+    e->genSlots(1, &e->slot);
+    if (alGetError() != AL_NO_ERROR) return;
+    e->effecti(e->effect, AL_EFFECT_TYPE, AL_EFFECT_EAXREVERB);
+    e->eax = alGetError() == AL_NO_ERROR;
+    if (!e->eax) e->effecti(e->effect, AL_EFFECT_TYPE, AL_EFFECT_REVERB);
+    e->genFilters(1, &e->muffled);
+    e->filteri(e->muffled, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+    e->filterf(e->muffled, AL_LOWPASS_GAIN, 1.0f);
+    e->filterf(e->muffled, AL_LOWPASS_GAINHF, cabMuffle);
+    e->genFilters(1, &e->dimSend);
+    e->filteri(e->dimSend, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+    e->filterf(e->dimSend, AL_LOWPASS_GAIN, 0.25f);
+    e->filterf(e->dimSend, AL_LOWPASS_GAINHF, 0.5f);
+    e->now = e->target = spacePreset(AcousticSpace::Open);
+    efx_ = std::move(e);
+    updateEffects(0.0);
+    log::info("audio: EFX {} reverb", efx_->eax ? "EAX" : "standard");
+}
+
+void AudioSystem::setEnvironment(AcousticSpace space) {
+    if (space == space_) return;
+    space_ = space;
+    if (efx_) efx_->target = spacePreset(space), efx_->dirty = true;
+}
+
+void AudioSystem::updateEffects(double dt) {
+    Efx& e = *efx_;
+    if (!e.dirty) return;
+    // every field moves towards the target's (about a second; the walls of a portal close in
+    // quickly at speed but the ear notices a jump)
+    const float k = dt <= 0.0 ? 1.0f : float(std::min(1.0, dt * 2.5));
+    auto* a = reinterpret_cast<float*>(&e.now);
+    const auto* b = reinterpret_cast<const float*>(&e.target);
+    constexpr std::size_t kFloats = sizeof(EFXEAXREVERBPROPERTIES) / sizeof(float);
+    float change = 0.0f;
+    for (std::size_t i = 0; i < kFloats; ++i) {
+        const float d = b[i] - a[i];
+        a[i] += k * d;
+        change = std::max(change, std::abs(d));
+    }
+    e.now.iDecayHFLimit = e.target.iDecayHFLimit;
+    if (change < 1e-4f) e.now = e.target, e.dirty = false;
+    const EFXEAXREVERBPROPERTIES& p = e.now;
+    if (e.eax) {
+        e.effectf(e.effect, AL_EAXREVERB_DENSITY, p.flDensity);
+        e.effectf(e.effect, AL_EAXREVERB_DIFFUSION, p.flDiffusion);
+        e.effectf(e.effect, AL_EAXREVERB_GAIN, p.flGain);
+        e.effectf(e.effect, AL_EAXREVERB_GAINHF, p.flGainHF);
+        e.effectf(e.effect, AL_EAXREVERB_GAINLF, p.flGainLF);
+        e.effectf(e.effect, AL_EAXREVERB_DECAY_TIME, p.flDecayTime);
+        e.effectf(e.effect, AL_EAXREVERB_DECAY_HFRATIO, p.flDecayHFRatio);
+        e.effectf(e.effect, AL_EAXREVERB_DECAY_LFRATIO, p.flDecayLFRatio);
+        e.effectf(e.effect, AL_EAXREVERB_REFLECTIONS_GAIN, p.flReflectionsGain);
+        e.effectf(e.effect, AL_EAXREVERB_REFLECTIONS_DELAY, p.flReflectionsDelay);
+        e.effectfv(e.effect, AL_EAXREVERB_REFLECTIONS_PAN, p.flReflectionsPan);
+        e.effectf(e.effect, AL_EAXREVERB_LATE_REVERB_GAIN, p.flLateReverbGain);
+        e.effectf(e.effect, AL_EAXREVERB_LATE_REVERB_DELAY, p.flLateReverbDelay);
+        e.effectfv(e.effect, AL_EAXREVERB_LATE_REVERB_PAN, p.flLateReverbPan);
+        e.effectf(e.effect, AL_EAXREVERB_ECHO_TIME, p.flEchoTime);
+        e.effectf(e.effect, AL_EAXREVERB_ECHO_DEPTH, p.flEchoDepth);
+        e.effectf(e.effect, AL_EAXREVERB_MODULATION_TIME, p.flModulationTime);
+        e.effectf(e.effect, AL_EAXREVERB_MODULATION_DEPTH, p.flModulationDepth);
+        e.effectf(e.effect, AL_EAXREVERB_AIR_ABSORPTION_GAINHF, p.flAirAbsorptionGainHF);
+        e.effectf(e.effect, AL_EAXREVERB_HFREFERENCE, p.flHFReference);
+        e.effectf(e.effect, AL_EAXREVERB_LFREFERENCE, p.flLFReference);
+        e.effectf(e.effect, AL_EAXREVERB_ROOM_ROLLOFF_FACTOR, p.flRoomRolloffFactor);
+        e.effecti(e.effect, AL_EAXREVERB_DECAY_HFLIMIT, p.iDecayHFLimit);
+    } else {
+        e.effectf(e.effect, AL_REVERB_DENSITY, p.flDensity);
+        e.effectf(e.effect, AL_REVERB_DIFFUSION, p.flDiffusion);
+        e.effectf(e.effect, AL_REVERB_GAIN, p.flGain);
+        e.effectf(e.effect, AL_REVERB_GAINHF, p.flGainHF);
+        e.effectf(e.effect, AL_REVERB_DECAY_TIME, p.flDecayTime);
+        e.effectf(e.effect, AL_REVERB_DECAY_HFRATIO, p.flDecayHFRatio);
+        e.effectf(e.effect, AL_REVERB_REFLECTIONS_GAIN, p.flReflectionsGain);
+        e.effectf(e.effect, AL_REVERB_REFLECTIONS_DELAY, p.flReflectionsDelay);
+        e.effectf(e.effect, AL_REVERB_LATE_REVERB_GAIN, p.flLateReverbGain);
+        e.effectf(e.effect, AL_REVERB_LATE_REVERB_DELAY, p.flLateReverbDelay);
+        e.effectf(e.effect, AL_REVERB_AIR_ABSORPTION_GAINHF, p.flAirAbsorptionGainHF);
+        e.effectf(e.effect, AL_REVERB_ROOM_ROLLOFF_FACTOR, p.flRoomRolloffFactor);
+        e.effecti(e.effect, AL_REVERB_DECAY_HFLIMIT, p.iDecayHFLimit);
+    }
+    e.sloti(e.slot, AL_EFFECTSLOT_EFFECT, ALint(e.effect)); // (re)loads the changed effect
+}
+
+void AudioSystem::route(unsigned source, bool insideListenerFrame, bool listenerInside) {
+    if (!efx_) return;
+    const Efx& e = *efx_;
+    const bool muffle = listenerInside && !insideListenerFrame;
+    alSourcei(source, AL_DIRECT_FILTER, ALint(muffle ? e.muffled : AL_FILTER_NULL));
+    alSource3i(source, AL_AUXILIARY_SEND_FILTER, ALint(e.slot), 0, ALint(insideListenerFrame ? e.dimSend : AL_FILTER_NULL));
+}
+
+// The Doppler factor c / (c + dr/dt), dr/dt the rate the source's distance grows; smoothed, and
+// a jump (the camera switched, a teleport) only resets it.
+double AudioSystem::dopplerShift(double& lastDistance, double& shift, double distance, double dt) const {
+    constexpr double c = 343.0;
+    double target = 1.0;
+    if (doppler > 0.0f && lastDistance >= 0.0 && dt > 1e-4) {
+        const double rate = (distance - lastDistance) / dt;
+        if (std::abs(rate) < 200.0) target = c / (c + double(doppler) * rate);
+    }
+    lastDistance = distance;
+    shift += (target - shift) * std::min(1.0, dt * 10.0);
+    return shift;
+}
+
+AudioSystem::AudioSystem() = default;
+
 AudioSystem::~AudioSystem() {
     if (!context_) return;
     for (Stream& st : streams_) destroy(st);
@@ -39,6 +226,13 @@ AudioSystem::~AudioSystem() {
     }
     for (Buffer& b : buffers_)
         if (b.al) alDeleteBuffers(1, &b.al);
+    if (efx_) {
+        efx_->deleteSlots(1, &efx_->slot);
+        efx_->deleteEffects(1, &efx_->effect);
+        efx_->deleteFilters(1, &efx_->muffled);
+        efx_->deleteFilters(1, &efx_->dimSend);
+        efx_.reset();
+    }
     alcMakeContextCurrent(nullptr);
     alcDestroyContext(static_cast<ALCcontext*>(context_));
     alcCloseDevice(static_cast<ALCdevice*>(device_));
@@ -50,7 +244,8 @@ bool AudioSystem::init(int voices) {
         log::warn("audio: no output device, sound disabled");
         return false;
     }
-    ALCcontext* ctx = alcCreateContext(dev, nullptr);
+    const ALCint attrs[] = {ALC_MAX_AUXILIARY_SENDS, 1, 0};
+    ALCcontext* ctx = alcCreateContext(dev, alcIsExtensionPresent(dev, "ALC_EXT_EFX") ? attrs : nullptr);
     if (!ctx || !alcMakeContextCurrent(ctx)) {
         if (ctx) alcDestroyContext(ctx);
         alcCloseDevice(dev);
@@ -71,6 +266,7 @@ bool AudioSystem::init(int voices) {
         voices_.push_back(s);
     }
     voiceOwner_.assign(voices_.size(), 0);
+    initEffects();
     const char* name = alcGetString(dev, ALC_DEVICE_SPECIFIER);
     log::info("audio: OpenAL {} ({} voices)", name ? name : "?", voices_.size());
     return true;
@@ -226,7 +422,9 @@ void AudioSystem::update(double dt, const AudioListener& listener, std::span<con
             }
         }
         s.gain = anchoredGain(s.at, s.radius, s.volume, listener, frames, rel[i]);
+        dopplerShift(s.distance, s.shift, glm::length(glm::dvec3(rel[i])), dt);
     }
+    if (efx_) updateEffects(dt);
     // release voices of stopped sounds, erase them
     for (std::size_t i = 0; i < sounds_.size();) {
         if (sounds_[i].stopped) {
@@ -276,6 +474,9 @@ void AudioSystem::update(double dt, const AudioListener& listener, std::span<con
         const double g = anchoredGain(st.at, st.radius, st.volume, listener, frames, r);
         alSourcef(st.source, AL_GAIN, float(g) * master);
         alSource3f(st.source, AL_POSITION, r.x, r.y, r.z);
+        const bool inside = listener.insideFrame >= 0 && st.at.frame == listener.insideFrame;
+        alSourcef(st.source, AL_PITCH, float(inside ? 1.0 : dopplerShift(st.distance, st.shift, glm::length(glm::dvec3(r)), dt)));
+        route(st.source, inside, listener.insideFrame >= 0);
         refill(st);
         if (g > 1e-4) ++audible_;
         ++i;
@@ -300,8 +501,10 @@ void AudioSystem::update(double dt, const AudioListener& listener, std::span<con
             start = true;
         }
         const ALuint src = voices_[std::size_t(s.voice)];
+        const bool inside = listener.insideFrame >= 0 && s.at.frame == listener.insideFrame;
         alSourcef(src, AL_GAIN, float(s.gain) * master);
-        alSourcef(src, AL_PITCH, float(std::clamp(s.pitch, 0.01, 8.0)));
+        alSourcef(src, AL_PITCH, float(std::clamp(s.pitch * (inside ? 1.0 : s.shift), 0.01, 8.0)));
+        route(src, inside, listener.insideFrame >= 0);
         alSource3f(src, AL_POSITION, rel[i].x, rel[i].y, rel[i].z);
         if (start) alSourcePlay(src);
     }

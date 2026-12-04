@@ -75,7 +75,21 @@ double TrafficTrain::spawnFront() const {
     return dir_ > 0 ? std::max(len + 1.0, stopPosition(*startStation_)) : std::min(route_.endPosition() - 61.0, stopPosition(*startStation_) + len);
 }
 
+void TrafficTrain::resumeWorld(double speed) {
+    spawn(0.0);
+    train_->speed = speed;
+    if (speed > 0.1) train_->brakeNotch = 0;
+}
+
 void TrafficTrain::spawn(double clock) {
+    if (worldFollower_) { // on the world's railway: its driver has put the follower's start
+        train_->useFollower(worldFollower_);
+        train_->placeAt(0.0);
+        train_->heading = 1, train_->reverser = 1;
+        hold();
+        state_ = State::Running;
+        return;
+    }
     // a down train on a double track runs on its down line (where one covers its start)
     line_ = 0;
     const double front = spawnFront();
@@ -196,7 +210,30 @@ bool TrafficTrain::tryArrive(const Simulation& sim, std::size_t station) {
     return true;
 }
 
+std::string orderText(const TrainOrder& o) {
+    std::string t;
+    switch (o.kind) {
+    case TrainOrder::Kind::Stop: t = "정지"; break;
+    case TrainOrder::Kind::Hold: t = "출발 보류"; break;
+    case TrainOrder::Kind::Proceed: t = "출발 허가"; break;
+    case TrainOrder::Kind::None: break;
+    }
+    if (o.speedLimit) t += std::format("{}서행 {:.0f}", t.empty() ? "" : " · ", *o.speedLimit * 3.6);
+    return t;
+}
+
 void TrafficTrain::drive(const Simulation& sim) {
+    // the dispatcher's order first: stop at once, stay standing, or leave the stop now
+    if (order.kind == TrainOrder::Kind::Stop || (order.kind == TrainOrder::Kind::Hold && std::abs(train_->speed) < 0.1)) {
+        train_->reverser = 1, train_->emergency = false, train_->powerNotch = 0, train_->brakeNotch = train_->maxBrake();
+        target_ = 0.0;
+        return;
+    }
+    if (order.kind == TrainOrder::Kind::Proceed && !worldDriver_) {
+        if (stop_) stop_->departAt = std::min(stop_->departAt, sim.time + 6.0); // doors close, then away
+        order.kind = TrainOrder::Kind::None;
+    }
+    if (worldDriver_) return worldDriver_(*this, sim);
     TrainSim& tr = *train_;
     const int d = dir_;
     const double lead = tr.lead();
@@ -263,6 +300,7 @@ void TrafficTrain::drive(const Simulation& sim) {
     if (trace && std::abs(tr.speed) < 0.1 && std::fmod(sim.time, 20.0) < 0.05)
         phx::log::info("traffic {} stopped at {:.0f} m: vt {:.1f} km/h, limit {:.0f}, sig {:.0f}, next stop {} ({:.0f} m)", name(), lead, target * 3.6,
                        route_.speedLimitAt(lead) * 3.6, signalSpeed_ * 3.6, next ? int(*next) : -1, next ? ahead(stopPosition(*next)) : 0.0);
+    if (order.speedLimit) target = std::min(target, *order.speedLimit); // 서행
     setHandles(target, curve.needed(), comfortable);
     target_ = target < 0.3 && std::abs(tr.speed) < 0.5 ? 0.0 : target;
 }
@@ -339,6 +377,7 @@ Expected<TrafficEntry> parseEntry(const std::filesystem::path& file, const JSON&
     if (j.has("maxSpeed")) o.maxSpeed = j.num("maxSpeed", 0.0) / 3.6;
     o.stops = j.flag("stops", true);
     o.direction = j.str("direction", "up") == "down" ? -1 : 1;
+    o.from = j.str("from"), o.to = j.str("to");
     if (j["dwell"].isNumber() && j["dwell"].number() >= 0) o.dwell = j["dwell"].number();
     for (const JSON& s : j["sidings"].items())
         if (s.isString()) o.sidings.push_back(s.string());

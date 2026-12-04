@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <filesystem>
 #include <format>
@@ -87,6 +88,97 @@ Expected<Ways> loadOsm(const std::filesystem::path& file) {
         if (w.lat.size() >= 2) ways[w.id] = std::move(w);
     }
     return ways;
+}
+
+// ---------------------------------------------------------------- buildings
+
+// OSM building=* → the kinds the terrain draws (terrain/Buildings.hpp), or -1 to leave out:
+// roofs, station halls and canopies stand over the tracks.
+int buildingKind(const std::string& b) {
+    static const std::map<std::string, int> kinds{
+        {"house", 1},       {"detached", 1},    {"residential", 1}, {"semidetached_house", 1}, {"terrace", 1}, {"bungalow", 1},
+        {"apartments", 2},  {"dormitory", 2},
+        {"commercial", 3},  {"retail", 3},      {"office", 3},      {"hotel", 3},              {"supermarket", 3},
+        {"industrial", 4},  {"warehouse", 4},   {"factory", 4},     {"manufacture", 4},        {"storage_tank", 4}, {"hangar", 4},
+        {"school", 5},      {"university", 5},  {"college", 5},     {"hospital", 5},           {"church", 5},       {"public", 5}, {"government", 5},
+        {"civic", 5},       {"kindergarten", 5}, {"temple", 5},     {"sports_hall", 5},
+        {"greenhouse", 6},  {"farm_auxiliary", 6}, {"barn", 6},     {"shed", 6},               {"cowshed", 6},      {"farm", 6},   {"stable", 6},
+        {"roof", -1},       {"train_station", -1}, {"transportation", -1}, {"carport", -1},    {"bridge", -1},      {"construction", -1}, {"ruins", -1}};
+    const auto it = kinds.find(b);
+    return it != kinds.end() ? it->second : 0;
+}
+
+// Height (m): `height`, else `building:levels` × 3 m + 1, else the kind's usual one.
+double buildingHeight(const std::map<std::string, std::string>& tags, int kind) {
+    auto number = [&](const char* key) -> std::optional<double> {
+        const auto it = tags.find(key);
+        if (it == tags.end()) return std::nullopt;
+        char* end = nullptr;
+        const double v = std::strtod(it->second.c_str(), &end);
+        return end != it->second.c_str() && v > 0.0 ? std::optional(v) : std::nullopt;
+    };
+    if (const auto h = number("height")) return std::clamp(*h, 2.0, 600.0);
+    if (const auto l = number("building:levels")) return std::clamp(*l * 3.0 + 1.0, 3.0, 600.0);
+    static constexpr std::array<double, 7> kUsual{7.0, 6.0, 45.0, 12.0, 9.0, 12.0, 3.5};
+    return kUsual[std::size_t(std::max(0, kind))];
+}
+
+// "buildings": { "osm": [files], "width": m } → <output>.buildings.json: every OSM building whose
+// centre lies within `width` of the reference track, as a ring of map points (1e-7°, the first
+// absolute from the origin, the rest as differences), its height (dm) and kind. ODbL.
+template <class Near>
+int writeBuildings(const JSON& cfg, const std::filesystem::path& dir, const std::string& base, Near&& nearReference) {
+    const JSON& b = cfg["buildings"];
+    if (!b.isObject()) return 0;
+    const double width = b.num("width", 400.0);
+    std::vector<std::filesystem::path> files;
+    if (b["osm"].isString()) files.push_back(dir / b["osm"].string());
+    for (const JSON& f : b["osm"].items()) files.push_back(dir / f.string());
+    std::string out;
+    std::size_t count = 0, skipped = 0;
+    double lat0 = 0.0, lon0 = 0.0;
+    std::set<long long> seen;
+    for (const auto& file : files) {
+        const auto parsed = JSON::parseFile(file);
+        if (!parsed) return phx::log::error("buildings: {}: {}", file.string(), parsed.error()), -1;
+        for (const JSON& e : (*parsed)["elements"].items()) {
+            const long long id = static_cast<long long>(e.num("id", 0.0));
+            if (e.str("type") != "way" || !seen.insert(id).second) continue;
+            std::map<std::string, std::string> tags;
+            for (const auto& [k, v] : e["tags"].members()) tags[k] = v.isString() ? v.string() : std::format("{:g}", v.number());
+            const int kind = buildingKind(tags["building"]);
+            const auto& g = e["geometry"].items();
+            if (kind < 0 || g.size() < 4) {
+                ++skipped;
+                continue;
+            }
+            double la = 0.0, lo = 0.0;
+            for (std::size_t i = 0; i + 1 < g.size(); ++i) la += g[i].num("lat", 0.0), lo += g[i].num("lon", 0.0); // (closed ring: the last repeats the first)
+            la /= double(g.size() - 1), lo /= double(g.size() - 1);
+            if (nearReference(la, lo) > width) {
+                ++skipped;
+                continue;
+            }
+            if (count == 0) lat0 = std::round(la * 1e4) / 1e4, lon0 = std::round(lo * 1e4) / 1e4;
+            out += std::format("{}[{},{}", count ? ",\n  " : "  ", std::lround(buildingHeight(tags, kind) * 10.0), kind);
+            long long pla = std::llround((g[0].num("lat", 0.0) - lat0) * 1e7), plo = std::llround((g[0].num("lon", 0.0) - lon0) * 1e7);
+            out += std::format(",{},{}", pla, plo);
+            for (std::size_t i = 1; i + 1 < g.size(); ++i) {
+                const long long qa = std::llround((g[i].num("lat", 0.0) - lat0) * 1e7), qo = std::llround((g[i].num("lon", 0.0) - lon0) * 1e7);
+                out += std::format(",{},{}", qa - pla, qo - plo);
+                pla = qa, plo = qo;
+            }
+            out += "]";
+            ++count;
+        }
+    }
+    std::ofstream f(dir / (base + ".buildings.json"));
+    f << std::format("// ots_survey가 만든 건물 (docs/terrain.md \"건물\"). © OpenStreetMap contributors, ODbL.\n"
+                     "// 항목: [높이 dm, 종류(0 기타 1 주택 2 아파트 3 상업 4 공업 5 공공 6 농업), 첫 점 위도·경도(1e-7°, origin 기준), 다음 점들의 차분…]\n"
+                     "{{\n\"origin\": [{:.4f}, {:.4f}],\n\"buildings\": [\n{}\n]\n}}\n",
+                     lat0, lon0, out);
+    phx::log::info("buildings: {} within {:.0f} m of the reference ({} left out)", count, width, skipped);
+    return int(count);
 }
 
 // ---------------------------------------------------------------- polylines
@@ -299,46 +391,49 @@ Alignment fitAlignment(const Poly& ref, double s0, double s1, double window, dou
         merged.push_back(g);
     }
     // The curvature of every curve is chosen so that the model leaves it with the heading of the
-    // straight that follows (that straight's surveyed mean heading, so it does not drift sideways
-    // along it). The transition curves are centred on the boundaries between the elements, which
-    // leaves the heading gained over a curve unchanged. A straight whose curvature is dropped
-    // carries its error into the next curve instead of building up over the 12 km.
-    {
-        double heading = merged.front().curve ? theta.front() : merged.front().thetaMean;
-        for (std::size_t i = 0; i < merged.size(); ++i) {
-            Seg& g = merged[i];
+    // straight that follows (that straight's surveyed mean heading, plus a correction below). The
+    // transition curves are centred on the boundaries between the elements, which leaves the
+    // heading gained over a curve unchanged. A straight whose curvature is dropped carries its
+    // error into the next curve instead of building up.
+    auto cantOf = [&](double r) { return r == 0.0 ? 0.0 : std::copysign(rules::designCant(std::abs(r), lineSpeed, rules::Bed::Ballast), r); };
+    auto deficiencyOf = [&](double r) { return r == 0.0 ? 0.0 : std::copysign(rules::equilibriumCant(std::abs(r), lineSpeed) - std::abs(cantOf(r)), r); };
+    auto toCurves = [&](std::vector<Seg> elems, const std::vector<double>& bias) {
+        double heading = elems.front().curve ? theta.front() : elems.front().thetaMean + bias.front();
+        for (std::size_t i = 0; i < elems.size(); ++i) {
+            Seg& g = elems[i];
             if (!g.curve) continue;
-            const double target = i + 1 < merged.size() && !merged[i + 1].curve ? merged[i + 1].thetaMean : g.thetaEnd;
+            const double target = i + 1 < elems.size() && !elems[i + 1].curve ? elems[i + 1].thetaMean + bias[i + 1] : g.thetaEnd;
             g.k = (target - heading) / std::max(g.b - g.a, 1.0);
             heading = target;
             if (std::abs(g.k) < 1.0 / 60000.0) g.curve = false, g.k = 0.0; // the carried error left nothing of it: a straight
         }
-    }
-    // Entries with transition curves from the design rules (KR C-14020 3.5), centred on the
-    // boundary between two elements and short enough to leave room for the neighbours.
-    auto cantOf = [&](double r) { return r == 0.0 ? 0.0 : std::copysign(rules::designCant(std::abs(r), lineSpeed, rules::Bed::Ballast), r); };
-    auto deficiencyOf = [&](double r) { return r == 0.0 ? 0.0 : std::copysign(rules::equilibriumCant(std::abs(r), lineSpeed) - std::abs(cantOf(r)), r); };
-    for (std::size_t i = 0; i < merged.size(); ++i) {
-        const Seg& g = merged[i];
-        CurveEntry c;
-        c.radius = g.curve ? roundRadius(1.0 / g.k) : 0.0;
-        c.at = g.a;
-        if (!out.curves.empty() && out.curves.back().radius == c.radius) continue;
-        if (i > 0) {
-            const double prevRadius = out.curves.empty() ? 0.0 : out.curves.back().radius;
-            double len = rules::transitionLength((cantOf(c.radius) - cantOf(prevRadius)), deficiencyOf(c.radius) - deficiencyOf(prevRadius), lineSpeed);
-            const double room = 0.5 * std::min(merged[i - 1].b - merged[i - 1].a, g.b - g.a); // half of every element stays circular
-            len = std::floor(std::min(len, room) / 5.0) * 5.0;
-            if (len >= 10.0) c.at = std::max(g.a - 0.5 * len, out.curves.empty() ? 0.0 : out.curves.back().at + out.curves.back().transition), c.transition = len;
+        // entries with transition curves from the design rules (KR C-14020 3.5), centred on the
+        // boundary between two elements and short enough to leave room for the neighbours
+        std::vector<CurveEntry> curves;
+        for (std::size_t i = 0; i < elems.size(); ++i) {
+            const Seg& g = elems[i];
+            CurveEntry c;
+            c.radius = g.curve ? roundRadius(1.0 / g.k) : 0.0;
+            c.at = g.a;
+            if (!curves.empty() && curves.back().radius == c.radius) continue;
+            if (i > 0) {
+                const double prevRadius = curves.empty() ? 0.0 : curves.back().radius;
+                double len = rules::transitionLength((cantOf(c.radius) - cantOf(prevRadius)), deficiencyOf(c.radius) - deficiencyOf(prevRadius), lineSpeed);
+                const double room = 0.5 * std::min(elems[i - 1].b - elems[i - 1].a, g.b - g.a); // half of every element stays circular
+                len = std::floor(std::min(len, room) / 5.0) * 5.0;
+                if (len >= 10.0) c.at = std::max(g.a - 0.5 * len, curves.empty() ? 0.0 : curves.back().at + curves.back().transition), c.transition = len;
+            }
+            curves.push_back(c);
         }
-        out.curves.push_back(c);
-    }
-    if (out.curves.empty() || out.curves.front().at > 0.0) out.curves.insert(out.curves.begin(), CurveEntry{});
-    for (CurveEntry& c : out.curves) c.at = std::round(c.at * 10.0) / 10.0, c.transition = std::round(c.transition);
-    // fit quality: integrate the model from the start and compare with the survey. The route is
-    // rotated freely (the terrain anchors orient it), so the start heading is searched.
-    const CurvatureModel model{out.curves};
-    auto trace = [&](double heading, std::vector<V2>& pts) {
+        if (curves.empty() || curves.front().at > 0.0) curves.insert(curves.begin(), CurveEntry{});
+        for (CurveEntry& c : curves) c.at = std::round(c.at * 10.0) / 10.0, c.transition = std::round(c.transition);
+        return curves;
+    };
+    // Rounded radii and transition curves each move the line sideways a little; over a long route
+    // (230 curves on 160 km) that adds up. So the model is traced and every straight's heading
+    // corrected to steer its end back onto the survey, a few times over.
+    auto traceFrom = [&](const std::vector<CurveEntry>& curves, double heading, std::vector<V2>& pts) {
+        const CurvatureModel model{curves};
         pts.clear();
         V2 pos = ref.pos(s0);
         double th = heading;
@@ -350,6 +445,33 @@ Alignment fitAlignment(const Poly& ref, double s0, double s1, double window, dou
             th += k * 0.5;
         }
     };
+    std::vector<double> bias(merged.size(), 0.0);
+    std::vector<V2> track;
+    const double startHeading = merged.front().curve ? theta.front() : merged.front().thetaMean;
+    auto offsetAtEnd = [&](std::size_t i) -> std::optional<double> { // the model's side offset where straight i ends
+        const std::size_t at = std::min(track.size() - 1, std::size_t(merged[i].b / 25.0));
+        const Poly::Hit hit = ref.nearest(track[at]);
+        if (std::abs(hit.s - (s0 + merged[i].b)) > 1000.0) return std::nullopt;
+        return hit.lateral;
+    };
+    // front to back: each correction moves everything after it, so the next straight is judged
+    // on the corrected trace (two passes settle what the curves' rounding still moves)
+    for (int pass = 0; pass < 2; ++pass)
+        for (std::size_t i = 0; i < merged.size(); ++i) {
+            if (merged[i].curve) continue;
+            for (int k = 0; k < 3; ++k) {
+                out.curves = toCurves(merged, bias);
+                traceFrom(out.curves, startHeading + bias.front(), track);
+                const auto off = offsetAtEnd(i);
+                if (!off || std::abs(*off) < 0.5) break;
+                // a right-hand offset (lateral > 0) is steered out by turning left (heading down)
+                bias[i] += std::clamp(-*off / std::max(merged[i].b - merged[i].a, 300.0), -0.02, 0.02);
+            }
+        }
+    out.curves = toCurves(merged, bias);
+    // fit quality: integrate the model from the start and compare with the survey. The route is
+    // rotated freely (the terrain anchors orient it), so the start heading is searched.
+    auto trace = [&](double heading, std::vector<V2>& pts) { traceFrom(out.curves, heading, pts); };
     auto error = [&](const std::vector<V2>& pts, double& max) {
         double sum = 0.0;
         max = 0.0;
@@ -360,15 +482,20 @@ Alignment fitAlignment(const Poly& ref, double s0, double s1, double window, dou
         return std::sqrt(sum / double(std::max<std::size_t>(pts.size(), 1)));
     };
     std::vector<V2> pts;
-    double bestRms = kInf, bestHeading = theta.front();
+    double bestRms = kInf, bestHeading = startHeading + bias.front();
     for (double dh = -0.01; dh <= 0.0101; dh += 0.0002) { // ±0.57° in 0.011° steps
         double mx;
-        trace(theta.front() + dh, pts);
+        trace(startHeading + bias.front() + dh, pts);
         const double r = error(pts, mx);
-        if (r < bestRms) bestRms = r, bestHeading = theta.front() + dh;
+        if (r < bestRms) bestRms = r, bestHeading = startHeading + bias.front() + dh;
     }
     trace(bestHeading, pts);
     out.rms = error(pts, out.max);
+    if (std::getenv("OTS_SURVEY_DEBUG")) // the model's distance from the survey along the route
+        for (std::size_t i = 0; i < pts.size(); i += 200) {
+            const Poly::Hit hit = ref.nearest(pts[i]);
+            phx::log::info("alignment at {:.1f} km: {:.1f} m off (nearest survey s {:.0f})", i * 25.0 / 1000.0, hit.lateral, hit.s - s0);
+        }
     return out;
 }
 
@@ -472,6 +599,7 @@ int main(int argc, char** argv) {
         bool terminal = false;
         bool pass = false;               // no platform on the reference track: trains pass
         bool stop = true;                // false: a platform, but the trains of this timetable pass
+        bool bare = false;               // a stop without a platform (a yard, a depot): "at" a map position
         double lo = kInf, hi = -kInf; // platform extent along the reference (survey s)
         double edge = kInf, far = 0.0; // lateral of the platform edge nearest the track, and of its far side
         int side = 1;                   // −1 left, +1 right
@@ -480,6 +608,14 @@ int main(int argc, char** argv) {
     for (const JSON& js : cfg["stations"].items()) {
         Station st;
         st.name = js.str("name"), st.terminal = js.flag("terminal", false), st.stop = js.flag("stop", true);
+        if (js.has("at")) { // a stop without a platform at a map position (a yard: trains start or end there)
+            const Poly::Hit h = ref->nearest(project(js["at"].num("lat", 0.0), js["at"].num("lon", 0.0)));
+            if (h.dist > 400.0) return phx::log::error("station {}: \"at\" is {:.0f} m from the reference track", st.name, h.dist), 1;
+            st.bare = true, st.lo = st.hi = h.s, st.edge = st.far = 0.0;
+            phx::log::info("station {}: a stop without a platform, s {:.0f} ({:.0f} m from the track)", st.name, h.s, h.dist);
+            stations.push_back(std::move(st));
+            continue;
+        }
         if (js["platforms"].size() == 0) { // a station without a platform on the reference: where its OSM node projects
             std::optional<Poly::Hit> at;
             for (const auto& [id, tags] : gNodeTags) {
@@ -868,6 +1004,11 @@ int main(int argc, char** argv) {
     };
     std::vector<Grade> grades;
     double z0 = rail.front();
+    struct FitPiece {
+        int first, second;
+        double slope, intercept; // height = intercept + slope · sample index
+    };
+    std::vector<FitPiece> fitted;
     {
         const int n = steps, kMin = 12;
         std::vector<double> px(std::size_t(n) + 1), pxx(px), py(px), pxy(px), pyy(px);
@@ -909,16 +1050,22 @@ int main(int argc, char** argv) {
         for (int e = n; e > 0; e = from[std::size_t(e)]) pieces.emplace_back(from[std::size_t(e)], e);
         std::ranges::reverse(pieces);
         const double limit = 10.0; // ‰: well inside the 15 permille of KR C-14020 3.7 at 120 km/h
-        double first = 0.0;
+        // each grade aims at the fitted line's height at its end from where the grades so far
+        // have got to: rounding (0.1 permille), the limit and merged grades are made up for on the
+        // next piece instead of adding up over the line (they once put Seoul 38 m in the air)
+        double sl0, a0;
+        line(pieces.front().first, pieces.front().second, sl0, a0);
+        z0 = a0;
+        double z = z0, current = 0.0;
         for (std::size_t k = 0; k < pieces.size(); ++k) {
             double sl, a;
             line(pieces[k].first, pieces[k].second, sl, a);
-            double permille = std::clamp(std::round(sl / 25.0 * 10000.0) / 10.0, -limit, limit);
-            if (k == 0) first = a;
-            if (!grades.empty() && std::abs(grades.back().permille - permille) < 0.5) continue;
-            grades.push_back({k == 0 ? 0.0 : pieces[k].first * 25.0, permille});
+            fitted.push_back({pieces[k].first, pieces[k].second, sl, a});
+            const double length = (pieces[k].second - pieces[k].first) * 25.0, target = a + sl * pieces[k].second;
+            const double permille = std::clamp(std::round((target - z) / length * 10000.0) / 10.0, -limit, limit);
+            if (grades.empty() || std::abs(current - permille) >= 0.5) grades.push_back({k == 0 ? 0.0 : pieces[k].first * 25.0, permille}), current = permille;
+            z += current / 1000.0 * length;
         }
-        z0 = first;
     }
     // a vertical curve never overlaps a transition curve (KR C-14020 4.2): move the change of grade
     // beyond the transition (the vertical curve is the radius 0.35·V² times the change)
@@ -936,6 +1083,24 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // every grade aimed again, after the changes of grade were moved, at the fitted height where
+    // it ends, from where the grades before it got to (no bias adds up along the line)
+    {
+        auto fitAt = [&](double t) {
+            const double x = t / 25.0;
+            for (const FitPiece& f : fitted)
+                if (x <= f.second || &f == &fitted.back()) return f.intercept + f.slope * x;
+            return z0;
+        };
+        const double limit = 10.0, total = (steps - 1) * 25.0;
+        double z = z0;
+        for (std::size_t k = 0; k < grades.size(); ++k) {
+            const double a = grades[k].at, b = k + 1 < grades.size() ? grades[k + 1].at : total;
+            if (b - a < 1.0) continue;
+            grades[k].permille = std::clamp(std::round((fitAt(b) - z) / (b - a) * 10000.0) / 10.0, -limit, limit);
+            z += grades[k].permille / 1000.0 * (b - a);
+        }
+    }
     auto railHeight = [&](double t) { // the route's own height: the grades integrated from the start
         double z = z0;
         for (std::size_t k = 0; k < grades.size(); ++k) {
@@ -945,6 +1110,8 @@ int main(int argc, char** argv) {
         }
         return z;
     };
+    if (std::getenv("OTS_SURVEY_DEBUG"))
+        for (int i = 0; i < steps; i += 40) phx::log::info("profile {:.0f} ground {:.1f} smooth {:.1f} rail {:.1f}", i * 25.0, ground[std::size_t(i)], rail[std::size_t(i)], railHeight(i * 25.0));
     double rmsHeight = 0.0;
     for (int i = 0; i < steps; ++i) rmsHeight += std::pow(railHeight(i * 25.0) - rail[std::size_t(i)], 2) / steps;
     phx::log::info("elevation: ground {:.1f}..{:.1f} m; {} grades, the fit differs from the smoothed DEM by {:.2f} m rms", *std::ranges::min_element(ground),
@@ -1070,7 +1237,7 @@ int main(int argc, char** argv) {
                 line(std::format("    {{ \"name\": \"{}\", \"at\": {:.0f}, \"pass\": true, \"platformLength\": 0 }}{}", st.name, at, i + 1 < stations.size() ? "," : ""));
                 continue;
             }
-            const double at = std::round(st.hi - s0 - 10.0);
+            const double at = std::round(st.hi - s0 - (st.bare ? 0.0 : 10.0));
             if (!st.stop) {
                 line(std::format("    {{ \"name\": \"{}\", \"at\": {:.0f}, \"pass\": true, \"platform\": \"{}\", \"platformLength\": {:.0f}, \"platformWidth\": {:.1f} }}{}", st.name, at,
                                  st.side < 0 ? "left" : "right", std::round(st.hi - st.lo), std::round((st.far - st.edge) * 10.0) / 10.0, i + 1 < stations.size() ? "," : ""));
@@ -1088,7 +1255,7 @@ int main(int argc, char** argv) {
             }
             prevAt = at;
             line(std::format("    {{ \"name\": \"{}\", \"at\": {:.0f}, \"platform\": \"{}\", \"platformLength\": {:.0f}, \"platformWidth\": {:.1f}{}{} }}{}", st.name, at,
-                             st.side < 0 ? "left" : "right", std::round(st.hi - st.lo), std::round((st.far - st.edge) * 10.0) / 10.0, timing, st.terminal ? ", \"terminal\": true" : "",
+                             st.bare ? "none" : st.side < 0 ? "left" : "right", std::round(st.hi - st.lo), std::round((st.far - st.edge) * 10.0) / 10.0, timing, st.terminal ? ", \"terminal\": true" : "",
                              i + 1 < stations.size() ? "," : ""));
         }
     }
@@ -1119,6 +1286,9 @@ int main(int argc, char** argv) {
         terr += std::format("    {{ \"track\": {:.0f}, \"lat\": {:.6f}, \"lon\": {:.6f}, \"elevation\": {:.1f} }}{}\n", t, la, lo, railHeight(t), t + 500.0 <= length + 1e-6 ? "," : "");
     }
     terr += std::format("  ],\n  \"zoom\": {},\n  \"width\": {:.0f}", zoom, demWidth);
+    const int buildingCount = writeBuildings(cfg, dir, base, [&](double la, double lo) { return ref->nearest(project(la, lo)).dist; });
+    if (buildingCount < 0) return 1;
+    if (buildingCount > 0) terr += std::format(",\n  \"buildings\": \"{}.buildings.json\"", base);
     if (!mergedBridges.empty()) {
         terr += ",\n  \"zones\": [\n";
         for (std::size_t i = 0; i < mergedBridges.size(); ++i)

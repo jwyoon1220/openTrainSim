@@ -152,6 +152,9 @@ core → platform → gpu → render / ui → (게임)
   - 그 밖: r/d
 - 듣는 사람이 다른 차량 안에 있으면 반경을 절반으로 줄입니다.
 - 실제 OpenAL 소스는 가장 큰 소리 N개(기본 64)에만 줍니다. 나머지는 재생 위치만 흘려보내다가, 다시 들릴 만큼 커지면 그 자리부터 이어서 재생합니다.
+- **공간 음향(OpenAL Soft EFX):** 장치에 EFX가 있으면 모든 음원이 잔향 하나로 보냅니다. `setEnvironment(AcousticSpace)`(열린 곳, 터널, 역, 절토)에 따라 EAX 잔향 매개변수가 약 1초에 걸쳐 바뀝니다. 듣는 사람이 운전실 안에 있으면 바깥 소리는 고역을 줄이고(`cabMuffle`), 운전실 자체 소리는 바깥 잔향으로 조금만 보냅니다.
+- **도플러:** 음원과 듣는 사람 사이 거리가 바뀌는 빠르기로 피치를 c/(c + dr/dt) 바꿉니다(부드럽게, 카메라 전환 같은 순간 이동은 무시). 듣는 사람이 있는 차량의 소리에는 적용하지 않습니다.
+- **`AcousticMap`(src/audio/Acoustics):** 노선 블록마다 공간을 정합니다. 파일 이름에 `tunnel`/`터널`이 든 오브젝트(지형이 만든 라이닝 포함)가 있으면 터널, 역 정지 위치 앞 250 m부터 뒤 50 m까지는 역, 나머지는 열린 곳입니다. 열차 가운데 위치로 고릅니다(KTX123: 터널 167.5 km, 역 11.8 km).
 
 ### 1.8 shaders
 - **`Bindless.glsl`:** 모든 셰이더가 공유하는 디스크립터 선언입니다.
@@ -190,6 +193,8 @@ core → platform → gpu → render / ui → (게임)
 | `Player` | 플레이어 위치(열차 / 도보 / 관제실), 몸(눈 위치·시선), 상호작용(E), 걷기, 안내 문구 |
 | `ControlDesk` | 관제센터 생성, 관제실 마우스 조작, 지시를 시뮬레이션이나 서버로 보내기 |
 | `DispatcherConsole` | 멀티플레이 관제사의 2D 콘솔 창 |
+| `WorldBoard` | 세계 모드의 2D 관제반(배선도, 진로·전철기 클릭, 확대·이동) |
+| `CTCWeb`(`ctc/`) | 웹 관제반 시작(`[ctc] webPort`, `--ctc-web`)과 매 프레임 요청 처리 |
 | `RadioLink` | 무선 교신 절차, 음성 합성·인식, 음성 채팅, 관제사의 음성 지시 |
 | `SettingsWindow` | 설정 창(그래픽, 시뮬레이션, 조작) |
 | `Autopilot` | 시험용 자동운전(`--autopilot`) |
@@ -216,7 +221,14 @@ core → platform → gpu → render / ui → (게임)
 - **`FunctionScript`:** openBVE 애니메이션 수식 언어 해석기입니다.
 - **`TrainParser`:** `train.dat`(성능, 편성), `panel.animated`, `sound.cfg`를 읽어 `TrainDef`를 만듭니다.
 - **`Controls`:** openBVE `controls.cfg`의 키 배치를 읽습니다. 노선이나 열차에 딸린 추가 배치도 합칩니다.
+- **`Gamepad`(src/game):** 첫 번째로 연결된 게임패드를 GLFW 표준 매핑(SDL 컨트롤러 DB)으로 읽습니다. 버튼 15개와 트리거 2개를 키와 같은 `Command`로 바꾸고(반복 입력은 누르고 있는 동안 0.25초마다), 보안 장치 키는 버튼을 놓을 때 플러그인에 놓임을 알립니다. 오른쪽 스틱은 시선, 왼쪽 스틱은 이동입니다(데드존 뒤 제곱 곡선). 배치는 JSON(`examples/gamepad.json`)으로 덮어씁니다.
 - **`route/NativeRoute`:** 자체 형식 `*.route.json`을 읽습니다. 데이터만으로 선로, 신호, 승강장을 절차적으로 만듭니다(`route-format.md`). `buildNativeRoute`는 이미 읽은 JSON에서 만듭니다. `loadAnyRoute`는 파일 이름으로 세계·자체·openBVE 형식을 고릅니다.
+- **`terrain/Buildings`:** OSM 건물 파일을 읽어 지도 역변환으로 노선 평면에 놓고, 200 m 칸마다 각기둥 메시(창문 무늬 벽, 귀 자르기 평지붕)로 합칩니다(`docs/terrain.md` "건물").
+- **절연구간:** `TrackFollower::powered(rear, front)`가 거짓이면(세계 모드 `WorldFollower`: 열차가 `RailSnapshot::neutralSections`에 걸침) `TrainSim`은 역행 견인력을 0으로 두고 `lineDead`를 세웁니다(HUD 표시).
+- **`world/WorldTurnouts`:** 세계 모드 분기기 부속(텅레일, 전철기, 크로싱 노스, 가드레일). 위상의 대향 천이에서 분기기와 두 갈래를 찾아, 첨단 기준 틀에서 크로싱 위치를 구합니다. HUD의 `switch ahead`는 세계 모드에서 `Simulation::switchInfoHook`(`WorldSignals::switchAhead`)로 채웁니다.
+- **`world/WorldCatenary`:** 세계 모드 전차선. 파티션마다 나란한 선로가 함께 쓰는 전주 위치를 정하고, 전주·문형(`buildMast`)과 경간 메시(전차선 편위, 조가선 처짐, 드로퍼)를 놓습니다(`docs/world-compile.md` "세계 모드"). 전주는 다른 선로를 2.6 m 비켜 섭니다.
+- **`route/BallastTexture`:** 도상 쇄석 텍스처(1 m 타일, 알베도·법선·ORM)를 사용자 캐시에 한 번 만듭니다. `TrackBuilder`의 도상 면이 씁니다. 그 위 90 m 안에는 각진 돌 메시를 더 놓습니다(`docs/route-format.md` "LOD").
+- **`route/AssetLibrary`:** 절차 구조물 라이브러리. 교량 상판·교각, 방음벽, 터널 갱문, 역사, 건널목을 몇 가지 수치로 만들어 `<procedural>asset/…` 객체로 등록합니다(같은 수치는 한 번만). 자체 노선의 `structures[]`가 씁니다.
 - **`route/WorldRoute`:** `drive`가 있는 세계 파일(`*.world.json`)을 컴파일하고(캐시 사용), `PathFinder`로 찾은 경로를 자체 노선 JSON으로 옮겨 `buildNativeRoute`로 만듭니다. edge 선형 요소 → `curves`/`grades`, 속성 → 속도 제한·보안장치, 승강장 → 역, 진행 방향 신호 → `signals.at`, 옆 선로 → `tracks[].profile`(하행 전용이면 `direction: down`) + `turnouts`(편개·건넘선·시저스), 갈라지는 나머지 → `lines`(지선, 지선 역). 경로를 지도 위 점(`trace`)으로도 돌려주고, `Route::mapAnchors`(지형 기준점)를 채웁니다. 멀티플레이 일치 값(`hash`, `worldRouteHash`)은 `infraHash`와 `drive`에서 만듭니다(`world-compile.md` "세계 달리기").
 
 ### 2.4 시뮬레이션 `sim/`
@@ -249,7 +261,7 @@ core → platform → gpu → render / ui → (게임)
   - `finish()`가 선형, 프레임별 횡메르카토르, 주소 조회 표(`AddressTable`: edge·부분·전철기·진로·신호기·포트)를 만듭니다. `find*`는 이분 탐색입니다.
   - 경합 목록은 edge별·전철기별 진로 목록에서 구합니다(진로 쌍 전수 비교가 아님).
 - **`MacroRouting`(C2):** 거시 시설의 기준점(자기 선로에서 거시 위치에 가장 가까운 점), 연결 판정(`confirmed`/`mismatch`/`unverified`), `MacroRoutingGraph`(검증된 연결만 열차 경로, 나머지는 추정; 시설별 인접 목록으로 탐색), 노선 `traversal` 검사. 선로 거리는 두 시설 근처만 도는 탐색이라 상태를 해시 맵에 두고, 목표 edge는 양 끝에서 닿는 경우를 모두 비교합니다.
-- **`Cache`(C3):** `.otscache` 읽기·쓰기(명세 §6.2, 모든 범위 검사, 결정적), `infraHash`·`localeHash`·`assetHash`·입력 해시, `compileCached`.
+- **`Cache`(C3):** `.otscache` 읽기·쓰기(명세 §6.2, 모든 범위 검사, 결정적), `infraHash`·`localeHash`·`assetHash`·입력 해시, `compileCached`. `openCacheLazy`/`compileCachedLazy`: 골격만 두고 부분별 형상을 파일에서 필요할 때 읽음(`RailSnapshot::GeometryLoader`, LRU 예산).
 - **`Save`(C3):** 저장 데이터(영속 키 + offset), `migrations.json`(이름 바꿈, edge 분할), `resolveSave`(풀리지 않으면 거부), `unmigratedKeys`.
 - **`LRS`(C4):** 노선 기준별 구간·이정 방정식, `chainagesAt`(edge별 정렬로 그 edge의 구간만 봄), `positionsAt`(목록, `track` 거르개, `near` 힌트, 시작점 정렬 + 최대 끝점 배열).
 - **`PathFinder`, `Interlocking`, `Schematic`(C5):** 차량 호환성 거르개(§7.4)를 쓰는 경로 탐색(역전 비용), 진로 설정·해정·쇄정, CTC 배선도 배치와 SVG.
@@ -272,21 +284,58 @@ core → platform → gpu → render / ui → (게임)
 - 어느 구간에 어떤 장치가 설치됐는지는 노선의 `safetyZones`가 정합니다.
 
 ### 2.6 렌더링 `render/`
+
+#### 렌더러 구조
+게임이 보는 것은 `Renderer` 하나입니다(설정, 고정할 객체, `render()`, 통계). 안쪽은 제 상태만 가진 작은 모듈들이 한 방향으로 데이터를 넘깁니다. 앞 단계의 결과만 읽고, 뒤 단계를 모릅니다.
+
+| 모듈 | 하는 일 | 가진 상태 |
+|---|---|---|
+| `RenderSettings.hpp` | 설정·카메라·통계 타입(게임과 모듈이 함께 씀) | 없음 |
+| `RenderDevice` | Vulkan 장치, bindless, 업로드, GPU 시간 측정, 스왑체인, 프레임 슬롯(명령 버퍼·펜스·세마포어), 획득·제출·표시, vsync 페이싱 | 장치 객체, 슬롯 |
+| `RenderTargets` | AA 모드 → `RenderPath`(MSAA 수, 업스케일, 모션 벡터, 프레임 생성, 해상도, 밉 바이어스), 그 경로의 이미지와 그림자 아틀라스, 후처리 모듈(DLSS·AA·SSAO·블룸), 렌더 그래프 등록 | 이미지 |
+| `ScenePipelines` | 그 경로의 그래픽 파이프라인 | 파이프라인 |
+| `FrameView` | 한 프레임의 카메라(행렬, 지터, 절두체, 곡률)와 이전 프레임(`ViewHistory`). 값 타입 | 없음 |
+| `SceneStreamer` | 카메라 주변 정적 배치를 GPU 장면 배치로(노선 블록, 세계 파티션), 우선순위 유지, 미리 읽기 | 배치 표 |
+| `DynamicScene` | 움직이는 것(열차, 애니메이션 객체, 운전실, 관제센터, 세계 신호) → 항목 → 객체별 묶음(계수 정렬) → 평탄한 배열 `DynamicDraws`(인스턴스, 그리기 인스턴스, 간접 명령, 파이프라인별 목록) | 애니메이션 상태 |
+| `FrameLighting` | 해·달(물리 하늘) 또는 노선 빛, 그림자 캐스케이드, 안개, 배경, 날씨(젖음), 램프 → `GPUFrame` | 하늘·젖음 |
+| `FrameArena` | 프레임 슬롯마다 호스트 버퍼 한 덩어리: [`GPUFrame`][재질][인스턴스][그리기 인스턴스][간접 명령], 바뀐 것만 쓰고 flush | 슬롯 버퍼 |
+| `FrameRecorder` | 패스 기록: 그림자 → 장면 → SSAO·Hi-Z → 업스케일 → 후처리·UI → 표시. 이미지 접근은 렌더 그래프에 선언 | 없음(프레임마다 만듦) |
+
+한 프레임(`Renderer::render`): 슬롯·이미지 획득(`RenderDevice::begin`) → 스트리밍(텍스처, 메시) → `FrameView::make` → `FrameLighting::update`(그림자 캐스케이드가 무엇이 그림자를 드리울지 정하므로 먼저) → `SceneStreamer::update` → `DynamicScene::gather` → `layOut` → `FrameLighting::constants` → `FrameArena::write` → `GPUScene::prepare` → 컴퓨트(업로드, 컬링, 하늘빛, 램프) → `FrameRecorder::record` → `RenderDevice::submit` → `advance(ViewHistory)`. CPU 단계 시간(`Gather`, `Build`, `Record`, `Submit`)은 이 경계에서 잽니다.
+
 - **`Renderer`:** 장면 렌더러입니다.
-  - 흐름: HDR 장면(역Z, 모션 벡터) → DLSS/AA → 톤 매핑(+FXAA) → UI → DLSS 프레임 생성 → 스왑체인.
-  - 그리기 호출은 (오브젝트 부분, 재질) 쌍마다 하나입니다. 보이는 배치는 전부 인스턴스로 묶습니다.
-  - 좌표는 double로 계산하다가, 보이는 배치만 카메라 기준 float 변환으로 바꿉니다. 수백 km 노선에서도 정점이 떨리지 않는 이유입니다.
-  - 블록 단위 프러스텀 컬링, 그림자, SSAO, 반투명 정렬을 합니다.
+  - 흐름: [GPU 컬링·정렬, 하늘빛, 램프 클러스터(컴퓨트)] → 장면(장면 기준 선형 HDR, 역Z, 모션 벡터) → SSAO → DLSS/AA → 블룸·AgX 톤 매핑·야간시·sRGB(+FXAA) → UI → DLSS 프레임 생성 → 스왑체인.
+  - CPU는 움직이는 것만 다룹니다(열차, 애니메이션 오브젝트, 운전실, 관제센터, 세계 신호). 정적인 배치는 `GPUScene`이 GPU에서 고릅니다.
+  - 움직이는 것도 그리기 명령을 CPU가 배열로 쓰고 파이프라인마다 `vkCmdDrawIndexedIndirect` 한 번으로 그립니다(그림자 캐스케이드마다 하나, 반투명은 정렬해 하나).
+  - 좌표는 double로 계산하다가 GPU에는 배치(노선 블록, 세계 파티션) 원점 기준 float으로 둡니다. 매 프레임 CPU는 배치마다 원점 − 카메라만 씁니다.
+- **`GPUScene`:** GPU 구동 장면(데이터 지향).
+  - 정적 배치를 기기 메모리 인스턴스 풀(`GPUHeap`)에 한 번 올립니다. 객체 표(`ObjectId` → 그리기 범위·경계 구)와 그리기 표는 `MeshCache::Listener`가 메시 준비·퇴출 때 고칩니다.
+  - `Cull.comp`: 인스턴스마다 LOD·디테일 거리, 지구 곡률을 넣은 프러스텀·시야 거리, 그림자 캐스케이드 판정을 하고 버킷(불투명 단면/양면, 반투명, 캐스케이드 4)에 간접 그리기 명령을 씁니다. `BlendSort.comp`가 반투명을 뒤에서 앞으로 비토닉 정렬합니다. 그린 수는 몇 프레임 늦게 통계로 돌아옵니다.
+  - 반투명은 하나의 premultiplied 파이프라인: 덧셈 재질은 알파 0, 단면 재질은 재질 번호 31번 비트로 뒷면을 버립니다.
+- **`SkyEnvironment`:** 물리 하늘(`Sky.glsl`)에서 GPU가 만드는 하늘빛. 팔면체 환경 맵(128², GGX 거칠기별 5단 사전 필터 `EnvFilter.comp`), 9계수 구면조화 복사휘도(`EnvSH.comp`), 대기를 지난 해·달 조도, 눈의 적응 노출(수평 18 % 회색이 중간 회색; 어두울수록 덜 적응). 해·달이 0.5° 움직이면 다시 만듭니다.
+- **`LightList`:** 이 프레임의 램프(전조등, 세계 신호등). 64 px 타일 × 24 깊이 조각 클러스터마다 닿는 램프를 `LightCull.comp`가 적고, 픽셀은 제 클러스터 목록만 돕니다.
+- **셰이딩(`MeshBody.glsl`):** openBVE 식을 버린 자체 셰이딩. 장면 기준 빛 × 노출: GGX/Smith/Schlick + Lambert, 주광(해, 밤엔 달)과 캐스케이드 그림자, 하늘 SH 확산광과 사전 필터 반사(분할 합, 해석적 환경 BRDF, 반사 차폐), 램프, 발광(화면에 보이는 밝기로 고정: 화면용으로 만든 콘텐츠), 하늘빛 쪽으로 가는 대기 안개. 재질에 거칠기·금속성·노멀·ORM 맵이 있으면 쓰고(노멀은 화면 미분 접선틀), 없는 openBVE 재질은 유리 0.08, 나머지 0.8 거칠기. 색 텍스처는 sRGB 형식(선형으로 읽힘), 데이터 텍스처는 그대로.
+- **구름(`Clouds.glsl`, `FrameLighting::cloudConstants`):** 지구 곡률을 넣은 구름층 하나를 하늘 패스가 광선 행진합니다(층을 지나는 길이에 따라 16~32단계, 해 쪽 2단계, 첫 위치는 화소마다 엇갈리고 프레임마다 바뀌어 TAA/DLSS가 평균). 밀도는 미리 구운 주기 잡음 텍스처(256², 캐시)에서: 32 km 덮임 지도 × 두 적운 무늬(8 km·4 km 반복, 높이에 따라 서로 미끄러짐) × 높이에 따라 오르는 문턱(평평한 바닥, 둥근 꼭대기), 세부로 가장자리 침식, 덮임이 크면 층운. 빛: 구름 위 해(또는 달)의 Beer-Lambert와 powder, 두 갈래 위상(은빛 가장자리), 하늘 SH 주변광, 먼 구름은 지평선 연무로. 운저·두께·어둠은 날씨에서(비: 낮고 두껍고 어둡게), 구름장은 세계에 고정되어(카메라 좌표를 65,536 m 주기로 감음) `Weather::wind`/`windDirection`으로 시뮬레이션 시간에 따라 흐릅니다. 표면은 해 방향으로 구름층을 세 번 표본해 구름 그림자를 받습니다(해 조도는 구름 위 값, 평균 투과율은 노출 적응에만). 하늘은 불투명 물체 뒤에 깊이 시험(역Z의 0)으로 그려 보이는 하늘 화소만 계산합니다(1600×900 TAA에서 구름 약 0.3 ms).
+- **날씨(`Weather`, `Renderer::setWeather`):** 구름 덮임은 GPU 하늘 환경(`EnvSky.comp`: 흐린 하늘 쪽으로)과 위의 구름층, 비는 젖음(위를 향한 면: 어둡게, 거칠기 0.07 쪽으로, 1분에 젖고 10분에 마름)과 `Precip.vert`(정점 번호에서 만드는 40 m 상자 입자, 세계에 고정, 빗줄기·눈송이), 눈은 위를 향한 면에 쌓임, 안개는 지수 감쇠. 운전실 인스턴스(`params.w` + 2)는 날씨를 받지 않습니다. 하늘 패스는 이제 화소마다 대기 적분을 하지 않고 GPU 환경 맵을 읽습니다.
+- **톤 매핑(`Tonemap.frag`):** 1 넘는 빛의 블룸(부드럽게 제한), 야간시(적응할수록 색이 빠지고 푸르게), AgX, 대비·채도·비네트, sRGB.
   - 지구 곡률: 정점 셰이더(`Common.glsl`의 `curved`)가 카메라 기준 위치를 수평 거리 d에 대해 d²(1 − 0.13)/2R만큼 내립니다(굴절 포함, 10 km에서 7 m). 그림자 패스와 컬링(`visible`)도 같은 값을 씁니다. `[render] earthCurvature`, 설정 창에서 끌 수 있습니다.
   - 하늘의 위치: 노선이 지도 위치를 알면(`Route::mapAnchors`, 컴파일된 세계) `withRoutePlace`가 위도·경도·진행 방위(`northAzimuth`)를 노선에서, 시간대를 `drive.utcOffset`에서 가져옵니다.
+- **렌더 그래프(`phx::RenderGraph`, engine/phx/gpu):** 프레임의 패스를 실행 순서대로 선언하고, 패스마다 어떤 이미지를 어떻게 쓰는지(컬러/깊이 첨부, 셰이더 읽기, GENERAL 읽기·쓰기, 저장 이미지, 전송, 표시)와 이전 내용이 필요 없는지(discard)를 적습니다. 그래프는 이미지마다 마지막 레이아웃·단계·접근을 프레임을 넘어 기억하고, 각 사용에 필요한 배리어만 넣습니다(둘 다 읽기이고 레이아웃이 같으면 없음). 재정렬이나 컬링은 없는 즉시 실행형이라 렌더러의 분기(MSAA·SSAO·DLSS·FSR·TAA·FXAA·프레임 생성)는 그대로 두고 손으로 쓴 배리어 34개만 없앴습니다. 다른 라이브러리가 내부에서 바꾼 상태는 `assume()`으로 알립니다. `OTS_GRAPH_DEBUG=1`이면 600프레임마다 패스와 배리어 목록을 로그로 남깁니다(MSAA 14개, DLSS+프레임 생성 26개).
+- **`HiZ`:** 지난 프레임 깊이의 계층 피라미드(가장 먼 깊이, `DepthPyramid.comp`). 다음 프레임 `Cull.comp`가 인스턴스 경계 구를 그 프레임의 행렬로 투영해 피라미드가 모든 곳에서 더 가까우면 그리지 않습니다(그림자는 제외, 카메라가 튀거나 설정이 바뀐 프레임은 시험하지 않음, `OTS_NO_OCCLUSION=1`이면 끔).
+- **자동 LOD:** `MeshCache`가 600 삼각형 넘는 그리기마다 meshoptimizer로 단순화 두 단계(≈ 40 %, ≈ 12 %, 경계 고정)를 같은 정점 위에 만들고 오차(m)를 둡니다. `Cull.comp`가 화면 오차 1 px(그림자 4 px) 안에서 가장 거친 단계를 고릅니다.
+- **디스크 캐시와 에셋 쿠커:** `MeshCache`는 파싱·패킹·단순화한 결과를 객체 파일마다(경로·크기·수정 시각·변형으로 키) `~/.cache/openTrainSim/meshes/v1/`에 둡니다. 텍스처는 `textures/v1/`(BC 압축·밉맵). `openTrainSim <노선> --train <열차> --cook`은 창 없이 노선과 열차의 모든 객체(LOD·디테일·애니메이션 상태 포함)와 그 텍스처를 모든 워커로 미리 구워 넣고 끝냅니다(KTX123: 889 메시·1699 텍스처 2.6초). 애니메이션 객체와 절차 객체는 캐시하지 않습니다.
+- **화면 회귀:** `tools/visual-regression.sh [--update] [빌드 폴더]`가 예제 콘텐츠의 고정 장면 6개(낮·해질녘·밤·비·눈·세계)를 HUD 없이(`OTS_NO_HUD=1`), MSAA, 640×360으로 그려 `tests/visual/`의 기준 이미지와 SSIM(`ots_check --image-diff a.png b.png [최소 SSIM]`, 8×8 창 휘도 SSIM과 PSNR)으로 비교합니다. 같은 빌드의 반복은 0.9995 이상입니다. 셰이딩을 일부러 바꾸면 `--update`로 기준을 새로 만듭니다.
+- **셰이더 빌드:** `phx_add_shaders`가 glslc의 의존 파일(`-MD`, CMake `DEPFILE`)을 써서, include한 `.glsl`이 바뀌면 그 셰이더를 다시 컴파일합니다.
+- **개발 도구:** `--trace out.json`(프레임마다 CPU 단계와 GPU 패스, Chrome trace 형식: chrome://tracing, ui.perfetto.dev), 셰이더 핫 리로드(`[render] shaderReload = 1` 또는 `OTS_SHADER_RELOAD=1`: `.spv`가 바뀌면 모든 파이프라인을 다시 만듦; 빌드가 셰이더를 다시 컴파일하면 바로 반영), `OTS_SCENE_DEBUG=1`(GPU 장면 버킷별 그린 수), `OTS_ENV_DEBUG=1`(하늘빛 값).
 - **`MeshCache`**
   - 오브젝트를 워커에서 파싱하고 패킹합니다(정점 24바이트, 16비트 인덱스).
   - 업로드는 프레임 예산 안에서만 합니다.
   - 안 쓰는 오브젝트는 LRU로 내보냅니다.
 - **`TextureCache`**
   - 텍스처를 스트리밍하고, BC 압축 결과를 디스크 캐시에 둡니다.
+  - **밉 스트리밍(`[render] textureStreaming`, 기본 켬):** 먼 것(우선순위 View 이후)에만 쓰이는 512 px 이상 텍스처는 위 두 단계를 빼고(메모리 1/16) 올립니다. 그 객체가 가까워져 `MeshCache`가 Near로 요청하면 재질의 텍스처 전체 체인을 디스크 캐시에서 다시 읽어 새 이미지와 새 bindless 슬롯으로 바꿉니다(옛 이미지는 진행 중인 프레임이 끝난 뒤 해제). KTX123 900프레임: 텍스처 357 → 327 MB.
   - 재질 테이블은 바뀐 항목만 GPU에 올립니다.
-- **`HUD`:** 속도계, 신호, 메시지, 통계, 프로파일러를 Painter로 그립니다.
+- **`HUD`:** 속도계, 신호, 메시지, 통계, 프로파일러를 Painter로 그립니다. 거리표 줄은 `kilometrePostLabel`(`경부선 서울 기점 12k345`): 노선은 `Route::chainageOf`, 세계 모드는 `Simulation::chainageHook`(LRS).
 
 ### 2.7 운전실 `cab/`
 - 3D 운전실입니다. `cab.json`이 glTF 모델의 노드를 버튼, 스위치, 레버, 계기, 램프로 지정합니다.
@@ -297,6 +346,18 @@ core → platform → gpu → render / ui → (게임)
 - 배치와 표시 문구는 선택 사항인 JSON 파일로 바꿉니다(`ctc.md`). 글자는 텍스처로 구워 사용자 캐시에 둡니다.
 - 버튼이 낸 지시는 `game/ControlDesk`가 받아 시뮬레이션이나 서버로 보냅니다.
 - 연동 진로(`Route::interlocking`, 컴파일된 세계): 제어반의 진로 버튼 → `Action::Kind::Route` → `ControlDesk::interlock`(경합·쇄정 확인, 전철기 전환, 진입 신호 출발 허가). 설정 진로의 전철기는 손으로 못 바꿉니다.
+
+### 2.7.2 세계 런타임 `world/`
+컴파일된 세계(`RailSnapshot`)를 그대로 달립니다(`docs/world-compile.md` "세계 모드").
+- **`WorldFollower`:** `TrainSim`의 `TrackFollower`. 열차 좌표 ↔ 위상 위 링크 사슬(전철기 상태대로 `Topology::next`), 차막이, 자세(선형 → ECEF → 앵커 ENU → 엔진 축), 제한 속도, 궤간. `WorldTrack`이 스냅샷·전철기 상태·앵커를 나눠 씁니다.
+- **`WorldScene`:** 파티션(부분)별 배치(선로 조각, 승강장, 신호기, 거리표)를 카메라 거리로 만들고 버림. 선로는 선형의 현(chord)을 따라 놓은 곧은 조각입니다. 조각 길이는 처짐 1 cm 이하로 5·10·15·20·25 m 중에서 고르고, 기울기는 배치 회전으로 줍니다. 그래서 실측처럼 곡률이 늘 변하는 선로도 조각 메시가 길이별 몇 개뿐이고 나머지는 인스턴스입니다(경부선 세계: 구간 하나의 2,075조각이 메시 39개, 선로 메시 973 MB → 17 MB). `OTS_WORLD_DEBUG=1`이면 파티션마다 배치·고유 객체 수를 남깁니다.
+- **`WorldSignals`:** 폐색 점유(열차 아래 edge 구간), 신호 현시(전체, 그리고 내 열차를 뺀 차상 수신용), 진로 진입 신호, 다음 신호·다음 대향 전철기, 열차 앞 신호·edge 목록(`along`).
+- **`WorldDriver`:** AI 열차 운전(경로, 전철기, 제한, 신호, 앞 열차, 정차, 단선 구간 잡기 `WorldDispatch`, 다른 길 다시 찾기).
+- **`WorldControl`:** 세계 관제(`rail::Interlocking` 진로 설정·해정·자동 해정, 손 전철기 전환과 점유·쇄정 거부, 배선도 배치). `WorldTrack::mayThrow`로 AI와 `K`도 쇄정을 지킵니다.
+- **`WorldTerrain`:** 세계 모드 지형(DEM → 타원체고 → 앵커 ENU, 모든 edge 10 m 샘플의 가장 가까운 선분으로 노반·깎기·쌓기·다리 골짜기, 터널(능선·갱구 구멍, AssetLibrary 라이닝·갱문), 파티션별 타일을 로더 스레드에서 `terrain::buildTile`로). `WorldScene`이 파티션 배치에 붙입니다.
+- **`WorldSave`:** 세계 모드 저장·불러오기(`rail::SaveData` + 열차 속도·운전실, 시계, 마친 AI 열차; `resolveSave`로 마이그레이션, `WorldDriver::resume`으로 AI가 그 자리에서 다시 경로).
+- **`WorldRun`/`WorldSession`:** 세계 열기(컴파일·캐시, 시작 위치), `Simulation`에 붙이기(내 열차 추종기, AI 운전기, 신호 갱신·HUD 신호, 보안장치·플러그인 지상 정보 `Simulation::tracksideHook` → `safety::Trackside` + `TravelProfile`).
+- `sim/TrackFollower`: `TrainSim`이 `Route` 대신 다른 선로를 달리게 하는 인터페이스(없으면 기존 그대로).
 
 ### 2.8 하늘, 지형
 - **`sky/Atmosphere`, `Astronomy`**
@@ -325,11 +386,11 @@ core → platform → gpu → render / ui → (게임)
   - ngtcp2 기반 QUIC 엔드포인트입니다.
   - 신뢰 메시지는 양방향 스트림 하나에 길이를 앞에 붙여 보냅니다.
   - 열차 상태와 음성은 데이터그램으로 보냅니다.
-    - 열차 상태는 고정 부분(틱, rail 0 위치, 속도, 핸들, 출입문 …) 뒤에 확장 `[u8 태그][u8 길이][바이트]`를 붙입니다. 태그 1은 선로 그래프 위치(보낸 쪽 열차 좌표 x, 그 아래 링크의 edge·dir·k)입니다. 받는 쪽은 이것으로 원격 열차를 지선·삼각선·루프 위에도 정확히 놓고, 없으면(이전 버전) 고정 부분의 rail 0 위치로 놓습니다. 이전 버전은 고정 부분 크기만 확인하므로 확장을 무시합니다.
+    - 열차 상태는 고정 부분(틱, rail 0 위치, 속도, 핸들, 출입문 …) 뒤에 확장 `[u8 태그][u8 길이][바이트]`를 붙입니다. 태그 1은 선로 그래프 위치(보낸 쪽 열차 좌표 x, 그 아래 링크의 edge·dir·k)입니다. 받는 쪽은 이것으로 원격 열차를 지선·삼각선·루프 위에도 정확히 놓고, 없으면(이전 버전) 고정 부분의 rail 0 위치로 놓습니다. 이전 버전은 고정 부분 크기만 확인하므로 확장을 무시합니다. 태그 2는 컴파일된 세계 위치(세계 모드: edge 번호, 역방향 여부, offset, 보낸 쪽 열차 좌표 x)입니다. 받는 쪽 `WorldSession`이 원격 열차마다 `WorldFollower`를 두고 가까운 수신 상태의 edge 위치에 붙인 뒤 x 차이만큼 옮기며, 그 열차는 받는 쪽 세계 신호의 점유에도 들어갑니다.
     - 고정 부분의 위치는 열차 높은 쪽 끝의 rail 0 위치, 속도는 rail 0 방향 속도입니다(`Simulation::localState()`).
   - Retry 토큰, 접속 속도 제한, 핸드셰이크 시간 제한을 둡니다.
 - **`Protocol`**
-  - TLV 메시지: Hello, Welcome, Reject, PlayerInfo, DispatchMessage, RadioText.
+  - TLV 메시지: Hello, Welcome, Reject, PlayerInfo, DispatchMessage, RadioText, SwitchMessage, TrainOrderMessage(관제사의 열차 지시: 열차 키 `p<id>`·`ai:<이름>`, 종류, 서행 속도; 서버는 관제사의 것만 모두에게 중계, 받은 게임은 `applyTrainOrder`).
   - 열차 상태 인코딩과 수신 상태의 타당성 검사(`plausible`)도 여기 있습니다.
 - **`Session`**
   - 서버(`SessionServer`)는 다음을 검사합니다: 프로토콜 버전, 노선 해시, 비밀번호, 정원, 관제사는 한 명만.
@@ -337,6 +398,8 @@ core → platform → gpu → render / ui → (게임)
   - 클라이언트(`SessionClient`)는 30 Hz로 자기 상태를 보내고, 서버 틱에 맞춰 관제 지시를 적용합니다.
 - **`Voice`:** Opus 음성 채팅입니다. 16 kHz, 20 ms 프레임이고, 지터 버퍼, 손실 은닉(PLC), 무전기 필터가 있습니다.
 - **`tools/Server.cpp`:** 전용 서버입니다. 실행하면 초대 링크를 출력합니다.
+- **`HTTPServer`:** 게임 루프에서 매 프레임 돌리는 작은 HTTP/1.1 서버(논블로킹, 요청당 연결 하나, 요청 크기 한도 기본 64 KiB·`start()`에서 지정, 기본 127.0.0.1). 웹 관제반과 `ots_editor`(16 MiB)가 씁니다.
+- **`ctc/CTCWeb`:** 웹 관제반(`ctc.md` "웹 관제반"). 모든 열차를 똑같이 목록·배선도에 두고 열차마다 지시(`TrainOrder`: 정지·출발 보류·출발 허가·서행; `Simulation::playerOrder`, `PlayerTrain::order`, `TrafficTrain::order`; AI 운전기가 따름). 페이지(SVG를 브라우저에서 그림)와 `/api/layout`·`/api/state` JSON, 지시 `POST /api/signal`·`/api/switch`·`/api/dispatch`(헤더 `X-OTS-CTC: 1` 필수, 멀티플레이에서는 관제사만 서버를 거쳐). 세계 모드는 `WorldControl`, 노선은 rail 0 폐색·역·전철기.
 
 ### 2.11 무전과 음성 `radio/`, `voice/`
 - **`radio/Radio`**
@@ -381,7 +444,7 @@ core → platform → gpu → render / ui → (게임)
   - `--macro <패키지 디렉터리 또는 .otspkg...> [--lang ko_kr] [--geojson 파일]`: 패키지들의 매니페스트를 읽어 의존 순서로 `macro.json`, `lines.json`을 모으고 거시 선로망을 검증합니다. 오류가 있으면 실패합니다. 예제: `examples/world/ExampleMacro`, `ExampleMacroEast`(가상 국가 코드 `zz`, 실제 철도 아님), `GyeongbuOSM`(OSM에서 만든 병점–서울 일대 견본).
   - `--compile <세계.world.json | 패키지...> [--select] [--cache 디렉터리] [--geojson] [--schematic out.svg [--ref 노선/기준]] [--path 출발 도착 [차량 옵션]]`: 세계를 컴파일하고 거시–미시 검증, 캐시 왕복, 배선도, 경로 탐색을 합니다(`docs/world-compile.md`). 오류가 있으면 실패합니다.
   - `--world-route <세계.world.json> [출력.route.json]`: 세계의 `drive`를 자체 노선으로 옮겨 적고, 만들어 역·신호를 출력합니다.
-  - `--world-selftest [examples/world]`: 명세 §16의 경우를 내장 패키지로 시험합니다. 포트 연결 검사, 상세 파일 검사, 대체 구현·확장, 더블슬립·6포트 노드, 캐시 결정성·손상 거부, 현지화 패키지와 해시, 거시–미시 판정, 연동, LRS(상하선·거르개·힌트·방정식), 경로 탐색(궤간·전철화·단방향·역전·축중·한계·신호 체계), 배선도, 저장 호환(edge 분할 + 마이그레이션, 마이그레이션 없는 삭제 거부), 세계 달리기(직선·S자 곡선·역방향 경로의 rail 0이 컴파일된 선로와 맞는지, 역·출발 신호·속도 제한·보안장치, 루프선과 분기기, 복선 건넘선, 잘못된 `drive` 거부, 세션 키, 지형 기준점, 연동 진로 대응), AI 대피·추월(`examples/world/Overtake`, 열차 폴더는 `examples/trains/test-emu`).
+  - `--world-selftest [examples/world]`: 명세 §16의 경우를 내장 패키지로 시험합니다. 포트 연결 검사, 상세 파일 검사, 대체 구현·확장, 더블슬립·6포트 노드, 캐시 결정성·손상 거부, 현지화 패키지와 해시, 거시–미시 판정, 연동, LRS(상하선·거르개·힌트·방정식), 경로 탐색(궤간·전철화·단방향·역전·축중·한계·신호 체계), 배선도, 저장 호환(edge 분할 + 마이그레이션, 마이그레이션 없는 삭제 거부), 세계 달리기(직선·S자 곡선·역방향 경로의 rail 0이 컴파일된 선로와 맞는지, 역·출발 신호·속도 제한·보안장치, 루프선과 분기기, 복선 건넘선, 잘못된 `drive` 거부, 세션 키, 지형 기준점, 연동 진로 대응), AI 대피·추월(`examples/world/Overtake`, 열차 폴더는 `examples/trains/test-emu`), 세계 런타임(추종·스트리밍·신호, AI 교행·복선, 보안장치 지상 정보: 정지 신호 통과 비상제동, 관제: 진로 점유·경합·쇄정·통과 해정, 웹 관제반: API·헤더 거부·루프백, 열차 지시: 정지·해제·서행과 메시지 코덱, 거리표 배치, 원격 열차 세계 위치, 저장·불러오기 왕복과 이어 달리기, 지형: 합성 DEM 위 노반·자연 지면·타일 소유, 골격·형상 분리 캐시: 같은 선로·적재·축출·잘린 파일 거부).
   - `--content-selftest`: 자원 주소(정상·거부 사례, 정규 형식), 선택자, 주소 표, 패키지 경로와 디렉터리 원본(심볼릭 링크 탈출 포함), 매니페스트, 의존 해석 순서를 시험합니다.
   - `--rail-selftest [노선...]`: `rail::Topology` 단위 시험(분기기, 더블슬립, 모호한 천이·모순 조건 거부, 루프)과 `LegacyRouteAdapter` 전수 비교입니다. 노선마다 모든 edge 끝 × 양방향 × 앞 전철기의 모든 위치(범위 초과, 상태 없음 포함)에서 기존 `TrackNetwork::next()`와 결과를 대조하고, 모든 신호 구간이 edge 위에 놓이는지 봅니다. 노선을 주지 않으면 `examples/routes`의 시험선 둘을 씁니다.
   - `--graph <노선> <열차> [분] [기록.txt]`: 선로 그래프 회귀 기록입니다. 지선 역(`Route::branchStations`)이 있는 노선만 역 진행 뒤에 `|next<번호>`와 지선 역 진행을 덧붙입니다. 그래프(edge, node, 전철기, 모든 edge 끝의 `next()` 결과, 신호 구간)와 고정 주행 다섯 가지(직진, 건넘선, 지선 왕복, 삼각선 회차, 루프선 회차)의 열차 좌표·rail 0 위치(`main`)·rail 0 기준 운전 방향(`rh`)·edge 체인·역 진행을 IEEE 비트(16진)로 적습니다. 루프선에서 열차 좌표가 rail 0과 반대가 되는 순간 `placeRouteEnd`를 사본으로 검사하고, 기록에 `FAIL`이 있으면 실패합니다. 같은 입력을 두 번 기록해 다르면 실패합니다. 선로 그래프 코드를 바꾸기 전에 기록을 떠 두고, 바꾼 뒤 같은 빌드 환경에서 다시 떠서 `diff`로 비교합니다. 빌드나 플랫폼이 다르면 기록이 같다고 보장하지 않습니다. 시험선은 `examples/routes/GraphTest.route.json`(가상 배선)입니다.
@@ -400,5 +463,5 @@ core → platform → gpu → render / ui → (게임)
 - 명령: `cmake -S . -B build -G Ninja && cmake --build build --target openTrainSim`
 - `cmake/Net.cmake`: BoringSSL과 ngtcp2를 받아 빌드합니다.
 - `cmake/Voice.cmake`: whisper.cpp를 공유 라이브러리로, Vulkan 백엔드와 함께 빌드합니다.
-- 정적 라이브러리 구성: `ots_core`, `ots_game`, `ots_net`, `ots_radio`, `ots_stt`. 실행 파일은 `openTrainSim`, `ots_server`, `ots_check`, `ots_survey`, `ots_osm_import`입니다.
+- 정적 라이브러리 구성: `ots_core`, `ots_game`, `ots_net`, `ots_radio`, `ots_stt`. 실행 파일은 `openTrainSim`, `ots_server`, `ots_check`, `ots_survey`, `ots_osm_import`, `ots_world_export`(측량 노선 → 상세 세계 패키지, `docs/world-export.md`), `ots_editor`(브라우저 노선 편집기)입니다.
 - Release 빌드는 LTO를 켭니다. `OTS_NATIVE`를 켜면 x86-64-v3용으로 빌드합니다.

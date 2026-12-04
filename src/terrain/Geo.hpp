@@ -30,6 +30,11 @@ public:
     // Fails if the anchors cannot be fitted. Logs the scale of every span.
     static Expected<GeoMapping> fit(const Route& route, const TerrainSettings& settings);
     [[nodiscard]] LatLon toLatLon(glm::dvec2 world, double trackPos) const;
+    // The inverse, for map features beside the track (buildings): the plan position of a map
+    // point by the span of the nearest anchor, or of the span containing `trackPos` (without the
+    // blend between spans: within a few metres).
+    [[nodiscard]] glm::dvec2 toWorld(LatLon p) const;
+    [[nodiscard]] glm::dvec2 toWorld(LatLon p, double trackPos) const;
 
 private:
     struct Span {
@@ -37,6 +42,7 @@ private:
         glm::dvec2 world0{0.0}, map0{0.0};
         double c = 1.0, s = 0.0;     // σ·cos φ, σ·sin φ
         [[nodiscard]] glm::dvec2 apply(glm::dvec2 p) const;
+        [[nodiscard]] glm::dvec2 invert(glm::dvec2 m) const;
     };
     [[nodiscard]] glm::dvec2 toMetric(glm::dvec2 world, double trackPos) const; // map east, north (m) from the origin
     [[nodiscard]] glm::dvec2 metricOf(LatLon p) const;

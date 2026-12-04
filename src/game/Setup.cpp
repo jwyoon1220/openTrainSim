@@ -7,6 +7,8 @@
 #include "phx/ui/Font.hpp"
 #include "sim/Traffic.hpp"
 #include "terrain/Terrain.hpp"
+#include "world/WorldRun.hpp"
+#include "world/WorldTerrain.hpp"
 #include "util/Paths.hpp"
 #include "util/Platform.hpp"
 
@@ -43,6 +45,7 @@ RenderSettings renderSettingsFrom(const Config& cfg) {
     rset.textures.maxSize = u32(cfg.getInt("render", "textureMaxSize", 2048));
     rset.textures.compress = cfg.getBool("render", "textureCompression", true);
     rset.textures.diskCache = cfg.getBool("render", "textureDiskCache", true);
+    rset.textures.streaming = cfg.getBool("render", "textureStreaming", true);
     // at least the current defaults: an older saved setting would starve the surveyed routes
     // (dozens of tracks with their own meshes), and a full heap stops the loading
     rset.geometry.vertexHeapMB = u32(std::max(cfg.getInt("render", "vertexHeapMB", 512), 512));
@@ -58,6 +61,16 @@ RenderSettings renderSettingsFrom(const Config& cfg) {
     rset.ssaoStrength = float(std::clamp(cfg.getNumber("render", "ssaoStrength", 1.0), 0.0, 4.0));
     rset.hemisphere = float(std::clamp(cfg.getNumber("render", "hemisphereLight", 1.0), 0.0, 1.0));
     rset.specular = float(std::clamp(cfg.getNumber("render", "specular", 0.15), 0.0, 2.0));
+    rset.shaderReload = cfg.getBool("render", "shaderReload", false);
+    rset.exposure = float(std::clamp(cfg.getNumber("render", "exposure", 1.0), 0.05, 20.0)); // × the eye's own adaptation
+    // [weather]: a preset, then any value given on its own
+    if (const std::string p = cfg.get("weather", "preset", ""); !p.empty() && !Weather::preset(p, rset.weather)) log::warn("[weather] preset '{}' unknown", p);
+    rset.weather.cloudCover = float(std::clamp(cfg.getNumber("weather", "cloudCover", rset.weather.cloudCover), 0.0, 1.0));
+    rset.weather.rain = float(std::clamp(cfg.getNumber("weather", "rain", rset.weather.rain), 0.0, 1.0));
+    rset.weather.snow = float(std::clamp(cfg.getNumber("weather", "snow", rset.weather.snow), 0.0, 1.0));
+    rset.weather.fog = float(std::clamp(cfg.getNumber("weather", "fog", rset.weather.fog), 0.0, 1.0));
+    rset.weather.wind = float(std::clamp(cfg.getNumber("weather", "wind", rset.weather.wind), 0.0, 60.0));
+    rset.weather.windDirection = float(cfg.getNumber("weather", "windDirection", rset.weather.windDirection));
     rset.bloom = float(std::clamp(cfg.getNumber("render", "bloom", 0.6), 0.0, 4.0));
     rset.saturation = float(std::clamp(cfg.getNumber("render", "saturation", 1.1), 0.0, 2.0));
     rset.contrast = float(std::clamp(cfg.getNumber("render", "contrast", 0.2), 0.0, 1.0));
@@ -131,9 +144,26 @@ void addTerrain(Route& route, ObjectLibrary& lib, const Config& cfg, const Launc
         return;
     }
     const TerrainStats& st = *built;
-    log::info("Terrain: {} tiles, {} generated tunnels ({:.1f} km), route tunnels {:.1f} km, {} bridges, DEM {} tiles ({} downloaded, {} missing), {:.1f} s", st.tiles,
-              st.tunnels, st.tunnelLength / 1000.0, st.routeTunnelLength / 1000.0, st.bridges, st.demTiles, st.demDownloaded, st.demMissing,
+    log::info("Terrain: {} tiles, {} generated tunnels ({:.1f} km), route tunnels {:.1f} km, {} bridges, {} buildings in {} cells, DEM {} tiles ({} downloaded, {} missing), {:.1f} s",
+              st.tiles, st.tunnels, st.tunnelLength / 1000.0, st.routeTunnelLength / 1000.0, st.bridges, st.buildings, st.buildingCells, st.demTiles, st.demDownloaded, st.demMissing,
               std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+}
+
+void addWorldTerrain(world::WorldRun& run, ObjectLibrary& lib, const Config& cfg, const LaunchOptions& opt, double geoidHeight) {
+    if (!cfg.getBool("terrain", "enabled", true)) return;
+    const auto file = contentFile(opt.terrain, opt.route, findTerrainFile);
+    if (file.empty()) return;
+    // the settings without anchors: the world knows where it lies
+    Route placed;
+    placed.mapAnchors = {{0.0, run.startPlace.lat, run.startPlace.lon, 0.0}, {1.0, run.startPlace.lat, run.startPlace.lon, 0.0}};
+    const auto settings = loadTerrainSettings(file, placed);
+    if (!settings) return log::error("Terrain {}: {}", pathString(file), settings.error());
+    const auto t0 = std::chrono::steady_clock::now();
+    auto built = world::WorldTerrain::create(*run.track, lib, *settings, file.parent_path(), geoidHeight);
+    if (!built) return log::error("Terrain {}: {}", pathString(file), built.error());
+    run.terrain = std::move(*built);
+    run.scene->setTerrain(run.terrain.get());
+    log::info("Terrain (world): {:.1f} s", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 }
 
 void loadFonts(const Config& cfg) {

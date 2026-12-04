@@ -11,8 +11,10 @@
 #include "rail/Frame.hpp"
 #include "rail/LRS.hpp"
 #include "rail/Topology.hpp"
+#include "util/Expected.hpp"
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,7 +29,7 @@ using phx::u16;
 using phx::u64;
 
 // Component files of a facility or section detail (spec §5.2), in this order everywhere.
-inline constexpr std::array<const char*, 9> kComponents{"ports", "topology", "geometry", "signals", "blocks", "interlocking", "platforms", "attributes", "references"};
+inline constexpr std::array<const char*, 10> kComponents{"ports", "topology", "geometry", "signals", "blocks", "interlocking", "platforms", "attributes", "references", "signs"};
 enum class Completeness : u8 { None, Schematic, Approximate, Detailed };
 
 // Plan coordinates of a part: a transverse Mercator map centred on `origin` (k0 = 1), heights
@@ -77,6 +79,25 @@ struct SignalDef {
     Direction facing = Direction::Forward; // trains running this way see it
     std::string kind;                      // home, starting, block, shunt …
     u8 aspects = 2;
+    std::string track;                     // 선번호: the track number shown under a starting signal ("": none)
+};
+
+// A trackside sign (표지, signs.json): seen by trains running `facing`. Kinds the world runtime
+// draws: neutral_warning (절연구간 예고), neutral_off (타행), neutral_start (절연구간), neutral_on (역행),
+// stop (정지위치), speed (속도제한, text: km/h), buffer (차막이).
+struct SignDef {
+    Address id;
+    TrackPosition at;
+    Direction facing = Direction::Forward;
+    std::string kind;
+    std::string text;
+};
+
+// A neutral section (절연구간, signs.json): no traction power from..to on the edge.
+struct NeutralSectionDef {
+    Address id;
+    EdgeHandle edge;
+    double from = 0.0, to = 0.0;
 };
 
 struct PlatformDef {
@@ -122,6 +143,8 @@ struct RailSnapshot {
     std::vector<NamedPort> ports;
     std::vector<SignalDef> signals;
     std::vector<PlatformDef> platforms;
+    std::vector<SignDef> signs;
+    std::vector<NeutralSectionDef> neutralSections;
     std::vector<BlockDef> blocks;
     std::vector<RouteDef> routes;
     std::vector<Part> parts;
@@ -135,8 +158,25 @@ struct RailSnapshot {
     [[nodiscard]] std::optional<u32> findRoute(const Address& a) const;
     [[nodiscard]] std::optional<u32> findSignal(const Address& a) const;
     [[nodiscard]] std::optional<u32> findPort(const Address& a) const;
-    // The alignment of an edge (built by finish()).
-    [[nodiscard]] const Alignment& alignment(EdgeHandle e) const { return alignments_[e.index()]; }
+    // The alignment of an edge (built by finish(); a snapshot opened lazily reads its part's
+    // geometry first, see GeometryLoader).
+    [[nodiscard]] const Alignment& alignment(EdgeHandle e) const;
+
+    // Geometry read by part when first needed (rail/Cache openCacheLazy: the skeleton resident,
+    // spec §6.1). load() fills `geometry[e]`'s elements for the part's edges. At most `budget`
+    // parts are kept (at least 2); the least recently used goes. A reference from alignment()
+    // stays valid until `budget` other parts have been loaded after it.
+    class GeometryLoader {
+    public:
+        virtual ~GeometryLoader() = default;
+        virtual Expected<void> load(u32 part, std::vector<EdgeGeometry>& geometry, const std::vector<Part>& parts) = 0;
+    };
+    void setGeometryLoader(std::shared_ptr<GeometryLoader> loader, std::size_t budget);
+    struct GeometryStats {
+        std::size_t resident = 0, loads = 0, evictions = 0; // parts
+        bool lazy = false;
+    };
+    [[nodiscard]] GeometryStats geometryStats() const;
     // A point on the track: geodetic, and ECEF.
     [[nodiscard]] Geodetic geodetic(TrackPosition p) const;
     [[nodiscard]] glm::dvec3 ecef(TrackPosition p) const;
@@ -148,6 +188,9 @@ struct RailSnapshot {
 
 private:
     std::vector<Alignment> alignments_;
+    struct Lazy; // the loader, which parts are in, their last use
+    std::shared_ptr<Lazy> lazy_;
+    void ensurePart(u32 part) const;
     std::vector<TransverseMercator> maps_; // per frame
     content::AddressTable edgeIdx_, partIdx_, switchIdx_, routeIdx_, signalIdx_, portIdx_;
 };

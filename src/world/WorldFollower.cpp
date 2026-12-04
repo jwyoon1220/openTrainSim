@@ -90,6 +90,19 @@ double WorldFollower::speedLimit(double rear, double front) const {
     return v;
 }
 
+bool WorldFollower::powered(double rear, double front) const {
+    for (const Link& l : chain_) {
+        const double len = length(l.edge);
+        if (l.x0 >= front || l.x0 + len <= rear) continue;
+        for (const u32 n : track_.neutralsOn[l.edge.index()]) {
+            const rail::NeutralSectionDef& d = track_.snapshot.neutralSections[n];
+            const double a = l.dir == rail::Direction::Forward ? l.x0 + d.from : l.x0 + len - d.to;
+            if (a < front && a + (d.to - d.from) > rear) return false;
+        }
+    }
+    return true;
+}
+
 double WorldFollower::gauge() const {
     if (chain_.empty()) return 1.435;
     const u16 g = track_.snapshot.attributes[chain_.back().edge.index()].gauges[0];

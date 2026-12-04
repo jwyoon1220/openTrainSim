@@ -13,6 +13,8 @@ std::filesystem::path executablePath();
 std::filesystem::path executableDir();
 // Per-user cache directory for openTrainSim (XDG_CACHE_HOME / %LOCALAPPDATA%).
 std::filesystem::path userCacheDir();
+// Per-user data that is kept (saves): XDG_DATA_HOME/openTrainSim, %APPDATA%\openTrainSim.
+std::filesystem::path userDataDir();
 // The user's home (HOME / %USERPROFILE%); empty if unknown.
 std::filesystem::path userHomeDir();
 // Runs a program (looked up in PATH) with arguments, no shell, and waits. Returns its exit

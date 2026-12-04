@@ -1,0 +1,13 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "platforms": [
+    { "id": "p1", "edge": "e9", "from": 352.02, "to": 572.11, "side": "left" },
+    { "id": "p2", "edge": "e4", "from": 353.01, "to": 573.32, "side": "right" },
+    { "id": "p3", "edge": "e8", "from": 99.44, "to": 319.48, "side": "left" },
+    { "id": "p4", "edge": "e9", "from": 351.97, "to": 572.05, "side": "right" },
+    { "id": "p5", "edge": "e8", "from": 99.41, "to": 319.5, "side": "left" },
+    { "id": "p6", "edge": "e1", "from": 98.67, "to": 318.63, "side": "right" },
+    { "id": "p7", "edge": "e9", "from": 352.02, "to": 572.1, "side": "left" },
+    { "id": "p8", "edge": "e4", "from": 353, "to": 573.35, "side": "right" }
+  ]
+}

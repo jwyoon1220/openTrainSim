@@ -384,7 +384,8 @@ void TrainSim::update(double dt) {
 
     // motor: target from the power curve, limited by jerk
     const int rev = effectiveReverser();
-    const bool powerAllowed = rev != 0 && powerActual > 0 && brakeActual == 0 && !eb && !hold;
+    lineDead = follower_ && !follower_->powered(rear(), front); // 절연구간: no traction power
+    const bool powerAllowed = rev != 0 && powerActual > 0 && brakeActual == 0 && !eb && !hold && !lineDead;
     motorTarget_ = 0.0;
     if (powerAllowed && powerActual <= int(s.power.size())) motorTarget_ = s.power[std::size_t(powerActual - 1)].at(std::abs(speed));
     const double jerkUp = s.jerkPowerUp * 0.01 / 3.6, jerkDown = s.jerkPowerDown * 0.01 / 3.6;

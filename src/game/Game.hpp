@@ -29,6 +29,11 @@ struct LaunchOptions {
     // A compiled world run directly (world runtime): where the train starts — a facility address
     // or "<facility>:edge.<name>@<m>[:backward]". Empty: a world file's "drive" (converted route).
     std::string worldStart;
+    std::filesystem::path load;       // world mode: a save to continue from (--load)
+    bool cook = false;                // --cook: fill the disk caches (meshes, textures) and exit
+    std::filesystem::path trace;      // write a Chrome trace of the frames here (--trace)
+    std::string weather;              // a weather preset (--weather clear|cloudy|overcast|rain|storm|snow|fog); empty: [weather]
+    std::optional<int> ctcWeb;        // the web CTC's port (0: any free one); none: [ctc] webPort (0 = off)
     bool autopilot = false;           // test drive: release brakes, full power, obey limits loosely
     double timeFactor = 0.0;          // > 0: override the simulation speed
     std::optional<double> startTime;  // clock at the start (seconds since midnight; default: the route's)

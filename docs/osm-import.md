@@ -12,7 +12,7 @@ OpenStreetMap 추출 자료로 거시 선로망 패키지(`macro.json`, `lines.j
 
 ```
 ./build/ots_osm_import examples/routes/gyeongbu-byeongjeom-seoul/osm.json --out examples/world/GyeongbuOSM \
-    --country kr --ns osm --package gyeongbu_osm
+    --country kr --ns national --package gyeongbu_osm
 ./build/ots_check --macro examples/world/GyeongbuOSM --geojson gyeongbu.geojson
 ```
 
@@ -69,7 +69,8 @@ out geom;
 - 모든 시설과 연결은 `"verification": "unverified"`입니다.
 - `existence`는 태그로 정합니다(`construction` → `under_construction`, `proposed` → `planned`, 나머지 `existing`).
 - 높이는 알 수 없어 0입니다(타원체고). 거시 선로망 검증은 높이를 쓰지 않습니다.
-- `traversal`(상세 선로 edge 목록)과 포트는 만들지 않습니다. 상세 선로가 생기는 C 단계에서 다룹니다.
+- `traversal`(상세 선로 edge 목록)과 포트는 만들지 않습니다. 상세 선로는 `ots_world_export`가 만듭니다(`docs/world-export.md`).
+- `--reference <노선>=<기준>`이면 그 노선이 거리정 기준(km)을 선언합니다(`lines.json`의 `references`). 상세 패키지의 `references.json`이 그 기준을 씁니다.
 - 노선이 갈라지면(지선을 같은 이름으로 적은 경우) 가장 긴 사슬만 노선 목록에 들어갑니다. 나머지 연결은 `macro.json`에 남습니다.
 
 ## 라이선스

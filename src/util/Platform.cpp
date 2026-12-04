@@ -87,6 +87,16 @@ std::filesystem::path userCacheDir() {
     return std::filesystem::temp_directory_path(ec) / "openTrainSim-cache";
 }
 
+std::filesystem::path userDataDir() {
+#ifdef _WIN32
+    if (auto p = envPath("APPDATA"); !p.empty()) return p / "openTrainSim";
+#else
+    if (auto p = envPath("XDG_DATA_HOME"); !p.empty()) return p / "openTrainSim";
+    if (auto p = envPath("HOME"); !p.empty()) return p / ".local" / "share" / "openTrainSim";
+#endif
+    return userCacheDir() / "data";
+}
+
 void initConsole() {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);

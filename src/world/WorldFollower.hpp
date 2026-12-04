@@ -9,6 +9,7 @@
 // (x east, y up, z north of the anchor).
 #include "rail/Frame.hpp"
 #include "rail/RailSnapshot.hpp"
+#include "rail/Interlocking.hpp"
 #include "sim/TrackFollower.hpp"
 
 #include <deque>
@@ -22,7 +23,16 @@ struct WorldTrack {
     const rail::RailSnapshot& snapshot;
     std::vector<u8> switches;  // per switch: its state
     rail::ENUFrame anchor;
-    WorldTrack(const rail::RailSnapshot& s, const rail::Geodetic& anchorAt) : snapshot(s), switches(s.switches.size(), 0), anchor(anchorAt) {}
+    const rail::Interlocking* interlocking = nullptr; // routes set from the CTC lock their switches
+    // A switch may go to `state`: it is there already, or no set route locks it.
+    [[nodiscard]] bool mayThrow(rail::SwitchHandle sw, u8 state) const {
+        return switches[sw.index()] == state || !interlocking || !interlocking->locked(sw);
+    }
+    std::vector<std::vector<u32>> neutralsOn; // per edge: its neutral sections (절연구간)
+    WorldTrack(const rail::RailSnapshot& s, const rail::Geodetic& anchorAt) : snapshot(s), switches(s.switches.size(), 0), anchor(anchorAt) {
+        neutralsOn.resize(s.topology.edgeCount());
+        for (u32 i = 0; i < s.neutralSections.size(); ++i) neutralsOn[s.neutralSections[i].edge.index()].push_back(i);
+    }
     // A point on the track in engine coordinates.
     [[nodiscard]] glm::dvec3 engineAt(rail::TrackPosition p) const { return rail::enuToEngine(anchor.fromECEF(snapshot.ecef(p))); }
 };
@@ -40,6 +50,12 @@ public:
     [[nodiscard]] TrackPose pose(double x) const override;
     [[nodiscard]] double speedLimit(double rear, double front) const override;
     [[nodiscard]] double gauge() const override;
+    [[nodiscard]] bool powered(double rear, double front) const override;
+    [[nodiscard]] std::optional<GraphPosition> graphPosition(double x) const override {
+        if (chain_.empty()) return std::nullopt;
+        const rail::DirectedTrackPosition p = at(x);
+        return GraphPosition{p.at.edge.index(), p.at.offset, p.dir == rail::Direction::Backward};
+    }
 
     // One link: edge e run `dir` (Forward: its offsets grow with x), entered at train coordinate x0.
     struct Link {

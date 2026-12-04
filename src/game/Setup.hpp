@@ -12,6 +12,9 @@
 #include <memory>
 
 namespace ots {
+namespace world {
+struct WorldRun;
+}
 
 namespace net {
 class SessionClient;
@@ -25,6 +28,9 @@ RenderSettings withRoutePlace(RenderSettings rset, const Route& route);
 Controls loadControls(const Config& cfg, const std::filesystem::path& trainFolder, const std::filesystem::path& routeFile, std::filesystem::path& file);
 // The DEM terrain for the route (<route>.terrain.json or --terrain).
 void addTerrain(Route& route, ObjectLibrary& lib, const Config& cfg, const LaunchOptions& opt);
+// World mode: the terrain around the compiled railway (<world>.terrain.json), streamed with its scene.
+// `geoidHeight`: NaN = estimated.
+void addWorldTerrain(world::WorldRun& run, ObjectLibrary& lib, const Config& cfg, const LaunchOptions& opt, double geoidHeight);
 // UI font: the configured file, then the system faces (Latin + Korean).
 void loadFonts(const Config& cfg);
 

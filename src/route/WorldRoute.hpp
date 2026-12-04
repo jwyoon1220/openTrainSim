@@ -56,7 +56,8 @@ struct WorldRouteText {
 // Route::mapAzimuth its start direction.
 [[nodiscard]] Expected<LoadedRoute> loadWorldRoute(const std::filesystem::path& worldFile, ObjectLibrary& lib, const RouteLoadOptions& opt = {});
 
-// WorldRouteText::hash of a world file (compiles it through the user cache).
+// WorldRouteText::hash of a world file (compiles it through the user cache); a world without
+// "drive" (run directly, the world runtime): from its infraHash alone.
 [[nodiscard]] Expected<u64> worldRouteHash(const std::filesystem::path& worldFile);
 
 } // namespace ots

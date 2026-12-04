@@ -186,6 +186,15 @@ const FontAtlas::Glyph* FontAtlas::glyph(u32 codepoint, f32 px) {
     return &glyphs_.emplace(key, g).first->second;
 }
 
+f32 FontAtlas::kern(u32 face, u32 a, u32 b, f32 px) {
+    // stb_truetype walks the kern / GPOS tables on every query (linear in large CJK fonts):
+    // each pair once, in font units
+    const u64 key = (u64(face) << 48) | (u64(a) << 24) | u64(b);
+    auto it = kerning_.find(key);
+    if (it == kerning_.end()) it = kerning_.emplace(key, std::int16_t(stbtt_GetGlyphKernAdvance(&faces_[face]->info, int(a), int(b)))).first;
+    return it->second ? f32(it->second) * stbtt_ScaleForMappingEmToPixels(&faces_[face]->info, px) : 0.0f;
+}
+
 bool FontAtlas::place(u32 w, u32 h, u32& x, u32& y) {
     if (w > kSize || h > kSize) return false;
     // the best-fitting shelf (tallest waste ≤ 30%) with room left
@@ -236,10 +245,7 @@ f32 FontAtlas::layout(f32 x, f32 baseline, std::string_view s, f32 px, std::vect
         const u32 cp = decodeUtf8(s, i);
         if (cp == '\n' || cp == '\r') continue;
         const Glyph* g = glyph(cp, px);
-        if (prev && prev->face == g->face) {
-            const stbtt_fontinfo& info = faces_[g->face]->info;
-            pen += f32(stbtt_GetGlyphKernAdvance(&info, int(prev->index), int(g->index))) * stbtt_ScaleForMappingEmToPixels(&info, px);
-        }
+        if (prev && prev->face == g->face) pen += kern(g->face, prev->index, g->index, px);
         if (g->w && g->h) {
             const f32 gx = std::round(pen) + f32(g->x0), gy = by + f32(g->y0);
             out.push_back({gx, gy, gx + f32(g->w), gy + f32(g->h), f32(g->ax) * inv, f32(g->ay) * inv, f32(g->ax + g->w) * inv,
@@ -259,10 +265,7 @@ f32 FontAtlas::measure(std::string_view s, f32 px) {
         const u32 cp = decodeUtf8(s, i);
         if (cp == '\n' || cp == '\r') continue;
         const Glyph* g = glyph(cp, px);
-        if (prev && prev->face == g->face) {
-            const stbtt_fontinfo& info = faces_[g->face]->info;
-            pen += f32(stbtt_GetGlyphKernAdvance(&info, int(prev->index), int(g->index))) * stbtt_ScaleForMappingEmToPixels(&info, px);
-        }
+        if (prev && prev->face == g->face) pen += kern(g->face, prev->index, g->index, px);
         pen += g->advance;
         prev = g;
     }

@@ -38,6 +38,8 @@ enum class Command : unsigned short {
     PlayerInteract,
     // the driver walks to the cab at the other end (운전실 교대) to drive the other way
     ChangeEnds,
+    // save the game / load the last save (world mode, openTrainSim)
+    GameSave, GameLoad,
     Count
 };
 

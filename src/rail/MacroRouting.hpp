@@ -31,6 +31,10 @@ struct FacilityAnchor {
     u32 part = 0;
     TrackPosition at;
     double distanceM = 0.0; // from the macro position, horizontally
+    // every track of the facility beside its position (a station has several): the nearest point
+    // of each edge not more than 25 m farther than `at`. A link is confirmed when some track of
+    // one reaches some track of the other.
+    std::vector<TrackPosition> tracks;
 };
 
 struct MacroRoutingGraph {

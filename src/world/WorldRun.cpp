@@ -26,7 +26,8 @@ Expected<std::unique_ptr<WorldRun>> openWorld(const std::filesystem::path& world
     content::Report report;
     content::readMacroNetwork(set, macro, report);
     const rail::CompileOptions options{cfg->select, cfg->scenarios};
-    rail::CompileResult r = cacheDir.empty() ? rail::compile(set, macro, options) : rail::compileCached(set, macro, options, cacheDir);
+    // through the cache: opened lazily (the skeleton resident, each part's geometry read when needed)
+    rail::CompileResult r = cacheDir.empty() ? rail::compile(set, macro, options) : rail::compileCachedLazy(set, macro, options, cacheDir);
     if (!r.snapshot) {
         std::string why;
         for (const std::string& e : r.report.errors) why += "\n  " + e;
@@ -34,6 +35,15 @@ Expected<std::unique_ptr<WorldRun>> openWorld(const std::filesystem::path& world
     }
     for (const std::string& w : r.report.warnings) phx::log::warn("{}: {}", worldFile.filename().string(), w);
     auto run = std::make_unique<WorldRun>();
+    run->config = *cfg;
+    for (const content::LoadedPackage& p : set.packages) run->packages.emplace_back(p.manifest.id, p.manifest.version);
+    std::vector<std::string> problems;
+    run->migrations = rail::loadMigrations(set, problems);
+    i18n::loadCatalog(set, run->catalog, problems);
+    for (const content::RailwayLine& l : macro.lines)
+        for (const content::RailwayLine::Reference& k : l.references)
+            if (k.origin) run->referenceOrigins[{l.id, k.id}] = *k.origin;
+    for (const std::string& p : problems) phx::log::warn("{}: {}", worldFile.filename().string(), p);
     run->snapshot = std::make_unique<rail::RailSnapshot>(std::move(*r.snapshot));
     const rail::RailSnapshot& s = *run->snapshot;
 
@@ -66,6 +76,9 @@ Expected<std::unique_ptr<WorldRun>> openWorld(const std::filesystem::path& world
     run->player->startAt(run->start);
     run->scene = std::make_unique<WorldScene>(*run->track, lib);
     run->signals = std::make_unique<WorldSignals>(*run->track);
+    run->interlocking = std::make_unique<rail::Interlocking>(s);
+    run->track->interlocking = run->interlocking.get();
+    run->control = std::make_unique<WorldControl>(*run->track, *run->signals, *run->interlocking);
     phx::log::info("World: {} parts, {} edges, {} signals, {} platforms; start {} {:.1f} m ({:.5f}N {:.5f}E)", s.parts.size(), s.edges.size(), s.signals.size(),
                    s.platforms.size(), s.edges[run->start.at.edge.index()].str(), run->start.at.offset, run->startPlace.lat, run->startPlace.lon);
     return run;

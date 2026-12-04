@@ -25,7 +25,7 @@
 
 namespace ots::rail {
 
-inline constexpr u32 kCacheVersion = 1;
+inline constexpr u32 kCacheVersion = 3;
 
 // FNV-1a, 64 bit (stable across platforms and runs; not for security).
 [[nodiscard]] u64 fnv1a(std::string_view bytes, u64 h = 0xcbf29ce484222325ull);
@@ -33,6 +33,11 @@ inline constexpr u32 kCacheVersion = 1;
 
 [[nodiscard]] std::string writeCache(const RailSnapshot& s);
 [[nodiscard]] Expected<RailSnapshot> readCache(std::string_view bytes);
+// The cache file opened for running a world (spec §6.1): checked whole like readCache, but only
+// the skeleton (everything except the alignments' elements) is kept; each part's elements are
+// read from the file when first needed, at most `budget` parts at once
+// (RailSnapshot::GeometryLoader).
+[[nodiscard]] Expected<RailSnapshot> openCacheLazy(const std::filesystem::path& file, std::size_t budget = 64);
 [[nodiscard]] u64 infraHash(const RailSnapshot& s);
 
 [[nodiscard]] u64 localeHash(const content::PackageSet& set);
@@ -46,6 +51,10 @@ inline constexpr u32 kCacheVersion = 1;
 // (<inputHash>.warnings.txt) and reported again on a hit. `fromCache` tells which happened.
 CompileResult compileCached(const content::PackageSet& set, const content::MacroNetwork& macro, const CompileOptions& options,
                             const std::filesystem::path& dir, bool* fromCache = nullptr);
+
+// compileCached, then the cache file opened lazily (openCacheLazy); a fresh compile comes back whole.
+CompileResult compileCachedLazy(const content::PackageSet& set, const content::MacroNetwork& macro, const CompileOptions& options,
+                                const std::filesystem::path& dir, std::size_t budget = 64);
 
 [[nodiscard]] std::string hex64(u64 v);
 

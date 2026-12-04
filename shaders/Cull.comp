@@ -1,0 +1,147 @@
+#version 460
+// GPU-driven scene (src/render/GPUScene.hpp): one thread per static instance of every batch.
+// Picks the object (LOD / detail by distance), tests its bounding sphere against the view
+// frustum, the view distance and each shadow cascade, and appends one indirect draw per draw of
+// the object to the buckets it belongs to (DrawBucket in GPUTypes.hpp): opaque (one / two
+// sided), blend (sorted afterwards by BlendSort.comp: opaque texels are drawn with the opaque
+// bucket first), the shadow cascades.
+#include "phx/Bindless.glsl"
+
+struct SceneInstance { vec4 row0; vec4 row1; vec4 row2; uint object; uint lod; float lodDistance; float maxDistance; uint flags; float brightness; uint pad0; uint pad1; };
+struct SceneBatch { uint first; uint count; uint prefix; uint pad; vec4 offset; };
+struct ObjectEntry { uint firstDraw; uint drawCount; uint pad0; uint pad1; vec4 sphere; };
+struct DrawRecord { uint indexCount; uint firstIndex; int vertexOffset; uint material; uint flags; uint lodFirst[2]; uint lodCount[2]; float lodError[2]; };
+struct DrawCmd { uint indexCount; uint instanceCount; uint firstIndex; int vertexOffset; uint firstInstance; };
+struct DrawInstance { uint instance; uint material; uint batch; };
+struct CullFrame {
+    vec4 planes[5];
+    vec4 params;          // x view distance, y curvature, z cascades, w instances
+    vec4 cascadeCenter[4];
+    vec4 cascadeX[4];
+    vec4 cascadeY[4];
+    vec4 cascadeZ[4];
+    uint batches, bucketCapacity, blendCapacity, backfaceCulling;
+    mat4 prevViewProj;
+    vec4 cameraMotion;
+    vec4 hiz;
+    vec4 lod; // x: pixels per metre at 1 m, y: allowed error (px), z: × for shadows
+};
+layout(buffer_reference, scalar) readonly buffer CullFrameRef { CullFrame f; };
+layout(buffer_reference, scalar) readonly buffer SceneInstanceRef { SceneInstance i[]; };
+layout(buffer_reference, scalar) readonly buffer SceneBatchRef { SceneBatch b[]; };
+layout(buffer_reference, scalar) readonly buffer ObjectRef { ObjectEntry o[]; };
+layout(buffer_reference, scalar) readonly buffer DrawRecordRef { DrawRecord d[]; };
+layout(buffer_reference, scalar) buffer CountRef { uint c[]; };
+layout(buffer_reference, scalar) writeonly buffer DrawCmdRef { DrawCmd c[]; };
+layout(buffer_reference, scalar) writeonly buffer DrawInstanceRef { DrawInstance d[]; };
+layout(buffer_reference, scalar) writeonly buffer KeyRef { uvec2 k[]; };
+
+layout(push_constant, scalar) uniform Push {
+    uint64_t frame, instances, batches, objects, draws, counts, cmds, drawInstances, keys;
+} pc;
+layout(local_size_x = 64) in;
+
+const uint B_OPAQUE = 0u, B_OPAQUE2 = 1u, B_BLEND = 2u, B_SHADOW0 = 4u;
+const uint MODE_MASK = 6u, MODE_BLEND = 2u, MODE_ADDITIVE = 4u;
+
+// the coarsest LOD level whose error stays under `px` pixels at this distance
+DrawRecord pickLod(DrawRecord d, float dist, float px) {
+    CullFrame f = CullFrameRef(pc.frame).f;
+    float metresPerPixel = max(dist, 0.1) / f.lod.x;
+    for (int k = 1; k >= 0; --k)
+        if (d.lodCount[k] > 0u && d.lodError[k] <= px * metresPerPixel) {
+            d.indexCount = d.lodCount[k];
+            d.firstIndex = d.lodFirst[k];
+            return d;
+        }
+    return d;
+}
+
+void append(uint bucket, uint capacity, DrawRecord d, uint material, uint instance, uint batch, float distance) {
+    uint idx = atomicAdd(CountRef(pc.counts).c[bucket], 1u);
+    if (idx >= capacity) return;
+    CullFrame f = CullFrameRef(pc.frame).f;
+    uint slot = bucket * f.bucketCapacity + idx;
+    DrawCmdRef(pc.cmds).c[slot] = DrawCmd(d.indexCount, 1u, d.firstIndex, d.vertexOffset, slot);
+    DrawInstanceRef(pc.drawInstances).d[slot] = DrawInstance(instance, material, batch);
+    if (bucket == B_BLEND) KeyRef(pc.keys).k[idx] = uvec2(floatBitsToUint(distance), idx);
+}
+
+void main() {
+    CullFrame f = CullFrameRef(pc.frame).f;
+    uint t = gl_GlobalInvocationID.x;
+    if (t >= uint(f.params.w)) return;
+    // the batch holding this thread: the last whose prefix is ≤ t
+    uint lo = 0u, hi = f.batches;
+    while (hi - lo > 1u) {
+        uint mid = (lo + hi) / 2u;
+        if (SceneBatchRef(pc.batches).b[mid].prefix <= t) lo = mid; else hi = mid;
+    }
+    SceneBatch b = SceneBatchRef(pc.batches).b[lo];
+    uint index = b.first + (t - b.prefix);
+    SceneInstance s = SceneInstanceRef(pc.instances).i[index];
+    vec3 origin = vec3(s.row0.w, s.row1.w, s.row2.w) + b.offset.xyz;
+    float dist = length(origin);
+    uint object = (s.lod != 0xFFFFFFFFu && dist > s.lodDistance) ? s.lod : s.object;
+    ObjectEntry o = ObjectRef(pc.objects).o[object];
+    if (o.drawCount == 0u) return; // not resident yet
+    mat3 rot = transpose(mat3(s.row0.xyz, s.row1.xyz, s.row2.xyz));
+    vec3 c = rot * o.sphere.xyz + origin;
+    float r = max(o.sphere.w, 0.5);
+    // the main view, where the vertex shader draws it (the Earth's curvature)
+    vec3 cv = vec3(c.x, c.y - f.params.y * dot(c.xz, c.xz), c.z);
+    bool view = length(cv) - r <= f.params.x && (s.maxDistance <= 0.0 || dist <= s.maxDistance);
+    for (int k = 0; k < 5 && view; ++k)
+        if (dot(f.planes[k].xyz, cv) + f.planes[k].w < -r) view = false;
+    // occlusion: behind what the last frame drew there (its depth pyramid, its camera)
+    if (view && f.hiz.w > 0.0) {
+        vec4 clip = f.prevViewProj * vec4(cv + f.cameraMotion.xyz, 1.0);
+        float zNear = clip.w - r;
+        if (zNear > 0.5) {
+            vec2 ndc = clip.xy / clip.w;
+            vec2 ext = vec2(abs(f.prevViewProj[0][0]), abs(f.prevViewProj[1][1])) * r / zNear;
+            vec2 lo = (ndc - ext) * 0.5 + 0.5, hi = (ndc + ext) * 0.5 + 0.5;
+            if (all(greaterThanEqual(lo, vec2(0.0))) && all(lessThanEqual(hi, vec2(1.0)))) {
+                vec2 size = f.hiz.yz;
+                vec2 px = (hi - lo) * size;
+                int level = clamp(int(ceil(log2(max(max(px.x, px.y), 1.0)))), 0, int(f.hiz.w) - 1);
+                ivec2 ls = max(ivec2(size) >> level, ivec2(1));
+                ivec2 a = clamp(ivec2(lo * vec2(ls)), ivec2(0), ls - 1), c2 = clamp(ivec2(hi * vec2(ls)), ivec2(0), ls - 1);
+                uint slot = uint(f.hiz.x);
+                float far = min(min(texelFetch(gTextures[nonuniformEXT(slot)], a, level).r, texelFetch(gTextures[nonuniformEXT(slot)], ivec2(c2.x, a.y), level).r),
+                                min(texelFetch(gTextures[nonuniformEXT(slot)], ivec2(a.x, c2.y), level).r, texelFetch(gTextures[nonuniformEXT(slot)], c2, level).r));
+                float nearest = clip.z / zNear; // reverse-Z: the sphere's nearest depth
+                if (nearest < far) view = false;
+            }
+        }
+    }
+    // shadow cascades (casters: an extent towards the light beyond the slice still counts)
+    uint casters = 0u;
+    if ((s.flags & 1u) != 0u) {
+        float rc = r + length(o.sphere.xyz);
+        for (uint k = 0u; k < uint(f.params.z); ++k) {
+            vec3 d = c - f.cascadeCenter[k].xyz;
+            float R = f.cascadeCenter[k].w;
+            // (too small for this cascade's texels: no shadow worth drawing; cascadeZ.w: texel size)
+            if (r < f.cascadeZ[k].w * 2.0) continue;
+            if (dot(d, f.cascadeZ[k].xyz) - rc <= R && abs(dot(d, f.cascadeX[k].xyz)) <= R + rc && abs(dot(d, f.cascadeY[k].xyz)) <= R + rc) casters |= 1u << k;
+        }
+    }
+    if (!view && casters == 0u) return;
+    for (uint i = 0u; i < o.drawCount; ++i) {
+        DrawRecord full = DrawRecordRef(pc.draws).d[o.firstDraw + i];
+        uint mode = full.flags & MODE_MASK;
+        float dc = max(length(c) - r, 0.0);
+        DrawRecord d = pickLod(full, dc, f.lod.y);
+        DrawRecord ds = pickLod(full, dc, f.lod.y * f.lod.z); // shadows: coarser
+        if (view) {
+            uint twoSided = (d.flags & 1u) != 0u || f.backfaceCulling == 0u ? 1u : 0u;
+            if (mode != MODE_ADDITIVE) append(B_OPAQUE + twoSided, f.bucketCapacity, d, d.material, index, lo, 0.0); // blend: its opaque texels first
+            // the sorted translucent draws share a two-sided pipeline: a one-sided face says so (bit 31)
+            if (mode != 0u) append(B_BLEND, f.blendCapacity, d, d.material | (twoSided == 0u ? 0x80000000u : 0u), index, lo, length(c));
+        }
+        if (mode != MODE_ADDITIVE)
+            for (uint k = 0u; k < 4u; ++k)
+                if ((casters & (1u << k)) != 0u) append(B_SHADOW0 + k, f.bucketCapacity, ds, ds.material, index, lo, 0.0);
+    }
+}

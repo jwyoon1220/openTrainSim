@@ -155,6 +155,11 @@ int main(int argc, char** argv) {
         else if (a == "--frames") opt.maxFrames = ots::parseIntVb6(value()).value_or(0);
         else if (a == "--screenshot") opt.screenshot = value();
         else if (a == "--world-start") opt.worldStart = value();
+        else if (a == "--load") opt.load = value();
+        else if (a == "--weather") opt.weather = value();
+        else if (a == "--trace") opt.trace = value();
+        else if (a == "--cook") opt.cook = true;
+        else if (a == "--ctc-web") opt.ctcWeb = ots::parseIntVb6(value()).value_or(0);
         else if (a == "--camera") opt.camera = value();
         else if (a == "--autopilot") opt.autopilot = true;
         else if (a == "--connect") opt.connect = value();

@@ -132,6 +132,9 @@ void SessionServer::message(u32 conn, const Message& m) {
         if (p.info.role == Role::Spectator) return;
         switches_[sw->index] = sw->reverse;
         broadcast(encode(*sw), conn);
+    } else if (const TrainOrderMessage* o = std::get_if<TrainOrderMessage>(&m)) {
+        if (p.info.role != Role::Dispatcher) return log(std::format("{}: train order refused (not the dispatcher)", p.info.name));
+        broadcast(encode(*o), conn);
     } else if (const RadioText* r = std::get_if<RadioText>(&m)) {
         RadioText out = *r;
         out.from = p.info.id; // never trust the claimed sender
@@ -206,6 +209,8 @@ void SessionClient::poll(Simulation& sim, int timeoutMs) {
                 sim.dispatch(d->section, d->order, d->speedLimit, true);
             } else if (const SwitchMessage* sw = std::get_if<SwitchMessage>(&*m)) {
                 sim.setSwitch(sw->index, sw->reverse, true);
+            } else if (const TrainOrderMessage* o = std::get_if<TrainOrderMessage>(&*m)) {
+                applyTrainOrder(sim, o->train, TrainOrder{TrainOrder::Kind(o->kind), o->speedLimit}, playerId_);
             } else if (const RadioText* r = std::get_if<RadioText>(&*m)) {
                 if (onRadio) onRadio(*r);
             }
@@ -227,6 +232,10 @@ void SessionClient::sendVoice(std::span<const u8> datagram) {
 
 void SessionClient::sendDispatch(u32 section, DispatchOrder order, std::optional<double> limit) {
     if (joined()) ep_->send(1, encode(DispatchMessage{section, order, limit, 0}));
+}
+
+void SessionClient::sendTrainOrder(const std::string& train, const TrainOrder& order) {
+    if (joined()) ep_->send(1, encode(TrainOrderMessage{train, u8(order.kind), order.speedLimit}));
 }
 
 void SessionClient::sendSwitch(u32 index, bool reverse) {

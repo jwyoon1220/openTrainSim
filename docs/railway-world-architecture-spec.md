@@ -169,7 +169,8 @@ facilities/guro/
 ├── interlocking.json
 ├── platforms.json
 ├── attributes.json
-└── references.json    LRS 대응
+├── references.json    LRS 대응
+└── signs.json         표지, 절연구간
 ```
 - 선형과 신호·연동을 서로 다른 제작자가 맡을 수 있도록 구성 요소마다 파일을 나눕니다.
 - 파일 간 참조는 같은 시설 안에서는 로컬 이름(`"e001"`), 밖으로는 전체 주소를 씁니다.
@@ -491,8 +492,9 @@ tools/
 | D4 | 세계의 연동 진로를 CTC에서 설정·해정(경합, 전철기 쇄정, 진입 신호). **구현**(§18) |
 | D5 | AI 열차의 대피·추월(정한 역의 대피선, 본선이 빌 때 출발). **구현**(§18) |
 | D6 | 반대 방향 열차와 단선 교행(구간 허가, 신호 정지), 스스로 대피 판단, 세계의 역방향 신호. **구현**(§18) |
+| E1–E5 | 세계 런타임: 열차 추종(`TrackFollower`/`WorldFollower`), 파티션 스트리밍 그리기, 세계 신호·전철기, AI 운전(경로·단선 구간·다른 길), 보안장치, 관제반(2D·웹), 멀티플레이 위치, 저장, 지형, 골격·형상 분리 캐시. **구현**(§18) |
 | D7 | 지선, 연동 진로 점유, 교행역 수용량, 복선 하행선, 시저스, 시나리오(속성·비활성화·형상), 지오이드 상수, 메소 시뮬레이션. **구현**(§18) |
-| 연기 | 파티션 스트리밍(+ 세계 전체 주행). 메소 시뮬레이션·시나리오(일부)는 D7 |
+| 연기 | 지형 터널(세계 모드). 세계 런타임은 E1–E5 |
 
 트랙 B는 `src/rail/`과 시뮬레이션 코드를 건드리지 않습니다. 거시 데이터 구축은 미시 전환과 무관하게 바로 시작할 수 있습니다.
 
@@ -574,6 +576,7 @@ tools/
 | 단계 | 상태 | 비고 |
 |---|---|---|
 | D1 | 구현 | `src/route/WorldRoute.{hpp,cpp}`: 세계 파일의 `drive` → 컴파일(사용자 캐시) → `findPath`(역전 없음, 신호 체계를 안 주면 세계의 것 전부) → 자체 노선 JSON(직선·원곡선·clothoid → `curves`, 종곡선 → `verticalRadius`, 거꾸로 지나는 edge는 부호 반전, 캔트, 속도 제한, 보안장치, 시설 승강장 → 역, 진행 방향 장내·출발·폐색 신호) → `buildNativeRoute`. 자체 노선 형식에 `signals.at`의 종류·이름 객체와 `signals.stations` 추가. `openTrainSim <세계.world.json>`, 메뉴 노선 목록, `ots_check --world-route`. `--world-selftest`: 만든 rail 0과 컴파일된 선로의 차이(직선 6.3 km 9 mm, S자 0.37 m, 역방향 5.3 km 0.31 m, 높이 0). 함께 고친 자체 노선 결함 둘: 다음 곡선의 캔트 체감이 앞서 시작하면 그 앞 곡선의 곡률이 `at`보다 먼저 시작됨(S자에서 50 m), 블록 곡률을 5점 평균해 블록 중간에서 시작하는 곡선의 방향 오차가 쌓임 → 정확한 적분. GraphTest 기록은 지선 길이의 마지막 비트만 달라짐. **남은 것:** 세계 좌표(지형·지도), `infraHash` 통신(D3) |
+| E1–E5 | 구현 | **E1:** `sim/TrackFollower`(없으면 기존 그대로, 회귀 기록 바이트 동일), `world::WorldFollower`(위상 위 링크 사슬, 차막이, 선형 → ECEF → 앵커 ENU 자세, 연직 기준 기울기); 시험: 경로 탐색과 같은 edge, 선형 위 1 mm, 차막이, 반위 루프. **E2:** `WorldScene` 파티션 스트리밍(부분 경계 구, 시야 + 1.5 km 로드, + 3 km 해제, 25 m 선로 조각·승강장·신호기), `Renderer::gatherWorld`, 세계 모드 진입(`--world-start`, `drive` 없는 세계), 세계 모드는 셰이더 곡률 끔·하늘 위치 시작점·관제센터 제외. **E3:** `WorldSignals`(edge 구간 점유, 신호 뒤부터 빈 폐색 수 현시, 진로 진입 신호), HUD 다음 신호(`Simulation::signalAheadHook`), `K` 세계 전철기. **E4:** `WorldDriver`(경로·전철기·제한·신호·앞 열차·정차, `WorldDispatch` 단선 구간 잡기, 반대쪽 보고 선 열차, 다른 길 다시 찾기 `PathRequest::avoid`), `WorldSession`, `ots_check --world-traffic`, 예제 교행·복선 세계 traffic. 멀티플레이 일치 값: `drive` 없는 세계는 `infraHash`. **E5:** 보안장치 지상 정보(`Simulation::tracksideHook`, `safety::TravelProfile`: 세계 신호, 내 열차를 뺀 수신 현시, edge 최고 속도, `signalling` 구역; 시험: 정지 신호 통과 비상제동, 진행 통과 무개입). 세계 관제반(`WorldControl` + `game/WorldBoard`: `Schematic` 배선도, `Interlocking` 진로 설정·해정·통과 후 자동 해정, 전철기 점유·쇄정 거부, AI·`K`가 쇄정 준수; 시험: 점유·경합·쇄정·해정·통과 해정). 웹 관제반(`ctc/CTCWeb`, `net/HTTPServer`; 시험: 페이지·배치·상태·지시·헤더 없는 지시 거부·루프백 요청). 원격 열차 세계 위치(`RemoteTrainState::World`, 데이터그램 태그 2, `Simulation::remoteWorldHook`; 시험: 코덱 왕복, 지연 뒤 위치 일치, 받는 쪽 점유). 저장(`world/WorldSave`: 저장 형식에 속도·운전실·시계·마친 열차 추가, `WorldDriver::resume`; 시험: 6분 뒤 저장 → 새 게임에 불러와 위치·전철기·시계 일치, 끝까지 운행, 모르는 열차 거부). 지형(`world/WorldTerrain`: DEM → 타원체고 → 앵커 ENU, 선로 선분으로 노반·비탈·다리 골짜기, 파티션 타일; 시험: 합성 DEM에서 선로 아래 노반 0.000 m, 500 m 밖 자연 지면, 타일 소유 중복 없음). 골격·형상 분리 캐시(`openCacheLazy`, `compileCachedLazy`, `RailSnapshot::GeometryLoader`: 골격 상주, 부분별 형상을 파일에서 필요할 때 읽고 LRU 64; 형식 버전 1 그대로; 시험: 전체 스냅샷과 같은 점, 적재·축출, 잘린 파일 거부). 지형 터널(edge별 토피 구간 → 능선·갱구 구멍, `route/AssetLibrary` 라이닝·갱문; 시험: 터널 위 능선, 타일 + 라이닝·갱문 배치) |
 | D7 | 구현 | **지선:** `sideTracks` 둘째 단계 — 옮긴 선로의 포트에서 갈라지는 미변환 edge를 양쪽 모두 가장 곧은 연속끼리 사슬로(깊이 2, 20 km), 시작 `{line, at, track, heading}`, 끝이 옮긴 선로에 닿으면 `end`, `alignmentJSON`으로 선형, 최저 속도, 사슬 위 시설 승강장 → 지선 역. 그려지지 않은 옆 선로 후보는 풀어 지선에 줌. 시험: 30° 지선 끝이 세계 위치와 0.01 m. **연동 진로 점유:** `InterlockingRoute::path`(진입 신호부터 신호 선로·구간), CTC 설정 시 `occupiesLine`으로 거부(클릭 시험). **수용량:** `placeLoad`(교행역에 있거나 오는 열차), 허가·출현 모두 2 초과 금지; 대피선 출발 검사를 진행 방향 350 m로(옆 본선 열차에 막히던 교착). 시험: 상행 둘·하행 하나. **복선:** 옆 선로 edge의 허용 방향이 경로 반대면 `"direction": "down"`, AI 하행은 출발역을 덮는 하행선(1 km 넘는)에서 출현·그 선로의 구간 신호; 단선 로직(구간, 대피)에서 제외; 경로 끝을 조금 넘는 옆 선로도 받음(표본 절반 이상). 예제 `examples/world/DoubleTrack`. **시저스:** 같은 곳 반대로 기운 건넘선 둘 → `scissors`. **시나리오:** `Compiler::applyScenarios`(§12의 속성·비활성화·형상, 나중 것 우선 + 경고, 끝 이동 거부, 시나리오 아닌 패키지 거부), 스키마 `Scenario.schema.json`. **지오이드:** `drive.geoidHeight` → `Route::geoidHeight` → 지형 기준점 표고. **메소:** `Simulation::mesoDistance`(`[simulation] mesoDistance`, 기본 끔), 먼 AI는 목표 속도·최대 가속·상용 감속으로 운동학 이동(교행 시험 시각 약 12 % 빠름). `--world-selftest` 98개. 기존 회귀 기록 불변 |
 | D6 | 구간 허가: 교행역(`passingPlaces`: 양 방향 `sidingSwitch`가 있는 역)으로 단선을 나눔, `heldStretches`(구간 안 열차의 방향 + AI 허가), `grantStretches`(다음 교행역 2.5 km 앞부터, 열차 순서대로), `stretchHold`(허가 없으면 교행역 정지 위치), `lockStretchSignals`(반대 방향이 잡은 구간으로 가는 0번 선로 신호 정지), 나타날 때도 검사. `TrafficOptions::direction`: 하행은 `heading −1`, 역 역순, 마지막 역에서 출발, 역방향 구간 신호, 진행 방향 거리로 제한·정지·장애물 판단. 대피 판단: 정한 역, 반대 방향 대기, 본선 승강장 점유, 뒤 3 km 안의 더 빠른 열차; 대피선은 먼저 온 한 열차. `mayLeaveSiding`: 다가오는 열차만. 통과 열차는 출발 보류 신호에 걸리지 않음(기존 결함). 세계 → 자체 노선: 반대쪽을 향한 신호를 `signals.reverse`로. `Simulation::setPlayerPresent`, `--traffic … absent`. 예제에 신호·`Crossing.traffic.json`. `--world-selftest`: 정한 대피, 스스로 대피, 교행(엇갈림, 양쪽 종착, 마주침 없음). 기존 회귀 기록 불변 |
 | D5 | 구현 | `TrafficOptions::sidings`(역 이름), `Simulation::sidingSwitch`(정지 위치 앞 1.5 km 안, 반위 길이 정지 위치를 지나는 옆 선로로 가는 대향 전철기), `routeSidings`(800 m 앞에서 반위, 열차가 쇄정 범위를 지나면 정위), `mayLeaveSiding`(본선 계통 앞 2.5 km–뒤 300 m가 비어야 출발), AI의 앞 열차 판정을 같은 선로 계통으로(`occupiesLine`: 본선은 위험 구간 침범 포함). `<이름>.world.json` → `<이름>.traffic.json`. 예제 `examples/world/Overtake`. `--traffic` 출력에 옆 선로 표시. `--world-selftest`: 완행이 대피선에서 급행을 보내고 다시 본선으로, `sidings` 없으면 급행이 뒤에 머묾, 겹침 없음. 기존 회귀 기록 불변 |

@@ -34,7 +34,24 @@ glm::dvec2 GeoMapping::Span::apply(glm::dvec2 p) const {
     return map0 + glm::dvec2(c * d.x - s * d.y, s * d.x + c * d.y);
 }
 
+glm::dvec2 GeoMapping::Span::invert(glm::dvec2 m) const {
+    const glm::dvec2 d = m - map0;
+    const double k = 1.0 / (c * c + s * s);
+    return world0 + glm::dvec2(c * d.x + s * d.y, -s * d.x + c * d.y) * k;
+}
+
 glm::dvec2 GeoMapping::metricOf(LatLon p) const { return map_.forward(p.lat, p.lon); }
+
+glm::dvec2 GeoMapping::toWorld(LatLon p) const {
+    const glm::dvec2 m = metricOf(p);
+    const auto nearest = std::ranges::min_element(spans_, {}, [&](const Span& sp) { return glm::length(sp.map0 - m); });
+    return nearest->invert(m);
+}
+
+glm::dvec2 GeoMapping::toWorld(LatLon p, double trackPos) const {
+    const auto it = std::upper_bound(spans_.begin() + 1, spans_.end(), trackPos, [](double v, const Span& sp) { return v < sp.start; });
+    return spans_[std::size_t(it - spans_.begin()) - 1].invert(metricOf(p));
+}
 
 Expected<GeoMapping> GeoMapping::fit(const Route& route, const TerrainSettings& settings) {
     const auto& anchors = settings.anchors;

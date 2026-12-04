@@ -66,7 +66,15 @@ struct SwitchMessage {
     u32 index = 0;
     bool reverse = false;
 };
-using Message = std::variant<Hello, Welcome, Reject, PlayerInfo, DispatchMessage, RadioText, SwitchMessage>;
+// The dispatcher's order to one train (docs/ctc.md "열차 지시"): `train` is "p<player id>" (a
+// driven train) or "ai:<name>" (an AI train, which every game runs). Only a dispatcher's are
+// relayed; older peers skip the type.
+struct TrainOrderMessage {
+    std::string train;
+    u8 kind = 0; // TrainOrder::Kind
+    std::optional<double> speedLimit;
+};
+using Message = std::variant<Hello, Welcome, Reject, PlayerInfo, DispatchMessage, RadioText, SwitchMessage, TrainOrderMessage>;
 
 Bytes encode(const Message& m);
 std::optional<Message> decode(std::span<const u8> data);

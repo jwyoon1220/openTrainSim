@@ -26,10 +26,12 @@ function(phx_add_shaders target)
     foreach (src ${ARG_SOURCES})
         get_filename_component(name ${src} NAME)
         set(out "${out_dir}/${name}.spv")
+        # glslc writes the files the shader includes (-MD): an edited include rebuilds it
         add_custom_command(OUTPUT ${out}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${out_dir}
-            COMMAND ${GLSLC} --target-env=vulkan1.3 -O ${include_flags} -o ${out} ${src}
+            COMMAND ${GLSLC} --target-env=vulkan1.3 -O ${include_flags} -MD -MF ${out}.d -o ${out} ${src}
             DEPENDS ${src} ${ARG_DEPENDS} ${engine_headers}
+            DEPFILE ${out}.d
             COMMENT "GLSL ${name}" VERBATIM)
         list(APPEND outputs ${out})
     endforeach ()

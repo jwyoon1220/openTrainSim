@@ -279,6 +279,7 @@ void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const Re
                      sim.overspeed ? warn : white});
     const std::string_view rev = t.reverser > 0 ? "F" : (t.reverser < 0 ? "B" : "N");
     lines.push_back({std::format("{}   reverser {}   BC {:.0f} kPa", notch(t), rev, t.brakeCylinder), t.emergency ? warn : white});
+    if (t.lineDead) lines.push_back({"절연구간: 전원 없음 (neutral section)", rgba(255, 210, 90)});
     if (t.leftDoors > 0 || t.rightDoors > 0 || t.leftDoorsTarget || t.rightDoorsTarget)
         lines.push_back({std::format("doors  L {:.0f}%  R {:.0f}%", t.leftDoors * 100, t.rightDoors * 100), rgba(255, 210, 90)});
     if (sim.nextBranchStation) { // on another line
@@ -308,7 +309,11 @@ void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const Re
     }
     if (const auto sig = sim.signalAhead(); sig && sig->distance < 5000.0)
         lines.push_back({std::format("signal ahead {:.0f} m   aspect {}", sig->distance, sig->aspect), sig->aspect == 0 ? warn : dim});
-    if (const auto sw = sim.switchAhead(); sw && sw->distance < 2000.0) {
+    if (sim.switchInfoHook) {
+        if (const auto sw = sim.switchInfoHook(); sw && sw->distance < 2000.0)
+            lines.push_back({std::format("switch ahead {:.0f} m   {}   {}{}   [K]", sw->distance, sw->reverse ? "reverse" : "normal", sw->name, sw->locked ? "   locked" : ""),
+                             sw->reverse ? warn : dim});
+    } else if (const auto sw = sim.switchAhead(); sw && sw->distance < 2000.0) {
         const TrackSwitch& s = sim.route.network.switches[sw->index];
         const u8 pos = sim.switchPositions[sw->index];
         const TrackEdge& way = sim.route.network.edges[s.options[std::min<std::size_t>(pos, s.options.size() - 1)]];
@@ -329,14 +334,10 @@ void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const Re
     } else if (!t.frontOnMain()) {
         lines.push_back({"off the main line: no signals", warn});
     }
-    {   // chainage of the line under the leading end (거리정: 기점 기준 km)
-        const auto lk = t.linkAt(t.lead());
-        const u32 ln = lk ? sim.route.network.edges[lk->edge].line : 0;
-        const Chainage& ch = sim.route.chainageOf(ln);
-        const double km = ch.km(lk ? lk->s(t.lead()) : t.lead());
-        const std::string where = ch.origin.empty() ? sim.route.lineName(ln) : std::format("{} {}기점", sim.route.lineName(ln), ch.origin);
-        lines.push_back({std::format("{} {:.3f} km   camera {}", where, km, opt.cameraName), dim});
+    {   // the kilometre post under the leading end (거리표: "경부선 서울 기점 12k345")
+        lines.push_back({std::format("{}   camera {}", sim.kilometrePostOf(t), opt.cameraName), dim});
     }
+    if (sim.playerOrder.any()) lines.push_back({std::format("관제 지시: {}", orderText(sim.playerOrder)), warn}); // the CTC's order to this train
     if (sim.plugin && sim.plugin->running()) {
         std::string l = sim.plugin->name;
         if (t.safetyActive && (t.safetyPower != t.powerNotch || t.safetyBrake != (t.emergency ? t.maxBrake() + 1 : t.brakeNotch))) {

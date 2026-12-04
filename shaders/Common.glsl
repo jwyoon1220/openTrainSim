@@ -2,10 +2,11 @@
 #define OTS_COMMON_GLSL
 // Mirrors src/render/GPUTypes.hpp (scalar layout).
 #include "phx/Bindless.glsl"
+#include "Env.glsl"
 
 struct Vertex { vec3 pos; uint normal; vec2 uv; };
 struct Instance { vec4 row0; vec4 row1; vec4 row2; vec4 params; vec4 prev; };
-struct Material { uint texture; uint color; uint emissive; uint flags; };
+struct Material { uint texture; uint color; uint emissive; uint flags; uint normal; uint orm; uint pbr; uint pad; };
 struct Frame {
     mat4 viewProj;         // jittered
     mat4 viewProjNoJitter;
@@ -29,25 +30,68 @@ struct Frame {
     vec4 sky;                  // x: physical sky on, y: exposure, z: stars, w: Milky Way (Gaia)
     vec4 skyMaps;              // x: star map slot, y: Gaia slot, z: star map HDR scale
     vec4 fogSun;               // physical sky: horizon (fog) colour towards the sun; fogColor = away
+    vec4 cameraMotion;         // xyz: previous camera − current
+    vec4 env;                  // x: environment map slot, y: levels, z: exposure, w: physical sky light
+    vec4 routeSun;
+    vec4 routeAmbient;
+    vec4 weather;              // x: cloud cover, y: wetness, z: snow, w: fog density (1/m)
+    vec4 precipitation;        // xyz: camera position modulo the particle box, w: rain
+    uint64_t envLight;
+    uint64_t lights;
+    vec4 clouds;               // x: base (m), y: thickness, z: coverage, w: darkness
+    vec4 cloudOffset;          // xy: camera in the cloud field (m, wrapped), z: camera height, w: stratus
 };
+// the GPU-driven scene (src/render/GPUTypes.hpp)
+struct SceneInstance { vec4 row0; vec4 row1; vec4 row2; uint object; uint lod; float lodDistance; float maxDistance; uint flags; float brightness; uint pad0; uint pad1; };
+struct SceneBatch { uint first; uint count; uint prefix; uint pad; vec4 offset; };
+struct DrawInstance { uint instance; uint material; uint batch; };
+const uint DYNAMIC_INSTANCE = 0x80000000u;
 layout(buffer_reference, scalar) readonly buffer FrameRef { Frame f; };
 layout(buffer_reference, scalar) readonly buffer VertexRef { Vertex v[]; };
 layout(buffer_reference, scalar) readonly buffer InstanceRef { Instance i[]; };
 layout(buffer_reference, scalar) readonly buffer MaterialRef { Material m[]; };
+layout(buffer_reference, scalar) readonly buffer SceneInstanceRef { SceneInstance i[]; };
+layout(buffer_reference, scalar) readonly buffer SceneBatchRef { SceneBatch b[]; };
+layout(buffer_reference, scalar) readonly buffer DrawInstanceRef { DrawInstance d[]; };
 
 layout(push_constant, scalar) uniform Push {
     uint64_t frame;
     uint64_t vertices;
-    uint64_t instances;
+    uint64_t instances;     // dynamic instances (this frame)
     uint64_t materials;
-    uint material;
-    uint cascade; // shadow pass
+    uint64_t drawInstances; // gl_InstanceIndex → DrawInstance
+    uint64_t scene;         // static instances (the GPU scene)
+    uint64_t batches;       // their batches this frame
+    uint cascade;           // shadow pass (rain: the most particles)
+    uint pad;               // rain: no particles nearer than this (m)
 } pc;
+
+// The instance a draw is for, as a camera-relative 3×4 transform with its per-instance
+// parameters (texture shift, brightness, repeat) and motion (previous − current position).
+struct DrawnInstance { vec4 row0; vec4 row1; vec4 row2; vec4 params; vec3 prev; uint material; };
+DrawnInstance drawnInstance(uint index, Frame fr) {
+    DrawInstance d = DrawInstanceRef(pc.drawInstances).d[index];
+    DrawnInstance o;
+    o.material = d.material;
+    if ((d.instance & DYNAMIC_INSTANCE) != 0u) {
+        Instance inst = InstanceRef(pc.instances).i[d.instance & ~DYNAMIC_INSTANCE];
+        o.row0 = inst.row0, o.row1 = inst.row1, o.row2 = inst.row2, o.params = inst.params, o.prev = inst.prev.xyz;
+    } else {
+        SceneInstance s = SceneInstanceRef(pc.scene).i[d.instance];
+        vec3 off = SceneBatchRef(pc.batches).b[d.batch].offset.xyz;
+        o.row0 = vec4(s.row0.xyz, s.row0.w + off.x), o.row1 = vec4(s.row1.xyz, s.row1.w + off.y), o.row2 = vec4(s.row2.xyz, s.row2.w + off.z);
+        o.params = vec4(0.0, 0.0, s.brightness, 0.0);
+        o.prev = fr.cameraMotion.xyz; // static: only the camera moved
+    }
+    return o;
+}
 
 const uint MAT_TEXTURED = 1u;
 const uint MAT_ALPHATEST = 2u;
 const uint MAT_BLEND = 4u;
 const uint MAT_ADDITIVE = 8u;
+const uint MAT_NORMALMAP = 16u;
+const uint MAT_ORMMAP = 32u;
 
 // The Earth's curvature: a camera-relative position sinks by k·d² (k = Frame.lighting.z,
 // 0 = flat), d its horizontal distance (Renderer::curvatureDrop).

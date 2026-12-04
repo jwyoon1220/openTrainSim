@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.section.sungkyunkwan_univ_uiwang",
+  "uuid": "89bb9a7f-4cf9-4f17-af61-c343a3728f7f",
+  "frame": { "origin": [37.30689312, 126.9545223, 78.763] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic" },
+  "verification": "unverified",
+  "existence": "existing"
+}

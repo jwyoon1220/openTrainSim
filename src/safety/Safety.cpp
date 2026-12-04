@@ -59,6 +59,11 @@ int Trackside::freeBlocksAfter(std::size_t section, int cap) const {
 
 std::vector<std::pair<double, double>> Trackside::limitsAhead(double from, double to) const {
     std::vector<std::pair<double, double>> out;
+    if (travel_) {
+        for (const auto& [at, speed] : travel_->limits)
+            if (at > from && at <= to && std::isfinite(speed)) out.emplace_back(at, speed);
+        return out;
+    }
     const auto& L = route_.limits;
     for (std::size_t k = 0; k < L.size(); ++k) {
         // running towards smaller positions, passing a change point enters the limit before it
@@ -69,7 +74,20 @@ std::vector<std::pair<double, double>> Trackside::limitsAhead(double from, doubl
     return out;
 }
 
+double Trackside::lineSpeed(double pos) const {
+    if (!travel_) return route_.speedLimitAt(dir_ * pos);
+    const auto& L = travel_->limits;
+    const auto it = std::ranges::upper_bound(L, pos, {}, &std::pair<double, double>::first);
+    return it == L.begin() ? std::numeric_limits<double>::infinity() : std::prev(it)->second;
+}
+
 std::optional<System> Trackside::zoneAt(double pos) const {
+    if (travel_) {
+        const auto& Z = travel_->zones;
+        const auto it = std::ranges::upper_bound(Z, pos, {}, &std::pair<double, System>::first);
+        if (it == Z.begin()) return std::nullopt;
+        return std::prev(it)->second;
+    }
     pos *= dir_;
     const auto& zones = route_.safetyZones;
     const auto it = std::ranges::upper_bound(zones, pos, {}, &SafetyZone::trackPos);

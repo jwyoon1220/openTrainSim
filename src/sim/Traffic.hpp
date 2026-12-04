@@ -7,6 +7,7 @@
 #include "util/Expected.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -15,6 +16,20 @@
 #include <vector>
 
 namespace ots {
+
+// The dispatcher's order to one train (the CTC, docs/ctc.md "열차 지시"): every train, AI or driven.
+// AI drivers obey it; a driven train sees it on its HUD.
+struct TrainOrder {
+    enum class Kind : u8 {
+        None,
+        Stop,    // 정지: stop now and stay
+        Hold,    // 출발 보류: once standing, stay
+        Proceed, // 출발 허가: leave the stop now (dwell cut short); one-shot, then None
+    } kind = Kind::None;
+    std::optional<double> speedLimit; // 서행: m/s
+    [[nodiscard]] bool any() const { return kind != Kind::None || speedLimit.has_value(); }
+};
+[[nodiscard]] std::string orderText(const TrainOrder& o); // "정지", "서행 30", … ("" none)
 
 class Simulation;
 
@@ -41,6 +56,9 @@ struct TrafficOptions {
     // +1 up (towards larger track positions, the route's own way), −1 down: driven from the
     // other end, stations in reverse order from the last one, the down signals.
     int direction = 1;
+    // World runtime (traffic.json of a compiled world): where it runs from and to, a facility
+    // address or an edge position (world/WorldDriver).
+    std::string from, to;
 };
 
 class TrafficTrain {
@@ -79,6 +97,17 @@ public:
     void postpone(double clock);
     // One driver decision (handles, doors); physics runs separately.
     void drive(const Simulation& sim);
+    // World runtime: it runs on `follower` (put down where the driver says), driven by `driver`
+    // instead of the route's driver.
+    void useWorld(TrackFollower* follower, std::function<void(TrafficTrain&, const Simulation&)> driver) {
+        worldFollower_ = follower, worldDriver_ = std::move(driver);
+    }
+    [[nodiscard]] bool onWorld() const { return worldFollower_ != nullptr; }
+    void finish() { state_ = State::Done; } // left the railway (world driver)
+    TrainOrder order; // the dispatcher's (drive() obeys it)
+    // Puts a world train on its follower now, running at `speed` (a loaded save; its driver has
+    // put the follower's start).
+    void resumeWorld(double speed);
 
 private:
     struct Stop {
@@ -99,6 +128,8 @@ private:
     std::unique_ptr<TrainSim> train_;
     std::vector<StationProgress> progress_;
     int dir_ = 1; // options_.direction
+    TrackFollower* worldFollower_ = nullptr;
+    std::function<void(TrafficTrain&, const Simulation&)> worldDriver_;
     double target_ = 0.0;
     std::size_t line_ = 0; // the signalled track it runs on (a down train on a double track's down line)
     State state_ = State::Waiting;

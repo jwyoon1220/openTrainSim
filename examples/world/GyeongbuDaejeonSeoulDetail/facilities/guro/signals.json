@@ -1,0 +1,25 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signals": [
+    { "id": "home1", "edge": "e1", "offset": 40.63, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "home2", "edge": "e2", "offset": 60, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "home3", "edge": "e18", "offset": 60, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "home4", "edge": "e25", "offset": 38.32, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "home5", "edge": "e26", "offset": 60, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "home6", "edge": "e27", "offset": 47.63, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "home7", "edge": "e30", "offset": 38.54, "facing": "backward", "kind": "home", "aspects": 5 },
+    { "id": "start8", "edge": "e31", "offset": 139.09, "facing": "forward", "kind": "starting", "aspects": 5, "track": "3" },
+    { "id": "start9", "edge": "e31", "offset": 58.35, "facing": "backward", "kind": "starting", "aspects": 5, "track": "3" },
+    { "id": "start10", "edge": "e19", "offset": 408.2, "facing": "forward", "kind": "starting", "aspects": 5, "track": "4" },
+    { "id": "start11", "edge": "e23", "offset": 171.12, "facing": "forward", "kind": "starting", "aspects": 5, "track": "2" },
+    { "id": "start12", "edge": "e22", "offset": 169.93, "facing": "forward", "kind": "starting", "aspects": 5, "track": "1" },
+    { "id": "start13", "edge": "e22", "offset": 102.17, "facing": "backward", "kind": "starting", "aspects": 5, "track": "1" },
+    { "id": "shunt14", "edge": "e3", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt15", "edge": "e5", "offset": 25.92, "facing": "forward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt16", "edge": "e5", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt17", "edge": "e6", "offset": 31, "facing": "forward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt18", "edge": "e7", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt19", "edge": "e14", "offset": 41.94, "facing": "forward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt20", "edge": "e15", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 }
+  ]
+}

@@ -19,7 +19,9 @@ struct AudioFrame;
 namespace ots {
 
 class TrainSounds;
+class AcousticMap;
 class Simulation;
+class ObjectLibrary;
 
 struct SoundSettings {
     bool enabled = true;
@@ -27,6 +29,9 @@ struct SoundSettings {
     double volume = 1.0;  // master, 0..4
     // VVVF preset (audio/VVVF.hpp): empty = <train folder>/vvvf.json if present, "none" = off.
     std::filesystem::path vvvf;
+    double doppler = 1.0;   // 0: no Doppler shift
+    double cabMuffle = 0.3; // high frequencies of outside sounds in a closed cab (1: not muffled)
+    bool reverb = true;     // the space's reverb (tunnels, stations)
 };
 
 // Listener (camera) in world coordinates.
@@ -44,7 +49,7 @@ public:
 
     // Opens the audio device and loads the player train's sounds. False = no sound (the other
     // calls are then no-ops).
-    bool start(const SoundSettings& settings, const Simulation& sim);
+    bool start(const SoundSettings& settings, const Simulation& sim, const ObjectLibrary* lib = nullptr);
     [[nodiscard]] bool available() const;
 
     void hornMusic();  // openBVE HORN_MUSIC (toggle)
@@ -70,6 +75,7 @@ public:
 private:
     std::unique_ptr<phx::AudioSystem> audio_;
     std::unique_ptr<TrainSounds> train_;
+    std::unique_ptr<AcousticMap> acoustics_;
     int driverCar_ = 0;
     std::vector<phx::AudioFrame> frames_; // car poses, per frame
     std::vector<std::vector<short>> radioQueue_;

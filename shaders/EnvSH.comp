@@ -1,0 +1,57 @@
+#version 460
+// The environment's radiance as 9 spherical-harmonic coefficients (one workgroup over level 0,
+// each texel weighted by its solid angle on the octahedral map).
+#include "phx/Bindless.glsl"
+#include "Env.glsl"
+layout(push_constant, scalar) uniform Push {
+    uint64_t light;
+    uint sourceSlot, size;
+    vec4 sun;  // xyz towards the sun
+    vec4 moon; // xyz towards the moon
+} pc;
+layout(local_size_x = 256) in;
+shared vec3 s[256][9];
+shared float sw[256];
+
+void main() {
+    uint t = gl_LocalInvocationID.x;
+    vec3 acc[9];
+    for (int k = 0; k < 9; ++k) acc[k] = vec3(0.0);
+    float wsum = 0.0;
+    float inv = 1.0 / float(pc.size);
+    for (uint i = t; i < pc.size * pc.size; i += 256u) {
+        vec2 uv = (vec2(i % pc.size, i / pc.size) + 0.5) * inv;
+        vec3 d = envOctDir(uv);
+        vec3 dx = envOctDir(uv + vec2(inv, 0.0)) - d, dy = envOctDir(uv + vec2(0.0, inv)) - d;
+        float w = length(cross(dx, dy));
+        vec3 L = textureLod(gTextures[nonuniformEXT(pc.sourceSlot)], uv, 0.0).rgb;
+        float y[9];
+        shBasis(d, y);
+        for (int k = 0; k < 9; ++k) acc[k] += L * (y[k] * w);
+        wsum += w;
+    }
+    for (int k = 0; k < 9; ++k) s[t][k] = acc[k];
+    sw[t] = wsum;
+    barrier();
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (t < stride) {
+            for (int k = 0; k < 9; ++k) s[t][k] += s[t + stride][k];
+            sw[t] += sw[t + stride];
+        }
+        barrier();
+    }
+    if (t == 0u) {
+        float norm = 4.0 * 3.14159265 / max(sw[0], 1e-6);
+        for (int k = 0; k < 9; ++k) EnvLightRef(pc.light).e.c[k] = vec4(s[0][k] * norm, 0.0);
+        // exposure, as an eye adapts: a horizontal 18 % grey surface in this light shows mid grey
+        // by day; the darker the light the less fully (by night the scene stays dark, not grey)
+        EnvLight e = EnvLightRef(pc.light).e;
+        float Eh = dot(shIrradiance(e, vec3(0.0, 1.0, 0.0)), vec3(0.2126, 0.7152, 0.0722));
+        Eh += dot(e.c[9].rgb, vec3(0.2126, 0.7152, 0.0722)) * max(pc.sun.y, 0.0) * e.c[10].w; // (through the clouds, on average)
+        Eh += dot(e.c[10].rgb, vec3(0.2126, 0.7152, 0.0722)) * max(pc.moon.y, 0.0) * e.c[10].w;
+        const float kKey = 1.2, kNoon = 25.0;
+        float adapted = max(Eh, kNoon * 1e-7);
+        float exposure = 3.14159265 * kKey / adapted * pow(min(adapted / kNoon, 1.0), 0.2);
+        EnvLightRef(pc.light).e.c[9].w = exposure;
+    }
+}

@@ -1,0 +1,9 @@
+// 세계 모드(세계 런타임)의 복선 예제: 상행은 본선, 하행은 하행선으로 동시에 달립니다.
+// ots_check --world-traffic examples/world/DoubleTrack/DoubleTrack.world.json examples/trains/test-emu examples/world/DoubleTrack/World.traffic.json 8
+{
+  "routeIntervals": false,
+  "trains": [
+    { "name": "상행", "departure": "08:01:00", "from": "zz.double.station.hanbit", "to": "zz.double.station.nuri", "maxSpeed": 100, "dwell": 20 },
+    { "name": "하행", "departure": "08:01:00", "from": "zz.double.station.nuri:edge.d1@110:backward", "to": "zz.double.station.hanbit:edge.d1@170", "maxSpeed": 100, "dwell": 20 }
+  ]
+}

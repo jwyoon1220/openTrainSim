@@ -122,6 +122,10 @@ SwitchBlade buildSwitchBlade(const Fitting& f, double gauge, bool curvedBlade, d
 
 // A mast (or portal) at a track position s carrying the contact line over parallel tracks at
 // `offsets` (rail 0 at the origin, frame of rail 0 there).
-StaticMesh buildMast(const std::vector<double>& offsets, const Catenary& c, double s);
+// `obstacles`: other tracks across the mast's line (offsets, m) that its masts must keep clear of
+// (2.6 m from their centre): a mast that would stand closer moves outward past them.
+StaticMesh buildMast(const std::vector<double>& offsets, const Catenary& c, double s, const std::vector<double>& obstacles = {});
+// Where buildMast's masts stand (offsets, m), for the same tracks and obstacles.
+std::vector<double> mastPositions(const std::vector<double>& offsets, const std::vector<double>& obstacles = {});
 
 } // namespace ots::track

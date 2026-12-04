@@ -12,9 +12,11 @@
 //   ots_check --macro <package dir|.otspkg>... [--lang ko_kr] [--geojson out.json]   macroscopic network check (and GeoJSON)
 //   ots_check --content-selftest           resource addresses, package sources, manifests, load order
 //   ots_check --world-route <world.json> [out.route.json]   a world's drive as a native route
+//   ots_check --world-traffic <world.json> <train> <traffic.json> [min]   AI trains on a world run directly
 //   ots_check --rail-selftest [route...]   track topology tests, legacy adapter vs TrackNetwork
 //   ots_check --graph <route> <train folder> [minutes] [out.txt]   track graph regression record
 //   ots_check --safety <route> <train folder> <obey|ack|ignore|redpass> [traffic.json|none] [minutes] [safety.json]
+#include "util/Image.hpp"
 #include "util/Platform.hpp"
 #include "audio/SoundCFG.hpp"
 #include "audio/VVVF.hpp"
@@ -2405,6 +2407,47 @@ struct Mode {
 
 } // namespace
 
+// --image-diff <a.png> <b.png> [min SSIM]: how alike two screenshots are (visual regression:
+// tools/visual-regression.sh). Mean SSIM over 8×8 windows of luminance, and PSNR; fails (exit 1)
+// below the SSIM given (default 0.97) or when the sizes differ.
+int imageDiff(std::span<const std::string_view> a) {
+    const auto x = loadRgbImage(std::filesystem::path(std::string(a[0]))), y = loadRgbImage(std::filesystem::path(std::string(a[1])));
+    if (!x || !y) return log::error("image-diff: cannot read {} / {}", a[0], a[1]), 2;
+    if (x->width != y->width || x->height != y->height) return log::error("image-diff: sizes differ ({}x{} / {}x{})", x->width, x->height, y->width, y->height), 1;
+    const double minSsim = a.size() > 2 ? std::atof(std::string(a[2]).c_str()) : 0.97;
+    const u32 w = x->width, h = x->height;
+    auto lum = [](const RGBImage& im, u32 i, u32 j) {
+        const u8* p = &im.pixels[(std::size_t(j) * im.width + i) * 3];
+        return 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
+    };
+    double mse = 0.0;
+    for (std::size_t k = 0; k < x->pixels.size(); ++k) mse += (double(x->pixels[k]) - y->pixels[k]) * (double(x->pixels[k]) - y->pixels[k]);
+    mse /= double(x->pixels.size());
+    const double psnr = mse > 0.0 ? 10.0 * std::log10(255.0 * 255.0 / mse) : 99.0;
+    constexpr double c1 = (0.01 * 255) * (0.01 * 255), c2 = (0.03 * 255) * (0.03 * 255);
+    double ssim = 0.0;
+    u32 windows = 0;
+    for (u32 j = 0; j + 8 <= h; j += 8)
+        for (u32 i = 0; i + 8 <= w; i += 8) {
+            double mx = 0, my = 0, vx = 0, vy = 0, cxy = 0;
+            for (u32 q = 0; q < 8; ++q)
+                for (u32 p = 0; p < 8; ++p) mx += lum(*x, i + p, j + q), my += lum(*y, i + p, j + q);
+            mx /= 64.0, my /= 64.0;
+            for (u32 q = 0; q < 8; ++q)
+                for (u32 p = 0; p < 8; ++p) {
+                    const double dx = lum(*x, i + p, j + q) - mx, dy = lum(*y, i + p, j + q) - my;
+                    vx += dx * dx, vy += dy * dy, cxy += dx * dy;
+                }
+            vx /= 63.0, vy /= 63.0, cxy /= 63.0;
+            ssim += ((2 * mx * my + c1) * (2 * cxy + c2)) / ((mx * mx + my * my + c1) * (vx + vy + c2));
+            ++windows;
+        }
+    ssim /= std::max(1u, windows);
+    const bool ok = ssim >= minSsim;
+    log::info("image-diff: SSIM {:.4f} (min {:.3f}), PSNR {:.1f} dB: {}", ssim, minSsim, psnr, ok ? "same" : "DIFFERENT");
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     const std::map<std::string_view, Mode> modes{
@@ -2414,6 +2457,7 @@ int main(int argc, char** argv) {
         {"--sounds", {1, "--sounds <train folder>", sounds}},
         {"--safety", {3, "--safety <route> <train folder> <obey|ack|ignore|redpass> [traffic.json|none] [minutes] [safety.json]", safetyRun}},
         {"--selftest", {0, "--selftest", selftest}},
+        {"--image-diff", {2, "--image-diff <a.png> <b.png> [min SSIM]", imageDiff}},
         {"--net-selftest", {0, "--net-selftest", netSelftest}},
         {"--net-session", {2, "--net-session <route> <train folder>", netSession}},
         {"--nlp", {0, "--nlp [corpus.txt]", nlpCheck}},
@@ -2428,6 +2472,7 @@ int main(int argc, char** argv) {
         {"--georef", {2, "--georef <route> <terrain.json> [package dir...] [--lang ko_kr] [--tolerance 300] [--geojson out.json]", georefCheck}},
         {"--macro", {1, "--macro <package dir>... [--lang ko_kr] [--geojson out.json]", macroCheck}},
         {"--compile", {1, "--compile <world.json | package...> [--select res=pkg] [--cache dir] [--geojson out] [--schematic out.svg [--ref line/ref]] [--lang ko_kr] [--path from to [--electric sys] [--dual] [--gauge mm] [--signalling sys] [--one-cab]]", ots::check::compileCheck}},
+        {"--world-traffic", {3, "--world-traffic <world.json> <train folder> <traffic.json> [minutes]", ots::check::worldTraffic}},
         {"--world-route", {1, "--world-route <world.json> [out.route.json]", ots::check::worldRoute}},
         {"--world-selftest", {0, "--world-selftest [examples/world]", ots::check::worldSelftest}},
         {"--content-selftest", {0, "--content-selftest", contentSelftest}},

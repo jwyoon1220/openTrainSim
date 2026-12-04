@@ -32,13 +32,20 @@ inline constexpr u32 kMatBlend = 1u << 2;
 inline constexpr u32 kMatAdditive = 1u << 3;
 inline constexpr u32 kMatGlowShift = 16; // bits 16..31: glow half distance (m)
 
+inline constexpr u32 kMatNormalMap = 1u << 4;
+inline constexpr u32 kMatOrmMap = 1u << 5;
+
 struct GPUMaterial {
-    u32 texture; // bindless slot (0 = white fallback)
-    u32 color;   // RGBA8
-    u32 emissive;
+    u32 texture;   // bindless slot (0 = white fallback), sRGB: linear light
+    u32 color;     // RGBA8, display-encoded (the shader decodes it)
+    u32 emissive;  // RGB8 display-encoded, A: strength × 16 (0..15.9)
     u32 flags;
+    u32 normal;    // bindless slot of the normal map (kMatNormalMap)
+    u32 orm;       // occlusion / roughness / metallic (kMatOrmMap)
+    u32 pbr;       // unorm8: roughness, metallic, normal scale / 4, unused
+    u32 pad;
 };
-static_assert(sizeof(GPUMaterial) == 16);
+static_assert(sizeof(GPUMaterial) == 32);
 
 struct GPUFrame {
     glm::mat4 viewProj;     // camera at the origin (instances are camera-relative), jittered
@@ -64,18 +71,106 @@ struct GPUFrame {
     glm::vec4 sky;                 // x: 1 = physical sky, y: exposure, z: star brightness, w: Milky Way (Gaia) brightness
     glm::vec4 skyMaps;             // x: star map slot, y: Gaia map slot, z: star map HDR scale
     glm::vec4 fogSun;              // physical sky: horizon (fog) colour towards the sun; fogColor = away
+    glm::vec4 cameraMotion;        // xyz: previous camera − current (static geometry's motion vectors)
+    // lighting (shaders/MeshBody.glsl, Env.glsl): scene-referred, then × exposure
+    glm::vec4 env;                 // x: environment map's first slot, y: its levels, z: exposure, w: 1 = the physical sky's light
+    glm::vec4 routeSun;            // without the physical sky: the route's light as irradiance (rgb)
+    glm::vec4 routeAmbient;        // … and its ambient as irradiance (rgb)
+    glm::vec4 weather;             // x: cloud cover 0..1, y: wetness 0..1, z: snow 0..1, w: fog density (1/m)
+    glm::vec4 precipitation;       // xyz: the camera's position modulo the particle box (m), w: rain 0..1
+    u64 envLight;                  // EnvLight* (sky SH, sun and moon irradiance)
+    u64 lights;                    // LightList* (this frame's lamps, shaders/Lights.glsl), 0: none
+    // clouds (shaders/Clouds.glsl, render/FrameLighting)
+    glm::vec4 clouds;              // x: base (m), y: thickness (m), z: coverage 0..1, w: darkness 0..1 (rain clouds)
+    glm::vec4 cloudOffset;         // xy: the camera's place in the cloud field (m, wraps every kCloudPeriod), z: camera height (m), w: stratus 0..1
+};
+inline constexpr double kCloudPeriod = 65536.0; // the cloud field repeats (shaders/Clouds.glsl)
+
+// ---------------------------------------------------------------- the GPU-driven scene
+// (render/GPUScene, shaders/Cull.comp). Static placements stay in a device-local pool; each frame
+// the cull pass turns the visible ones into indirect draws. Every draw (static or dynamic) reads
+// its instance through a GPUDrawInstance at gl_InstanceIndex.
+
+// A static placement: local → batch origin (rotation rows, translation in w).
+struct GPUSceneInstance {
+    glm::vec4 row0, row1, row2;
+    u32 object;       // ObjectId
+    u32 lod;          // ObjectId drawn beyond lodDistance (~0: none)
+    f32 lodDistance;  // m
+    f32 maxDistance;  // drawn only nearer than this (detail objects); 0: the view distance
+    u32 flags;        // kSceneCaster
+    f32 brightness;
+    u32 pad0, pad1;
+};
+static_assert(sizeof(GPUSceneInstance) == 80);
+inline constexpr u32 kSceneCaster = 1u;
+
+// A batch of placements sharing an origin (a route block, a world partition), this frame.
+struct GPUSceneBatch {
+    u32 first, count; // its range of the instance pool
+    u32 prefix;       // instances of the batches before it (the cull thread's lookup)
+    u32 pad;
+    glm::vec4 offset; // xyz: origin − camera (camera-relative), w: 0
+};
+static_assert(sizeof(GPUSceneBatch) == 32);
+
+// What a drawable object is: its draws and its bounding sphere (object space).
+struct GPUObjectEntry {
+    u32 firstDraw, drawCount, pad0, pad1;
+    glm::vec4 sphere;
+};
+static_assert(sizeof(GPUObjectEntry) == 32);
+
+// One draw of an object: index range and material. flags: bit 0 double sided, bits 1–2 the
+// alpha mode (kDrawOpaque, kDrawBlend, kDrawAdditive).
+// lodFirst / lodCount / lodError: the automatic LOD levels (count 0: none; error in metres).
+struct GPUDrawRecord {
+    u32 indexCount, firstIndex;
+    i32 vertexOffset;
+    u32 material, flags;
+    u32 lodFirst[2], lodCount[2];
+    f32 lodError[2];
+};
+static_assert(sizeof(GPUDrawRecord) == 44);
+inline constexpr u32 kDrawDoubleSided = 1u, kDrawOpaque = 0u << 1, kDrawBlend = 1u << 1, kDrawAdditive = 2u << 1, kDrawModeMask = 3u << 1;
+
+// gl_InstanceIndex → this: which instance (bit 31: a dynamic one, GPUInstance in the frame
+// buffer; else a GPUSceneInstance of batch `batch`) with which material.
+struct GPUDrawInstance {
+    u32 instance, material, batch;
+};
+static_assert(sizeof(GPUDrawInstance) == 12);
+inline constexpr u32 kDynamicInstance = 1u << 31;
+
+// The cull pass's view of the frame (camera-relative).
+struct GPUCullFrame {
+    std::array<glm::vec4, 5> planes;
+    glm::vec4 params;                       // x: view distance, y: curvature k, z: cascades, w: instances in all batches
+    std::array<glm::vec4, 4> cascadeCenter; // xyz, w: radius
+    std::array<glm::vec4, 4> cascadeX, cascadeY, cascadeZ;
+    u32 batches, bucketCapacity, blendCapacity, backfaceCulling;
+    // occlusion: the last frame's depth pyramid (render/HiZ) and that frame's matrix
+    glm::mat4 prevViewProj;                 // unjittered, relative to that frame's camera
+    glm::vec4 cameraMotion;                 // xyz: this camera − that one
+    glm::vec4 hiz;                          // x: pyramid slot, y, z: its size, w: levels (0: no occlusion test)
+    glm::vec4 lod;                          // x: pixels per metre at 1 m, y: the error allowed (px), z: × for shadow casters
 };
 
+// Indirect draw buckets (Cull.comp writes them, the passes draw them).
+enum class DrawBucket : u32 { Opaque, OpaqueDouble, Blend, BlendSorted, Shadow0, Shadow1, Shadow2, Shadow3, Count };
+
 struct PushConstants {
-    u64 frame;     // GPUFrame*
-    u64 vertices;  // GPUVertex*
-    u64 instances; // GPUInstance*
-    u64 materials; // GPUMaterial*
-    u32 material;
-    u32 cascade; // shadow pass
-    std::array<u32, 2> pad;
+    u64 frame;         // GPUFrame*
+    u64 vertices;      // GPUVertex*
+    u64 instances;     // GPUInstance* (dynamic, this frame)
+    u64 materials;     // GPUMaterial*
+    u64 drawInstances; // GPUDrawInstance*
+    u64 scene;         // GPUSceneInstance*
+    u64 batches;       // GPUSceneBatch*
+    u32 cascade;       // shadow pass
+    u32 pad;
 };
-static_assert(sizeof(PushConstants) == 48);
+static_assert(sizeof(PushConstants) == 64);
 
 inline u32 packOctNormal(glm::vec3 n) {
     const float l1 = std::abs(n.x) + std::abs(n.y) + std::abs(n.z);

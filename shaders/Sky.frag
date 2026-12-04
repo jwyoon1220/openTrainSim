@@ -1,6 +1,8 @@
 #version 460
 #include "Common.glsl"
 #include "Sky.glsl"
+#include "Env.glsl"
+#include "Clouds.glsl"
 // Physical sky + NASA star map (J2000 equatorial) + ESA Gaia Milky Way (galactic), sun and
 // moon discs; everything scene-referred, then one exposure for the eye's adaptation.
 layout(location = 0) in vec2 vNdc;
@@ -35,12 +37,39 @@ void main() {
     // black.
     float below = clamp(-dir.y * 6.0, 0.0, 1.0);
     vec3 skyDir = dir.y < 0.0 ? normalize(vec3(dir.x, 0.0, dir.z)) : dir;
-    vec3 viewT;
-    vec3 L = skyRadiance(skyDir, sun, moon, moonIll, viewT);
+    // the sky's radiance from the environment map the GPU made (SkyEnvironment: the same model,
+    // with the weather's cloud cover), the air's transmittance for what lies beyond it
+    vec3 viewT, L;
+    if (fr.env.w > 0.5) {
+        L = textureLod(gTextures[nonuniformEXT(uint(fr.env.x))], envOctUv(skyDir), 0.0).rgb;
+        vec3 o = vec3(0.0, kEarthR + kViewerH, 0.0);
+        viewT = exp(-skyDepthToTop(o, normalize(skyDir + vec3(0.0, 1e-3, 0.0))));
+    } else {
+        L = skyRadiance(skyDir, sun, moon, moonIll, viewT);
+    }
     if (dir.y < 0.0) {
         L *= mix(1.0, 0.25, below);
         viewT = vec3(0.0);
     }
+    // the clouds (Clouds.glsl): marched through, lit by the sun above them and the sky; what lies
+    // beyond (the sun, the moon, the stars) shows through their transmittance
+    if (fr.env.w > 0.5 && fr.clouds.z > 0.0 && dir.y > -0.05) {
+        EnvLight e = EnvLightRef(fr.envLight).e;
+        vec3 light = sun.y > -0.1 ? e.c[9].rgb : e.c[10].rgb; // the sun, else the moon
+        vec3 lightDir = sun.y > -0.1 ? sun : moon;
+        vec3 ambient = shIrradiance(e, vec3(0.0, 1.0, 0.0)) / 3.14159265;
+        vec3 horizon = textureLod(gTextures[nonuniformEXT(uint(fr.env.x) + 2u)], envOctUv(normalize(vec3(dir.x, 0.02, dir.z))), 0.0).rgb;
+        // interleaved gradient noise, moved every frame by the projection's jitter (temporal AA
+        // and DLSS average it away)
+        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + (fr.viewProj[2][0] + fr.viewProj[2][1]) * 4093.7);
+        vec3 scattered;
+        float through;
+        cloudsMarch(fr, dir, lightDir, light, ambient, horizon, jitter, scattered, through);
+        L = L * through + scattered;
+        viewT *= through;
+    }
+    // fog: the far sky towards the horizon's haze
+    if (fr.weather.w > 0.0) L = mix(textureLod(gTextures[nonuniformEXT(uint(fr.env.x) + 3u)], envOctUv(normalize(vec3(dir.x, 0.05, dir.z))), 0.0).rgb, L, exp(-fr.weather.w * 4000.0 * (1.0 - clamp(dir.y, 0.0, 1.0))));
 
     // sun disc (0.27° radius) with limb darkening
     float cosSun = dot(dir, sun);
@@ -79,11 +108,9 @@ void main() {
         L += stars * viewT;
     }
 
-    vec3 c = vec3(1.0) - exp(-L * fr.sky.y);
-    // a little dither so the dark gradients of twilight do not band
-    float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    c += (n - 0.5) / 255.0;
-    outColor = vec4(max(c, 0.0), 1.0);
+    // scene-referred: the tonemapper (Tonemap.frag) makes it displayable, as for the scene
+    float exposure = fr.env.w > 0.5 ? EnvLightRef(fr.envLight).e.c[9].w * fr.env.z : fr.sky.y;
+    outColor = vec4(max(L * exposure, 0.0), 1.0);
     vec4 cur = fr.viewProjNoJitter * vec4(dir, 0.0);
     vec4 prev = fr.prevViewProj * vec4(dir, 0.0);
     outMotion = motionUv(cur, prev);

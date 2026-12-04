@@ -13,7 +13,7 @@ constexpr i64 kMaxOffsetMm = 999'999'999'999; // 999999999.999 m
 
 constexpr std::array kCoreTypes{"network", "line",    "station",      "yard",     "junction", "signal_station", "signal_post", "depot",
                                 "terminal", "section", "operator",     "control_area", "scenario", "frame",          "standard",    "package"};
-constexpr std::array kDetailTypes{"node", "edge", "port", "switch", "signal", "block", "route", "platform", "stop", "balise", "limit", "track"};
+constexpr std::array kDetailTypes{"node", "edge", "port", "switch", "signal", "block", "route", "platform", "stop", "balise", "limit", "track", "sign", "neutral"};
 
 bool lower(char c) { return c >= 'a' && c <= 'z'; }
 bool digit(char c) { return c >= '0' && c <= '9'; }

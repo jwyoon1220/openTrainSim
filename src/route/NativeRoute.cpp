@@ -1,6 +1,7 @@
 #include "route/NativeRoute.hpp"
 
 #include "route/DesignRules.hpp"
+#include "route/AssetLibrary.hpp"
 #include "route/MeshMaker.hpp"
 #include "route/TrackBuilder.hpp"
 #include "route/WorldRoute.hpp"
@@ -102,11 +103,45 @@ StaticMesh foulingMarkMesh() {
     return m.take();
 }
 
-// Kilometre post board on the left.
-StaticMesh kmPostMesh() {
+// 거리표 (선로 표지): a white concrete post beside the track, its plate square to the track with
+// the number in black on both faces (read by trains from either way). `major`: the km post (every
+// 1 km, the whole km); else the metre post (every 200 m, the hundreds digit: 2 4 6 8), smaller.
+// The digits are seven-segment strokes in the mesh (no font needed on the loader threads). The
+// post stands at the origin (rail level), the plate faces ±z.
+StaticMesh kmPostMesh(int number, bool major) {
     MeshMaker m;
-    m.box({-0.04f, -0.5f, -0.04f}, {0.04f, 1.6f, 0.04f}, rgb(230, 230, 230));
-    m.box({-0.25f, 1.3f, -0.05f}, {0.25f, 1.7f, -0.04f}, rgb(250, 250, 250));
+    const u32 white = rgb(236, 236, 230), black = rgb(16, 16, 18), base = rgb(150, 148, 142);
+    const std::string digits = std::to_string(std::abs(number));
+    const f32 post = major ? 0.11f : 0.07f, top = major ? 1.05f : 0.55f; // half width, top of the post above the rail
+    const f32 dh = major ? 0.30f : 0.20f, dw = dh * 0.55f, gap = dh * 0.22f, st = dh * 0.11f; // digit height, width, gap, stroke
+    const f32 textW = f32(digits.size()) * dw + f32(digits.size() - 1) * gap;
+    const f32 pw = std::max(textW + 2.0f * gap + 0.04f, 2.0f * post + 0.06f), ph = dh + 2.0f * gap + 0.04f, pt = 0.05f; // plate
+    m.box({-post - 0.04f, -0.75f, -post - 0.04f}, {post + 0.04f, -0.45f, post + 0.04f}, base); // footing in the ballast
+    m.box({-post, -0.45f, -post}, {post, top, post}, white);
+    const f32 y0 = top, y1 = top + ph;
+    m.box({-0.5f * pw, y0, -0.5f * pt}, {0.5f * pw, y1, 0.5f * pt}, white);
+    m.box({-0.5f * pw - 0.012f, y1, -0.5f * pt - 0.012f}, {0.5f * pw + 0.012f, y1 + 0.02f, 0.5f * pt + 0.012f}, black); // cap
+    // seven segments a–g of each digit, on both faces (the back one mirrored so it reads right)
+    static constexpr std::array<u8, 10> seg{0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+    const f32 cy = 0.5f * (y0 + y1), half = 0.5f * dh;
+    for (const int face : {-1, 1}) {
+        const f32 z0 = f32(face) * (0.5f * pt), z1 = z0 + f32(face) * 0.004f;
+        auto bar = [&](f32 xa, f32 ya, f32 xb, f32 yb) {
+            const f32 xs = f32(-face); // a viewer on −z sees +x to the right; on +z the other way
+            m.box({std::min(xs * xa, xs * xb), std::min(ya, yb), std::min(z0, z1)}, {std::max(xs * xa, xs * xb), std::max(ya, yb), std::max(z0, z1)}, black);
+        };
+        for (std::size_t i = 0; i < digits.size(); ++i) {
+            const u8 s = seg[std::size_t(digits[i] - '0')];
+            const f32 x0 = -0.5f * textW + f32(i) * (dw + gap), x1 = x0 + dw;
+            if (s & 0x01) bar(x0, cy + half - st, x1, cy + half);               // a
+            if (s & 0x02) bar(x1 - st, cy, x1, cy + half);                      // b
+            if (s & 0x04) bar(x1 - st, cy - half, x1, cy);                      // c
+            if (s & 0x08) bar(x0, cy - half, x1, cy - half + st);               // d
+            if (s & 0x10) bar(x0, cy - half, x0 + st, cy);                      // e
+            if (s & 0x20) bar(x0, cy, x0 + st, cy + half);                      // f
+            if (s & 0x40) bar(x0, cy - 0.5f * st, x1, cy + 0.5f * st);          // g
+        }
+    }
     return m.take();
 }
 
@@ -117,7 +152,170 @@ std::optional<double> clockOf(const JSON& v) { return v.isString() ? parseClock(
 } // namespace
 
 StaticMesh nativeSignalMesh(int aspect) { return signalMesh(aspect); }
+
+StaticMesh nativeShuntSignalMesh(bool proceed) {
+    MeshMaker m;
+    const u32 black = rgb(18, 18, 20), housing = rgb(40, 40, 43), white = rgb(255, 250, 235), dark = rgb(46, 46, 44);
+    m.box({-0.25f, -0.55f, -0.25f}, {0.25f, -0.25f, 0.25f}, rgb(165, 162, 155)); // foundation
+    m.tube(m.part(rgb(150, 152, 156)), {0.0f, -0.3f, 0.0f}, {0, 1, 0}, 0.75f, 0.06f, 12); // post
+    // round backplate with the three lamps: bottom left, bottom right, top right
+    m.tube(m.part(black), {0.0f, 0.78f, -0.07f}, {0, 0, -1}, 0.02f, 0.34f, 28);
+    m.box({-0.24f, 0.56f, -0.07f}, {0.24f, 1.0f, 0.02f}, housing);
+    const std::array<glm::vec2, 3> at{{{-0.16f, 0.66f}, {0.16f, 0.66f}, {0.16f, 0.98f}}};
+    const std::array<bool, 3> lit = proceed ? std::array{true, false, true} : std::array{true, true, false};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const u32 c = lit[i] ? white : dark;
+        m.tube(m.part(c, lit[i] ? (c & 0xFFFFFFu) : 0u), {at[i].x, at[i].y, -0.09f}, {0, 0, -1}, 0.01f, 0.065f, 16);
+        SubMesh& hood = m.part(rgb(24, 24, 27));
+        hood.doubleSided = true;
+        m.tube(hood, {at[i].x, at[i].y, -0.09f}, {0, 0, -1}, 0.1f, 0.08f, 12, false, 3.14159f - 0.6f, 6.28318f + 0.6f);
+    }
+    return m.take();
+}
+// 선번호표지 under a starting signal's head: a black plate on the mast with the track number in
+// white seven-segment strokes, facing −z like the lamps (frame of signalMesh).
+StaticMesh nativeTrackNumberMesh(const std::string& digits) {
+    MeshMaker m;
+    const u32 black = rgb(16, 16, 18), white = rgb(240, 240, 232), frame = rgb(150, 152, 156);
+    const f32 dh = 0.30f, dw = 0.17f, gap = 0.07f, st = 0.04f;
+    const f32 textW = f32(digits.size()) * dw + f32(digits.size() - 1) * gap;
+    const f32 pw = std::max(textW + 0.18f, 0.40f), y0 = 3.70f, y1 = 4.16f, z = -0.245f, cy = 0.5f * (y0 + y1), half = 0.5f * dh;
+    m.box({-0.06f, y0 + 0.05f, z + 0.03f}, {0.06f, y1 - 0.05f, -0.05f}, frame);                // bracket to the mast
+    m.box({-0.5f * pw - 0.015f, y0 - 0.015f, z}, {0.5f * pw + 0.015f, y1 + 0.015f, z + 0.03f}, rgb(28, 28, 30)); // rim
+    m.box({-0.5f * pw, y0, z - 0.004f}, {0.5f * pw, y1, z}, black);
+    static constexpr std::array<u8, 10> seg{0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+    const f32 z0 = z - 0.008f, z1 = z - 0.004f;
+    auto bar = [&](f32 xa, f32 ya, f32 xb, f32 yb) { m.box({xa, ya, z0}, {xb, yb, z1}, white); }; // (a viewer on −z sees +x to the right)
+    for (std::size_t i = 0; i < digits.size(); ++i) {
+        if (digits[i] < '0' || digits[i] > '9') continue;
+        const u8 s = seg[std::size_t(digits[i] - '0')];
+        const f32 x0 = -0.5f * textW + f32(i) * (dw + gap), x1 = x0 + dw;
+        if (s & 0x01) bar(x0, cy + half - st, x1, cy + half);
+        if (s & 0x02) bar(x1 - st, cy, x1, cy + half);
+        if (s & 0x04) bar(x1 - st, cy - half, x1, cy);
+        if (s & 0x08) bar(x0, cy - half, x1, cy - half + st);
+        if (s & 0x10) bar(x0, cy - half, x0 + st, cy);
+        if (s & 0x20) bar(x0, cy, x0 + st, cy + half);
+        if (s & 0x40) bar(x0, cy - 0.5f * st, x1, cy + 0.5f * st);
+    }
+    return m.take();
+}
+// Trackside signs (표지, rail::SignDef): a post at the origin, the plate facing −z (the train).
+//  neutral_*       절연구간 예고·타행·절연구간·역행 (below)
+//  stop            정지위치        low white plate, a red border and a red bar
+//  speed           속도제한        white plate, black border, the limit (km/h) in digits
+//  buffer          차막이          a steel buffer stop across the track (origin: the track centre)
+StaticMesh nativeSignMesh(const std::string& kind, const std::string& text) {
+    MeshMaker m;
+    const u32 steel = rgb(150, 152, 156), black = rgb(16, 16, 18), white = rgb(240, 240, 232), red = rgb(200, 30, 30), yellow = rgb(245, 200, 30), blue = rgb(20, 70, 160);
+    if (kind == "buffer") {
+        const u32 dark = rgb(60, 58, 55);
+        for (const f32 x : {-0.75f, 0.75f}) {
+            m.box({x - 0.08f, 0.0f, -0.1f}, {x + 0.08f, 1.0f, 0.1f}, dark);          // uprights on the rails
+            m.box({x - 0.08f, 0.0f, 0.1f}, {x + 0.08f, 0.15f, 2.4f}, dark);          // rails back to the anchor
+            m.rod(m.part(dark), {x, 0.95f, 0.0f}, {x, 0.1f, 2.2f}, 0.06f, 8);          // struts
+        }
+        m.box({-1.1f, 0.55f, -0.2f}, {1.1f, 0.95f, -0.08f}, rgb(120, 92, 60));       // the buffer beam
+        for (int i = 0; i < 6; ++i) m.box({-1.1f + f32(i) * 0.3667f, 0.56f, -0.21f}, {-1.1f + f32(i) * 0.3667f + 0.1833f, 0.94f, -0.2f}, i % 2 ? white : red);
+        m.box({-0.3f, 1.0f, -0.12f}, {0.3f, 1.6f, -0.08f}, red);                     // the board
+        m.box({-0.22f, 1.22f, -0.13f}, {0.22f, 1.38f, -0.12f}, white);
+        return m.take();
+    }
+    const bool low = kind == "stop";
+    const f32 w = low ? 0.5f : 0.9f, h = low ? 0.5f : 0.9f, y0 = low ? 0.6f : 2.0f, y1 = y0 + h, z = -0.06f;
+    m.box({-0.3f, -0.6f, -0.3f}, {0.3f, -0.35f, 0.3f}, rgb(165, 162, 155));         // footing
+    m.tube(m.part(steel), {0.0f, -0.4f, 0.0f}, {0, 1, 0}, y1 + 0.35f, 0.045f, 10);   // post
+    if (!kind.starts_with("neutral_")) m.box({-0.5f * w - 0.02f, y0 - 0.02f, z}, {0.5f * w + 0.02f, y1 + 0.02f, z + 0.03f}, rgb(40, 40, 42)); // back (the neutral section signs are their own disc or board)
+    auto face = [&](f32 xa, f32 ya, f32 xb, f32 yb, f32 lift, u32 c) { m.box({xa, ya, z - lift - 0.003f}, {xb, yb, z - lift}, c); };
+    const f32 cx0 = -0.5f * w, cx1 = 0.5f * w, cy = 0.5f * (y0 + y1);
+    // 절연구간 표지 (Korean neutral section signs, on the catenary mast's side of the track):
+    //  neutral_warning 절연구간 예고: orange disc, two black stripes falling to the right (\\)
+    //  neutral_off     타행: white disc, one black stripe (/): power off, coast
+    //  neutral_start   절연구간(교-교): white upright board, a red stripe (/)
+    //  neutral_on      역행(기관차용): white disc, black ring, red 기: power on again
+    if (kind.starts_with("neutral_")) {
+        const u32 orange = rgb(240, 120, 20);
+        const f32 r = 0.4f, th = 0.02f, cyN = 2.4f, zf = z - th; // disc radius, thickness, centre height, face
+        SubMesh& ink = m.part(black);
+        ink.doubleSided = true;
+        SubMesh& redInk = m.part(red);
+        redInk.doubleSided = true;
+        auto stripe = [&](SubMesh& p, glm::vec2 dir, f32 offset, f32 width, f32 half, f32 lift) { // a band through the centre (offset across it)
+            const glm::vec2 n(-dir.y, dir.x), c = n * offset;
+            auto at = [&](glm::vec2 q) { return glm::vec3(q.x, cyN + q.y, zf - lift); };
+            m.quad(p, at(c - dir * half - n * (0.5f * width)), at(c + dir * half - n * (0.5f * width)), at(c + dir * half + n * (0.5f * width)), at(c - dir * half + n * (0.5f * width)));
+        };
+        auto chord = [&](f32 off) { return std::sqrt(std::max(0.0f, r * r - off * off)) - 0.01f; }; // half length of a band inside the disc
+        m.box({-0.04f, cyN - 0.06f, z}, {0.04f, cyN + 0.06f, 0.0f}, steel); // bracket to the post
+        if (kind == "neutral_start") {
+            m.box({-0.25f, cyN - 0.4f, zf}, {0.25f, cyN + 0.4f, z}, white);
+            const glm::vec2 d = glm::normalize(glm::vec2(0.5f, 0.8f));
+            stripe(redInk, d, 0.0f, 0.12f, 0.45f, 0.002f); // (the board's corners clip it: a little short)
+            return m.take();
+        }
+        m.tube(m.part(kind == "neutral_warning" ? orange : white), {0.0f, cyN, z}, {0, 0, -1}, th, r, 40);
+        if (kind == "neutral_warning") {
+            const glm::vec2 d = glm::normalize(glm::vec2(1.0f, -1.0f));
+            for (const f32 off : {-0.13f, 0.13f}) stripe(ink, d, off, 0.11f, chord(std::abs(off) + 0.055f), 0.002f);
+        } else if (kind == "neutral_off") {
+            stripe(ink, glm::normalize(glm::vec2(1.0f, 1.0f)), 0.0f, 0.13f, chord(0.065f), 0.002f);
+        } else { // neutral_on: ring and 기
+            SubMesh& ring = m.part(black);
+            m.tube(ring, {0.0f, cyN, zf}, {0, 0, -1}, 0.002f, 0.3f, 40);
+            m.tube(m.part(white), {0.0f, cyN, zf - 0.002f}, {0, 0, -1}, 0.002f, 0.24f, 40);
+            const f32 lz = zf - 0.006f, s = 0.03f;
+            auto rbox = [&](f32 xa, f32 ya, f32 xb, f32 yb) { m.box({xa, cyN + ya, lz}, {xb, cyN + yb, lz + 0.002f}, red); };
+            rbox(-0.13f, 0.08f, 0.0f, 0.08f + s);        // ㄱ: top bar
+            rbox(0.0f - s, -0.1f, 0.0f, 0.08f + s);      //    and its stroke down
+            rbox(0.07f, -0.13f, 0.07f + s, 0.13f);       // ㅣ
+        }
+        return m.take();
+    }
+    if (low) {
+        face(cx0, y0, cx1, y1, 0.0f, red);
+        face(cx0 + 0.05f, y0 + 0.05f, cx1 - 0.05f, y1 - 0.05f, 0.003f, white);
+        face(-0.04f, y0 + 0.08f, 0.04f, y1 - 0.08f, 0.006f, red);
+        return m.take();
+    }
+    // speed (and anything else): white with a black border and the digits
+    face(cx0, y0, cx1, y1, 0.0f, black);
+    face(cx0 + 0.05f, y0 + 0.05f, cx1 - 0.05f, y1 - 0.05f, 0.003f, white);
+    static constexpr std::array<u8, 10> seg{0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+    const f32 dh = 0.42f, dw = 0.2f, gap = 0.06f, st = 0.05f, half = 0.5f * dh;
+    const f32 textW = f32(text.size()) * dw + f32(std::max<std::size_t>(text.size(), 1) - 1) * gap;
+    auto bar = [&](f32 xa, f32 ya, f32 xb, f32 yb) { face(xa, ya, xb, yb, 0.006f, black); };
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] < '0' || text[i] > '9') continue;
+        const u8 s = seg[std::size_t(text[i] - '0')];
+        const f32 x0 = -0.5f * textW + f32(i) * (dw + gap), x1 = x0 + dw;
+        if (s & 0x01) bar(x0, cy + half - st, x1, cy + half);
+        if (s & 0x02) bar(x1 - st, cy, x1, cy + half);
+        if (s & 0x04) bar(x1 - st, cy - half, x1, cy);
+        if (s & 0x08) bar(x0, cy - half, x1, cy - half + st);
+        if (s & 0x10) bar(x0, cy - half, x0 + st, cy);
+        if (s & 0x20) bar(x0, cy, x0 + st, cy + half);
+        if (s & 0x40) bar(x0, cy - 0.5f * st, x1, cy + 0.5f * st);
+    }
+    return m.take();
+}
 StaticMesh nativePlatformPiece(int side, double height, double width, bool canopy) { return platformPiece(side, height, width, canopy); }
+StaticMesh nativeKmPostMesh(int number, bool major) { return kmPostMesh(number, major); }
+
+std::vector<KmPost> kmPostsBetween(double fromKm, double toKm) {
+    std::vector<KmPost> out;
+    const double lo = std::min(fromKm, toKm), hi = std::max(fromKm, toKm);
+    for (long long k = (long long)std::ceil(lo * 5.0 - 1e-9); double(k) / 5.0 <= hi + 1e-9; ++k) { // every 200 m
+        const double km = double(k) / 5.0;
+        if (km < lo - 1e-9) continue;
+        const long long m = ((k % 5) + 5) % 5;
+        out.push_back({km, m == 0, m == 0 ? int(std::llabs(k / 5)) : int(m * 2)});
+    }
+    return out;
+}
+
+ObjectId kmPostObject(ObjectLibrary& lib, const KmPost& p) {
+    return lib.addProcedural(std::format("km-post/{}/{}", p.major ? "km" : "m", p.number), [p] { return kmPostMesh(p.number, p.major); });
+}
 
 
 ObjectId registerBuiltinTrack(ObjectLibrary& lib, const std::string& key, double length, double gauge, bool withGround, const std::vector<f32>& offsets) {
@@ -605,7 +803,6 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
             position += glm::dvec3(dir.x * s, h, dir.y * s);
         }
     }
-    const ObjectId kmPost = lib.addProcedural("native-km-post", [] { return kmPostMesh(); });
 
     // ---- design checks along the line: gradient (with the curve compensation 700/R), track
     // centre distance of parallel tracks
@@ -929,12 +1126,40 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
             const ObjectId mast = lib.addProcedural(key, [o, c, x] { return track::buildMast(o, c, x); });
             place(mast, x, {0.0, 0.0, 0.0});
         }
-    { // 거리표: at every whole kilometre of the line's chainage
+    { // 거리표: the km post at every whole kilometre of the line's chainage, the metre post every 200 m
         const Chainage& ch = route.chainage;
-        const double a = ch.km(0.0), b = ch.km(length);
-        for (double km = std::ceil(std::min(a, b)); km <= std::max(a, b); km += 1.0) {
-            const double s = (km - ch.km0) * 1000.0 * double(ch.dir);
-            if (s > 1.0 && s < length - 1.0) place(kmPost, s, {-3.2, 0.0, 0.0});
+        for (const KmPost& p : kmPostsBetween(ch.km(0.0), ch.km(length))) {
+            const double s = (p.km - ch.km0) * 1000.0 * double(ch.dir);
+            if (s > 1.0 && s < length - 1.0) place(kmPostObject(lib, p), s, {-2.5, 0.0, 0.0}); // inside the masts
+        }
+    }
+    // ---- structures (구조물): the procedural asset library (route/AssetLibrary), placed along rail 0
+    for (const JSON& s : j["structures"].items()) {
+        const std::string type = s.str("type");
+        const int side = s.str("side", "right") == "left" ? -1 : 1;
+        const double at = s.num("at", 0.0), from = s.num("from", at), to = s.num("to", from);
+        if (from < 0.0 || to > length || to < from) return Unexpected(std::format("structure {}: {:.0f}–{:.0f} m is off the line (0–{:.0f} m)", type, from, to, length));
+        auto pieces = [&](auto object) { // kPiece-long pieces from `from` to `to`
+            int k = 0;
+            for (double x = from; x < to - 1e-6; x += assets::kPiece, ++k) place(object(k), x, {0.0, 0.0, 0.0});
+        };
+        if (type == "bridge") {
+            const double width = s.num("width", 11.0), height = s.num("height", 12.0), span = std::max(1.0, std::round(s.num("span", 30.0) / assets::kPiece));
+            pieces([&](int k) { return assets::bridgeObject(lib, width, (k % int(span)) == int(span) / 2 ? height : 0.0); });
+        } else if (type == "noiseBarrier") {
+            const double offset = s.num("offset", 4.5), height = s.num("height", 3.0);
+            pieces([&](int) { return assets::noiseBarrierObject(lib, side, offset, height); });
+        } else if (type == "portal") {
+            // facing the train that comes to it: "exit" turns it round (the far end of a tunnel)
+            const bool exit = s.flag("exit", false);
+            place(assets::tunnelPortalObject(lib, s.num("width", 10.0), s.num("wall", 3.0)), at, {0.0, 0.0, 0.0}, std::nullopt, exit);
+        } else if (type == "stationBuilding") {
+            place(assets::stationBuildingObject(lib, side, s.num("offset", 14.0), s.num("length", 40.0), s.num("depth", 14.0), int(s.num("floors", 2))), at,
+                  {0.0, 0.0, 0.0});
+        } else if (type == "levelCrossing") {
+            place(assets::levelCrossingObject(lib, s.num("roadWidth", 6.0)), at, {0.0, 0.0, 0.0});
+        } else {
+            return Unexpected(std::format("structure: unknown type '{}' (bridge, noiseBarrier, portal, stationBuilding, levelCrossing)", type));
         }
     }
 
@@ -968,8 +1193,8 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
         st.stopDuration = s.num("stopSeconds", 30.0);
         st.mode = s.flag("pass", false) ? StopMode::AllPass : StopMode::AllStop;
         st.terminal = s.flag("terminal", false);
-        const std::string side = s.str("platform", "right");
-        st.doors = side == "left" ? -1 : side == "both" ? 0 : 1;
+        const std::string side = s.str("platform", "right"); // left, right, both, none (a yard: no platform, no doors)
+        st.doors = side == "left" ? -1 : side == "right" ? 1 : 0;
         st.stops.push_back({st.trackPos, s.num("tolerance", 5.0), s.num("tolerance", 5.0), 0});
         // side platforms (해설 3, 5): height above the rail, edge distance from the track centre
         // widened on a curve like the structure gauge, swept along the track in 10 m pieces
@@ -978,8 +1203,8 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
         const double height = s.num("platformHeight", rules::platformHeight(high, bed));
         const double end = st.trackPos + 10.0, start = end - platform;
         std::vector<int> sides;
-        if (st.doors <= 0) sides.push_back(-1);
-        if (st.doors >= 0) sides.push_back(1);
+        if (side != "none" && st.doors <= 0) sides.push_back(-1);
+        if (side != "none" && st.doors >= 0) sides.push_back(1);
         bool warnedCurve = false, warnedGrade = false, warnedTrack = false;
         for (const int sd : sides)
             for (int k = 0; start + k * kPlatformPiece < end - 1e-6; ++k) {

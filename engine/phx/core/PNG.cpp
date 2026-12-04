@@ -33,7 +33,8 @@ void chunk(std::FILE* f, const char* type, const std::vector<u8>& data) {
 }
 } // namespace
 
-bool writePngRgb(const std::string& path, u32 w, u32 h, const u8* rgb) {
+namespace {
+bool writePng(const std::string& path, u32 w, u32 h, const u8* rgb, u32 channels) {
     (void)crcInit;
     std::FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
@@ -42,14 +43,14 @@ bool writePngRgb(const std::string& path, u32 w, u32 h, const u8* rgb) {
     std::vector<u8> ihdr;
     be32(ihdr, w);
     be32(ihdr, h);
-    ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0}); // 8-bit RGB
+    ihdr.insert(ihdr.end(), {8, u8(channels == 4 ? 6 : 2), 0, 0, 0}); // 8-bit RGB / RGBA
     chunk(f, "IHDR", ihdr);
 
     std::vector<u8> raw;
-    raw.reserve(std::size_t(h) * (w * 3 + 1));
+    raw.reserve(std::size_t(h) * (w * channels + 1));
     for (u32 y = 0; y < h; ++y) {
         raw.push_back(0); // filter: none
-        raw.insert(raw.end(), rgb + std::size_t(y) * w * 3, rgb + std::size_t(y + 1) * w * 3);
+        raw.insert(raw.end(), rgb + std::size_t(y) * w * channels, rgb + std::size_t(y + 1) * w * channels);
     }
     std::vector<u8> z = {0x78, 0x01};
     u32 a = 1, b = 0; // adler32
@@ -65,4 +66,8 @@ bool writePngRgb(const std::string& path, u32 w, u32 h, const u8* rgb) {
     chunk(f, "IEND", {});
     return std::fclose(f) == 0;
 }
+} // namespace
+
+bool writePngRgb(const std::string& path, u32 w, u32 h, const u8* rgb) { return writePng(path, w, h, rgb, 3); }
+bool writePngRgba(const std::string& path, u32 w, u32 h, const u8* rgba) { return writePng(path, w, h, rgba, 4); }
 } // namespace phx

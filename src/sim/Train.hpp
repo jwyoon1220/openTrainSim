@@ -46,6 +46,7 @@ public:
 
     // handles (requested)
     int reverser = 0;     // -1 back, 0 neutral, 1 forward
+    bool lineDead = false; // in a neutral section (절연구간): no traction power
     // Which end is driven: +1 the end at `front` (larger track positions), −1 the one at rear()
     // after the driver changed ends (운전실 교대) to run towards smaller track positions.
     int heading = 1;

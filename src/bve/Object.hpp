@@ -26,6 +26,13 @@ struct Material {
     MaterialBlend blend = MaterialBlend::Normal;
     WrapMode wrap = WrapMode::Auto;
     u16 glowHalfDistance = 0;   // additive glow fade (openBVE SetBlendMode)
+    // physically based (glTF metallic-roughness); openBVE content has none and gets the engine's
+    std::string normalTexture;  // tangent-space normal map, empty = none
+    std::string ormTexture;     // R occlusion, G roughness, B metallic; empty = none
+    f32 roughness = -1.0f;      // < 0: the engine chooses (glass smooth, the rest matte)
+    f32 metallic = 0.0f;
+    f32 normalScale = 1.0f;
+    f32 emissiveStrength = 1.0f; // emissive × this (HDR: > 1 for real lamps)
     bool operator==(const Material&) const = default;
 };
 

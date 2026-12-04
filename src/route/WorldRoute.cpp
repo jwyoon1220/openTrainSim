@@ -428,7 +428,9 @@ SideTracks sideTracks(const RailSnapshot& s, const std::vector<Run>& runs, const
             // all turnout: a crossover between the two tracks it joins
             if (lo && hi && lo->first != hi->first) {
                 const Lead l = leadOf(leadRadius(st, lo->second));
-                crossovers.push_back({lo->second, loFrom, hiFrom, l, name});
+                // (between two tracks lying on one another — one surveyed track running on as
+                // another — there is nothing to draw)
+                if (std::abs(hiFrom - loFrom) >= 0.5) crossovers.push_back({lo->second, loFrom, hiFrom, l, name});
                 emitted[i] = 1;
                 link(st.lowEnd, lo->second, loFrom), link(st.highEnd, lo->second + leadLength(l, loFrom, hiFrom), hiFrom);
             }
@@ -446,6 +448,7 @@ SideTracks sideTracks(const RailSnapshot& s, const std::vector<Run>& runs, const
             const double o0 = st.profile[a].offset, o1 = st.profile[b].offset;
             while (a < b && st.profile[a + 1].u <= u0) ++a;
             while (b > a && st.profile[b - 1].u >= u1) --b;
+            if (b <= a) continue; // (all its samples inside the leads)
             st.profile[a] = {u0, o0}, st.profile[b] = {u1, o1};
         }
         // the profile as a polyline: a sample is kept where leaving it out would move the track by
@@ -473,6 +476,7 @@ SideTracks sideTracks(const RailSnapshot& s, const std::vector<Run>& runs, const
                 prof += std::format("{}[{:.3f}, {:.4f}]", prof.empty() ? "" : ", ", st.profile[k].u, st.profile[k].offset);
                 lastU = st.profile[k].u;
             }
+        if (std::ranges::count(prof, '[') < 2) continue; // (fewer than two points left: nothing to draw)
         // its way: the edges' allowed direction against rail 0's (a double track's other line runs
         // down); either way allowed: up
         int up = 0, down = 0;
@@ -699,8 +703,53 @@ Expected<WorldRouteText> worldRouteJSON(const std::filesystem::path& worldFile, 
         for (const EdgeAttributes& a : s.attributes)
             if (!a.signalling.empty() && std::ranges::find(vehicle.signalling, a.signalling) == vehicle.signalling.end()) vehicle.signalling.push_back(a.signalling);
     vehicle.reversible = false;
-    auto path = findPath(s, {*from, to->at, vehicle});
-    if (!path) return Unexpected(std::format("{}: drive: {}", worldFile.string(), path.error()));
+    // `via`: facilities the drive stops at, in order. Each is passed over one of its platform
+    // tracks: the one (its platform's middle) after which the rest of the way to `to` is
+    // shortest. A big station's through tracks have no platforms; the shortest path alone would
+    // run past it.
+    std::vector<TrackPosition> stops;
+    {
+        DirectedTrackPosition at = *from;
+        for (const JSON& vj : drive["via"].items()) {
+            const std::string via = vj.string();
+            std::optional<std::pair<double, DirectedTrackPosition>> best;
+            for (const PlatformDef& pf : s.platforms) {
+                if (s.parts[pf.part].id.str() != via) continue;
+                const TrackPosition mid{pf.edge, 0.5 * (pf.from + pf.to)};
+                const auto leg = findPath(s, {at, mid, vehicle});
+                if (!leg || leg->steps.empty()) continue;
+                const DirectedTrackPosition there{mid, leg->steps.back().dir};
+                const auto rest = findPath(s, {there, to->at, vehicle});
+                if (!rest) continue;
+                if (const double cost = leg->length + rest->length; !best || cost < best->first) best = {cost, there};
+            }
+            if (!best) { // none of its platforms is on a track run this way: the path just runs through it
+                phx::log::warn("{}: drive: via {}: no platform track of it on the way (its platforms' tracks are run the other way); passing through", worldFile.string(), via);
+                continue;
+            }
+            stops.push_back(best->second.at), at = best->second;
+        }
+    }
+    // the path: leg by leg (a leg ends on the edge the next starts on)
+    Expected<Path> path = Unexpected(std::string("no path"));
+    {
+        DirectedTrackPosition at = *from;
+        Path whole;
+        std::vector<TrackPosition> goals = stops;
+        goals.push_back(to->at);
+        for (const TrackPosition& goal : goals) {
+            auto leg = findPath(s, {at, goal, vehicle});
+            if (!leg) return Unexpected(std::format("{}: drive: {}", worldFile.string(), leg.error()));
+            std::size_t k = 0;
+            if (!whole.steps.empty() && !leg->steps.empty() && leg->steps.front() == whole.steps.back()) k = 1; // the shared edge once
+            whole.steps.insert(whole.steps.end(), leg->steps.begin() + std::ptrdiff_t(k), leg->steps.end());
+            whole.switches.insert(whole.switches.end(), leg->switches.begin(), leg->switches.end());
+            whole.length += leg->length, whole.reversals += leg->reversals;
+            whole.warnings.insert(whole.warnings.end(), leg->warnings.begin(), leg->warnings.end());
+            at = {goal, leg->steps.back().dir};
+        }
+        path = std::move(whole);
+    }
     out.warnings.insert(out.warnings.end(), path->warnings.begin(), path->warnings.end());
 
     std::vector<Run> runs;
@@ -788,6 +837,7 @@ Expected<WorldRouteText> worldRouteJSON(const std::filesystem::path& worldFile, 
     // ---- the session key: infraHash, the drive as the path finder sees it, the converter
     {
         std::string key = std::format("world-route {} {:016x} {} {} {}", kWorldRouteVersion, s.infraHash, drive.str("from"), drive.str("to"), vehicle.gauge);
+        for (const JSON& vj : drive["via"].items()) key += " via " + vj.string();
         for (const std::string& e : vehicle.electrification) key += " e:" + e;
         for (const std::string& e : vehicle.signalling) key += " s:" + e;
         key += vehicle.dualMode ? " dual" : "";
@@ -947,6 +997,24 @@ Expected<LoadedRoute> loadWorldRoute(const std::filesystem::path& worldFile, Obj
 }
 
 Expected<u64> worldRouteHash(const std::filesystem::path& worldFile) {
+    // a world run directly (no "drive"): the whole railway is the match condition, its infraHash
+    if (const auto j = JSON::parseFile(worldFile); j && !(*j)["drive"].isObject()) {
+        auto cfg = content::parseWorld(*j, worldFile.parent_path());
+        if (!cfg) return Unexpected(cfg.error());
+        std::vector<std::unique_ptr<content::Source>> sources;
+        for (const auto& p : cfg->packages) {
+            auto src = content::openSource(p);
+            if (!src) return Unexpected(src.error());
+            sources.push_back(std::move(*src));
+        }
+        const content::PackageSet set = content::loadPackageSet(std::move(sources));
+        content::MacroNetwork macro;
+        content::Report report;
+        content::readMacroNetwork(set, macro, report);
+        const CompileResult r = compileCached(set, macro, {cfg->select, cfg->scenarios}, userCacheDir() / "world");
+        if (!r.snapshot) return Unexpected(std::string("the world does not compile"));
+        return fnv1a(std::format("world-runtime {} {:016x}", kWorldRouteVersion, r.snapshot->infraHash));
+    }
     auto text = worldRouteJSON(worldFile, userCacheDir() / "world");
     if (!text) return Unexpected(text.error());
     return text->hash;

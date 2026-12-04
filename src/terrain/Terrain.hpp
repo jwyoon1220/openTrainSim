@@ -48,6 +48,9 @@ struct TerrainSettings {
         ZoneType type = ZoneType::Open;
     };
     std::vector<ZoneOverride> zones;
+    // OpenStreetMap buildings (ots_survey's <route>.buildings.json), empty: none
+    std::filesystem::path buildings;
+    double buildingClearance = 15.0; // m from the track centre left free (buildings nearer are left out)
     // mesh
     double tileSize = 256.0;
     double nearSpacing = 4.0, midSpacing = 16.0, farSpacing = 64.0; // grid spacing of the three LOD levels (m)
@@ -64,6 +67,7 @@ struct TerrainStats {
     std::size_t tiles = 0, tunnels = 0, bridges = 0;
     double tunnelLength = 0.0;      // generated tunnels
     double routeTunnelLength = 0.0; // tunnels the route draws itself (objects named "tunnel")
+    std::size_t buildings = 0, buildingCells = 0;
 };
 
 // Downloads / reads the DEM, analyses the track and appends terrain placements to the route

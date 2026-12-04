@@ -1,0 +1,27 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "routes": [
+    { "id": "r1", "entry": "home1", "exit": "shunt5", "path": ["e1", "e20", "e5", "e17"] },
+    { "id": "r2", "entry": "home1", "path": ["e1", "e20", "e5", "e6", "e7", "e19", "e3"] },
+    { "id": "r3", "entry": "home1", "path": ["e1", "e20", "e5", "e6", "e7", "e8"] },
+    { "id": "r4", "entry": "home1", "path": ["e1", "e2", "e3"] },
+    { "id": "r5", "entry": "home2", "exit": "shunt5", "path": ["e4", "e5", "e17"] },
+    { "id": "r6", "entry": "home2", "path": ["e4", "e5", "e6", "e7", "e19", "e3"] },
+    { "id": "r7", "entry": "home2", "path": ["e4", "e5", "e6", "e7", "e8"] },
+    { "id": "r8", "entry": "home3", "exit": "shunt7", "path": ["e9", "e10", "e22"] },
+    { "id": "r9", "entry": "home3", "path": ["e9", "e10", "e11", "e12", "e21", "e16"] },
+    { "id": "r10", "entry": "home3", "path": ["e9", "e10", "e11", "e12", "e13"] },
+    { "id": "r11", "entry": "home4", "exit": "shunt7", "path": ["e14", "e18", "e10", "e22"] },
+    { "id": "r12", "entry": "home4", "path": ["e14", "e18", "e10", "e11", "e12", "e21", "e16"] },
+    { "id": "r13", "entry": "home4", "path": ["e14", "e18", "e10", "e11", "e12", "e13"] },
+    { "id": "r14", "entry": "home4", "path": ["e14", "e15", "e16"] },
+    { "id": "r15", "entry": "shunt5", "path": ["e17", "e7", "e19", "e3"] },
+    { "id": "r16", "entry": "shunt5", "path": ["e17", "e7", "e8"] },
+    { "id": "r17", "entry": "shunt6", "path": ["e17", "e5", "e20", "e1"] },
+    { "id": "r18", "entry": "shunt6", "path": ["e17", "e5", "e4"] },
+    { "id": "r19", "entry": "shunt7", "path": ["e22", "e12", "e21", "e16"] },
+    { "id": "r20", "entry": "shunt7", "path": ["e22", "e12", "e13"] },
+    { "id": "r21", "entry": "shunt8", "path": ["e22", "e10", "e18", "e14"] },
+    { "id": "r22", "entry": "shunt8", "path": ["e22", "e10", "e9"] }
+  ]
+}

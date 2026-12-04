@@ -70,6 +70,8 @@ public:
     void sendDispatch(u32 section, DispatchOrder order, std::optional<double> speedLimit);
     void sendRadio(u32 to, u16 intent, std::string text);
     void sendSwitch(u32 index, bool reverse);
+    // The dispatcher's order to one train ("p<id>" or "ai:<name>", Simulation::applyTrainOrder).
+    void sendTrainOrder(const std::string& train, const TrainOrder& order);
     void sendVoice(std::span<const u8> datagram); // net::VoiceEncoder output
     std::function<void(std::span<const u8>)> onVoice;
     [[nodiscard]] bool joined() const { return playerId_ != 0; }

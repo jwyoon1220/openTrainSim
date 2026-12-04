@@ -1,6 +1,8 @@
 #include "rail/RailSnapshot.hpp"
 
 #include <algorithm>
+#include <mutex>
+#include <stdexcept>
 #include <utility>
 
 namespace ots::rail {
@@ -19,6 +21,62 @@ std::optional<SwitchHandle> RailSnapshot::findSwitch(const Address& a) const { r
 std::optional<u32> RailSnapshot::findRoute(const Address& a) const { return routeIdx_.find(a); }
 std::optional<u32> RailSnapshot::findSignal(const Address& a) const { return signalIdx_.find(a); }
 std::optional<u32> RailSnapshot::findPort(const Address& a) const { return portIdx_.find(a); }
+
+struct RailSnapshot::Lazy {
+    std::shared_ptr<GeometryLoader> loader;
+    std::size_t budget = 64;
+    std::mutex mutex;
+    std::vector<u64> lastUse; // per part, 0 = not in
+    u64 clock = 0;
+    GeometryStats stats;
+};
+
+void RailSnapshot::setGeometryLoader(std::shared_ptr<GeometryLoader> loader, std::size_t budget) {
+    lazy_ = std::make_shared<Lazy>();
+    lazy_->loader = std::move(loader);
+    lazy_->budget = std::max<std::size_t>(budget, 2); // an edge and its neighbour's at once stay safe
+    lazy_->lastUse.assign(parts.size(), 0);
+    lazy_->stats.lazy = true;
+}
+
+RailSnapshot::GeometryStats RailSnapshot::geometryStats() const {
+    if (!lazy_) return {parts.size(), 0, 0, false};
+    std::scoped_lock lock(lazy_->mutex);
+    return lazy_->stats;
+}
+
+void RailSnapshot::ensurePart(u32 part) const {
+    Lazy& z = *lazy_;
+    std::scoped_lock lock(z.mutex);
+    if (z.lastUse[part]) {
+        z.lastUse[part] = ++z.clock;
+        return;
+    }
+    // the geometry and alignments of a lazily opened snapshot are filled here, under the lock
+    auto& geo = const_cast<std::vector<EdgeGeometry>&>(geometry);
+    auto& al = const_cast<std::vector<Alignment>&>(alignments_);
+    if (z.stats.resident >= z.budget) { // the least recently used part goes
+        u32 lru = ~0u;
+        for (u32 p = 0; p < z.lastUse.size(); ++p)
+            if (z.lastUse[p] && (lru == ~0u || z.lastUse[p] < z.lastUse[lru])) lru = p;
+        if (lru != ~0u) {
+            for (u32 e = parts[lru].firstEdge; e < parts[lru].firstEdge + parts[lru].edgeCount; ++e) {
+                EdgeGeometry& g = geo[e];
+                g.horizontal = {}, g.vertical = {}, g.cant = {};
+                al[e] = Alignment({0.0, 0.0}, 0.0, 0.0, {});
+            }
+            z.lastUse[lru] = 0, --z.stats.resident, ++z.stats.evictions;
+        }
+    }
+    if (auto ok = z.loader->load(part, geo, parts); !ok) throw std::runtime_error(ok.error()); // the file changed under a running world
+    for (u32 e = parts[part].firstEdge; e < parts[part].firstEdge + parts[part].edgeCount; ++e) al[e] = geo[e].alignment();
+    z.lastUse[part] = ++z.clock, ++z.stats.resident, ++z.stats.loads;
+}
+
+const Alignment& RailSnapshot::alignment(EdgeHandle e) const {
+    if (lazy_) ensurePart(edgePart[e.index()]);
+    return alignments_[e.index()];
+}
 
 Geodetic RailSnapshot::geodetic(TrackPosition p) const {
     const AlignmentPoint q = alignment(p.edge).at(p.offset);
@@ -39,7 +97,8 @@ glm::dvec3 RailSnapshot::tangent(TrackPosition p) const {
 void RailSnapshot::finish() {
     alignments_.clear();
     alignments_.reserve(geometry.size());
-    for (const EdgeGeometry& g : geometry) alignments_.push_back(g.alignment());
+    for (const EdgeGeometry& g : geometry)
+        alignments_.push_back(g.horizontal.empty() ? Alignment({0.0, 0.0}, 0.0, 0.0, {}) : g.alignment()); // lazily opened: filled per part
     maps_.clear();
     maps_.reserve(frames.size());
     for (const PartFrame& f : frames) maps_.push_back(f.map());

@@ -18,6 +18,8 @@ openTrainSim은 한국 철도의 열차방호장치를 시뮬레이터 안에 �
 
 다른 열차(`traffic.json`)가 폐색을 점유하면 현시가 바뀌고, 보안장치도 그대로 반응합니다.
 
+세계 모드(`world-compile.md` "세계 모드")에서는 컴파일된 세계의 신호와 edge 속성이 지상 정보입니다. 속도 프로파일은 edge의 최고 속도, 장치 구역은 edge의 신호 체계(`signalling`)에서 옵니다.
+
 어느 구간에 어떤 장치가 깔려 있는지는 자체 노선 형식의 `"safety"` 구역으로 적습니다([route-format.md](route-format.md)). openBVE 노선처럼 구역이 없으면 열차 설정의 `default` 장치를 씁니다.
 
 ## 열차 설정: `<열차 폴더>/safety.json`

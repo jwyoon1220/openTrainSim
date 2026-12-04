@@ -1,0 +1,53 @@
+#version 460
+// Prefiltered environment for GGX (split sum, N = V = R): level `level` of SkyEnvironment, from the
+// coarser of the levels above it that the sample's footprint needs (filtered importance sampling).
+#include "phx/Bindless.glsl"
+#include "Env.glsl"
+layout(push_constant, scalar) uniform Push {
+    uint storage;     // this level's storage slot
+    uint size;        // this level's size
+    uint sourceSlot;  // level 0's sampled slot (the levels follow)
+    uint level, levels;
+    uint baseSize;
+} pc;
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float kPi = 3.14159265;
+vec2 hammersley(uint i, uint n) {
+    uint b = bitfieldReverse(i);
+    return vec2(float(i) / float(n), float(b) * 2.3283064365386963e-10);
+}
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= pc.size || p.y >= pc.size) return;
+    vec3 N = envOctDir((vec2(p) + 0.5) / float(pc.size));
+    float rough = float(pc.level) / float(pc.levels - 1u);
+    float a = rough * rough;
+    vec3 up = abs(N.y) < 0.999 ? vec3(0, 1, 0) : vec3(1, 0, 0);
+    vec3 T = normalize(cross(up, N)), B = cross(N, T);
+    const uint S = 96u;
+    vec3 sum = vec3(0.0);
+    float w = 0.0;
+    float texelSolid = 4.0 * kPi / float(pc.baseSize * pc.baseSize);
+    for (uint i = 0u; i < S; ++i) {
+        vec2 x = hammersley(i, S);
+        float phi = 2.0 * kPi * x.x;
+        float cosT = sqrt((1.0 - x.y) / (1.0 + (a * a - 1.0) * x.y));
+        float sinT = sqrt(1.0 - cosT * cosT);
+        vec3 H = T * (sinT * cos(phi)) + B * (sinT * sin(phi)) + N * cosT;
+        vec3 L = reflect(-N, H);
+        float ndl = dot(N, L);
+        if (ndl <= 0.0) continue;
+        // the source level whose texels match the sample's solid angle
+        float d = (a * a - 1.0) * cosT * cosT + 1.0;
+        float D = a * a / (kPi * d * d);
+        float pdf = D / 4.0;
+        float sampleSolid = 1.0 / (float(S) * pdf + 1e-4);
+        float lod = clamp(0.5 * log2(sampleSolid / texelSolid) + 1.0, 0.0, float(pc.level - 1u));
+        uint src = uint(lod + 0.5);
+        sum += textureLod(gTextures[nonuniformEXT(pc.sourceSlot + src)], envOctUv(L), 0.0).rgb * ndl;
+        w += ndl;
+    }
+    imageStore(gStorage[pc.storage], ivec2(p), vec4(sum / max(w, 1e-4), 1.0));
+}

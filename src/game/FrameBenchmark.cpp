@@ -38,8 +38,9 @@ void FrameBenchmark::frameDone(long frame, const Renderer& renderer, const Simul
 void FrameBenchmark::report(const Renderer& renderer) const {
     if (frames_ <= 0) return;
     const RenderStats& s = renderer.stats();
-    log::info("Smoke test: {} draws, {} instances, {} textures ({:.1f} MB BC vs {:.1f} MB RGBA8), geometry {:.1f} MB, VRAM {:.0f} MB", s.drawCalls, s.instances,
-              s.textureCount, s.textureBytes / 1048576.0, s.textureRawBytes / 1048576.0, (s.vertexBytes + s.indexBytes) / 1048576.0, s.vramUsage / 1048576.0);
+    log::info("Smoke test: {} draws, {} instances, {} textures ({:.1f} MB BC vs {:.1f} MB RGBA8; streaming {} partial, {} full chains read), geometry {:.1f} MB, VRAM {:.0f} MB",
+              s.drawCalls, s.instances, s.textureCount, s.textureBytes / 1048576.0, s.textureRawBytes / 1048576.0, s.texturesPartial, s.textureUpgrades,
+              (s.vertexBytes + s.indexBytes) / 1048576.0, s.vramUsage / 1048576.0);
     if (frameMs_.empty()) return;
     const std::size_t n = frameMs_.size();
     double total = 0.0;
