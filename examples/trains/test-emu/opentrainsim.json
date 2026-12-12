@@ -1,0 +1,7 @@
+// openTrainSim의 설정(openBVE는 읽지 않음, docs/train-sound.md): 시험용 전동차
+{
+  "railSound": {
+    "all":        { "axleLoad": 12, "wheelDiameter": 0.86, "axleSpacing": 2.1, "unsprungMass": 600 },
+    "locomotive": { "gearTeeth": 99 }
+  }
+}

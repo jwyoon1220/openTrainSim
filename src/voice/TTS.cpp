@@ -4,6 +4,7 @@
 
 #include "phx/core/Log.hpp"
 #include "phx/core/WAV.hpp"
+#include "util/Text.hpp"
 
 #include <sherpa-onnx/c-api.h>
 
@@ -110,7 +111,7 @@ TTS::~TTS() {
         quit_ = true;
     }
     cv_.notify_all();
-    if (worker_.joinable()) worker_.join();
+    worker_.join();
     if (tts_ && api_) api_->destroy(static_cast<const SherpaOnnxOfflineTts*>(tts_));
     // the library stays loaded: onnxruntime does not like being unloaded
 }
@@ -143,7 +144,7 @@ Expected<std::unique_ptr<TTS>> TTS::start(const TTSSettings& settings) {
     t->tts_ = a.create(&cfg);
     if (!t->tts_) return Unexpected(std::format("sherpa-onnx could not load the model in {}", m.string()));
     t->rate_ = a.sampleRate(static_cast<const SherpaOnnxOfflineTts*>(t->tts_));
-    t->worker_ = std::thread([p = t.get()] { p->run(); });
+    t->worker_ = phx::kernel::ServiceThread("phx-tts", [p = t.get()](std::stop_token) { p->run(); });
     return t;
 }
 
@@ -163,14 +164,15 @@ static std::string cacheName(const TTSSettings& s, const std::string& text) {
 
 std::optional<PCM> TTS::fromCache(const std::string& text) const {
     if (s_.cache.empty()) return std::nullopt;
-    std::ifstream f(s_.cache / cacheName(s_, text), std::ios::binary);
+    const auto bytes = readBinaryFile(s_.cache / cacheName(s_, text));
     std::int32_t rate = 0;
-    if (!f.read(reinterpret_cast<char*>(&rate), 4) || rate <= 0) return std::nullopt;
+    if (!bytes || bytes->size() < 4) return std::nullopt;
+    std::memcpy(&rate, bytes->data(), 4);
+    if (rate <= 0) return std::nullopt;
     PCM p;
     p.sampleRate = rate;
-    const std::string rest(std::istreambuf_iterator<char>(f), {});
-    p.samples.resize(rest.size() / 4);
-    std::memcpy(p.samples.data(), rest.data(), p.samples.size() * 4);
+    p.samples.resize((bytes->size() - 4) / 4);
+    std::memcpy(p.samples.data(), bytes->data() + 4, p.samples.size() * 4);
     return p;
 }
 

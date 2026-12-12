@@ -1,4 +1,5 @@
 #include "audio/TrainSounds.hpp"
+#include "phx/profile/Profiler.hpp"
 
 #include "phx/core/Log.hpp"
 #include "sim/World.hpp"
@@ -56,6 +57,7 @@ void TrainSounds::hornMusic() {
 }
 
 void TrainSounds::update(Simulation& sim, double dt) {
+    PHX_PROFILE_SCOPE("TrainSounds::update");
     if (!audio_.available() || cars_.size() != sim.train->cars.size()) return;
     if (first_) { // continuous car noise (openBVE [Others] Noise, played from the start)
         const SoundBufferId n = buf(files_.noise);
@@ -67,7 +69,7 @@ void TrainSounds::update(Simulation& sim, double dt) {
         while (nextAnnounce_ < sim.route.announcements.size() && sim.route.announcements[nextAnnounce_].trackPos <= sim.train->front)
             ++nextAnnounce_;
     }
-    updateRun(sim, dt);
+    if (runSamples_) updateRun(sim, dt);
     updateMotor(sim);
     updateEvents(sim, dt);
     updatePlugin(sim);

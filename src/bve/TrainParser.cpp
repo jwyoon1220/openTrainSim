@@ -1,12 +1,14 @@
 #include "bve/Train.hpp"
 
 #include "phx/core/Log.hpp"
+#include "util/JSON.hpp"
 #include "util/Paths.hpp"
 #include "util/Text.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <map>
 
 namespace ots {
@@ -279,7 +281,48 @@ Expected<TrainDef> loadTrain(const std::filesystem::path& folder, ObjectLibrary&
     const std::filesystem::path panelAnimated = resolvePath(folder, "panel.animated");
     if (!panelAnimated.empty()) out.cab = lib.intern(panelAnimated);
     out.hasPanel2D = !resolvePath(folder, "panel2.cfg").empty() || !resolvePath(folder, "panel.cfg").empty();
+    loadTrainExtras(folder, out);
     return out;
+}
+
+// openTrainSim's own settings of a train folder (opentrainsim.json, docs/train-sound.md): openBVE
+// reads none of it. "railSound": the cars' running gear for the generated running sound —
+// "all" for every car, "locomotive" (motor cars) and "coach" (the others) over it, "cars" by
+// index ("0" the first) over those.
+void loadTrainExtras(const std::filesystem::path& folder, TrainDef& def) {
+    def.railVehicles.assign(def.cars.size(), RailVehicle{});
+    const std::filesystem::path file = resolvePath(folder, "opentrainsim.json");
+    if (file.empty()) return;
+    const auto j = JSON::parseFile(file);
+    if (!j) {
+        def.warnings.push_back(std::format("{}: {}", pathString(file), j.error()));
+        return;
+    }
+    const JSON& rs = (*j)["railSound"];
+    auto apply = [](const JSON& o, RailVehicle& v) {
+        if (!o.isObject()) return;
+        v.axleLoad = o.num("axleLoad", v.axleLoad);
+        v.unsprungMass = o.num("unsprungMass", v.unsprungMass);
+        v.wheelDiameter = std::clamp(o.num("wheelDiameter", v.wheelDiameter), 0.5, 1.5);
+        v.axleSpacing = std::clamp(o.num("axleSpacing", v.axleSpacing), 1.0, 4.0);
+        v.axlesPerBogie = std::clamp(int(o.num("axlesPerBogie", v.axlesPerBogie)), 2, 3);
+        v.bogies = std::clamp(int(o.num("bogies", v.bogies)), 1, 3);
+        v.bogieDistance = std::max(0.0, o.num("bogieDistance", v.bogieDistance));
+        v.articulated = o.flag("articulated", v.articulated);
+        v.wheelRing = std::max(0.0, o.num("wheelRing", v.wheelRing));
+        v.wheelDamping = std::max(0.0, o.num("wheelDamping", v.wheelDamping));
+        v.treadRoughness = std::max(0.0, o.num("treadRoughness", v.treadRoughness));
+        v.gearTeeth = std::max(1.0, o.num("gearTeeth", v.gearTeeth));
+        v.aero = std::max(0.0, o.num("aero", v.aero));
+        v.level = std::max(0.0, o.num("level", v.level));
+    };
+    for (std::size_t c = 0; c < def.cars.size(); ++c) {
+        RailVehicle& v = def.railVehicles[c];
+        apply(rs["all"], v);
+        apply(def.cars[c].motor ? rs["locomotive"] : rs["coach"], v);
+        apply(rs["cars"][std::to_string(c)], v);
+    }
+    phx::log::info("Train {}: running sound settings from {}", def.name, pathString(file));
 }
 
 std::filesystem::path findTrainFolder(const std::filesystem::path& routeFile, const std::filesystem::path& trainHint, const std::string& name) {

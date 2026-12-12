@@ -2,6 +2,7 @@
 // The game's sound: the player train's and route's sounds (TrainSounds, openBVE rules) and
 // one-shot requests from other systems (3D cab clicks), played through the engine's audio output
 // (phx::AudioSystem). The game only starts it, forwards a few commands and updates it per frame.
+#include "audio/RailNoiseCars.hpp"
 #include <glm/vec3.hpp>
 
 #include <filesystem>
@@ -19,6 +20,7 @@ struct AudioFrame;
 namespace ots {
 
 class TrainSounds;
+class TrafficSounds;
 class AcousticMap;
 class Simulation;
 class ObjectLibrary;
@@ -32,6 +34,7 @@ struct SoundSettings {
     double doppler = 1.0;   // 0: no Doppler shift
     double cabMuffle = 0.3; // high frequencies of outside sounds in a closed cab (1: not muffled)
     bool reverb = true;     // the space's reverb (tunnels, stations)
+    RailNoiseSettings rail; // the cars' running sound, generated (audio/RailNoise)
 };
 
 // Listener (camera) in world coordinates.
@@ -61,6 +64,8 @@ public:
     // A radio transmission (already filtered), heard from the cab loudspeaker; queued after the
     // one playing.
     void playRadio(std::vector<short> pcm, int rate);
+    // A sound at a place in the world (engine coordinates): a platform's announcement.
+    void playAt(const std::filesystem::path& file, const glm::dvec3& position, double volume = 1.0, double radius = 30.0);
     [[nodiscard]] bool radioBusy() const { return !radioQueue_.empty(); }
     // Live radio (voice chat): `fill` is read continuously from the cab loudspeaker.
     void startLiveRadio(std::function<void(std::span<short>)> fill, int rate);
@@ -75,6 +80,8 @@ public:
 private:
     std::unique_ptr<phx::AudioSystem> audio_;
     std::unique_ptr<TrainSounds> train_;
+    std::unique_ptr<TrafficSounds> traffic_; // the AI trains near the listener
+    std::unique_ptr<RailNoiseCars> playerRail_; // the player's cars' generated running sound
     std::unique_ptr<AcousticMap> acoustics_;
     int driverCar_ = 0;
     std::vector<phx::AudioFrame> frames_; // car poses, per frame

@@ -12,6 +12,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include "phx/kernel/ThreadManager.hpp"
+
 #include <thread>
 #include <vector>
 
@@ -49,7 +51,7 @@ private:
     void run();
     ::whisper_context* ctx_ = nullptr;
     STTSettings s_;
-    std::thread worker_;
+    phx::kernel::ServiceThread worker_; // a registered service thread (docs/engine-kernel.md 6.7)
     std::mutex m_, run_;
     std::condition_variable cv_;
     std::deque<std::pair<std::vector<float>, std::string>> todo_;

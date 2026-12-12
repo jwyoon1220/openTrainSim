@@ -15,6 +15,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include "phx/kernel/ThreadManager.hpp"
+
 #include <thread>
 #include <vector>
 
@@ -66,7 +68,7 @@ private:
     // resolved functions
     struct Api;
     std::unique_ptr<Api> api_;
-    std::thread worker_;
+    phx::kernel::ServiceThread worker_; // a registered service thread (docs/engine-kernel.md 6.7)
     std::mutex m_;
     std::condition_variable cv_;
     std::deque<std::string> todo_;

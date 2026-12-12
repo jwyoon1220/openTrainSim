@@ -1,6 +1,7 @@
 #pragma once
 // openBVE train definition: train.dat (performance, handles, cab), extensions.cfg (car
 // objects, lengths, axles, couplers) and the 3D cab (panel.animated).
+#include "audio/RailNoise.hpp"
 #include "bve/ObjectLibrary.hpp"
 #include "util/Expected.hpp"
 
@@ -75,11 +76,16 @@ struct TrainDef {
     ObjectId cab = kNoObject;    // panel.animated (3D cab), car coordinates of the driver car
     bool hasPanel2D = false;     // panel.cfg / panel2.cfg present (not rendered yet)
     std::vector<std::string> warnings;
+    // The cars' running gear for the generated running sound (opentrainsim.json "railSound";
+    // one per car; absent: the defaults). openBVE never reads that file.
+    std::vector<RailVehicle> railVehicles;
     [[nodiscard]] double length() const;
     [[nodiscard]] double totalMass() const; // kg
 };
 
 Expected<TrainDef> loadTrain(const std::filesystem::path& folder, ObjectLibrary& lib);
+// opentrainsim.json of a train folder (loadTrain calls it): settings openBVE does not know.
+void loadTrainExtras(const std::filesystem::path& folder, TrainDef& def);
 // openBVE train folder lookup: Train/<name> next to the route's Railway folder.
 std::filesystem::path findTrainFolder(const std::filesystem::path& routeFile, const std::filesystem::path& trainHint,
                                       const std::string& name);

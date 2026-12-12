@@ -21,6 +21,8 @@ using phx::SoundId;
 class TrainSounds {
 public:
     TrainSounds(AudioSystem& audio, const Simulation& sim);
+    // false: the cars' run and flange samples stay silent (their running sound is generated, RailNoise)
+    void setRunSamples(bool on) { runSamples_ = on; }
     // Once per frame after the simulation step. Consumes the plugin's sound commands.
     void update(Simulation& sim, double dt);
     void hornMusic(); // toggles the music horn (openBVE HORN_MUSIC)
@@ -59,6 +61,7 @@ private:
     AudioSystem& audio_;
     TrainSoundFiles files_;
     std::map<int, SoundBufferId> run_, flange_, motor_, switch_, ats_;
+    bool runSamples_ = true;
     std::vector<CarState> cars_;
     std::vector<char> motorCar_;
     glm::dvec3 panel_{0.0};

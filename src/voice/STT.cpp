@@ -111,7 +111,7 @@ STT::~STT() {
         quit_ = true;
     }
     cv_.notify_all();
-    if (worker_.joinable()) worker_.join();
+    worker_.join();
     if (ctx_) whisperApi().free(ctx_);
 }
 
@@ -133,7 +133,7 @@ Expected<std::unique_ptr<STT>> STT::start(const STTSettings& settings) {
     if (!s->ctx_) return Unexpected("whisper: cannot load " + settings.model.string());
     const std::vector<float> silence(16000, 0.0f); // first run compiles GPU kernels: do it now
     s->recogniseNow(silence, {});
-    s->worker_ = std::thread([p = s.get()] { p->run(); });
+    s->worker_ = phx::kernel::ServiceThread("phx-stt", [p = s.get()](std::stop_token) { p->run(); });
     return s;
 }
 
