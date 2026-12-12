@@ -23,6 +23,9 @@ public:
     // Recording (any thread that records the frame's command buffer).
     void begin(VkCommandBuffer cmd, u32 slot, const char* name);
     void end(VkCommandBuffer cmd, u32 slot);
+    // A scope for the profiler's timeline only ("GPU uploads" lane), outside the pass list the
+    // overlay reads by position.
+    void beginSide(VkCommandBuffer cmd, u32 slot, const char* name);
 
     // Averages (ms) since the last call, in scope order; resets the accumulators.
     std::string report();
@@ -33,9 +36,21 @@ private:
     struct Frame {
         u32 count = 0;
         std::array<const char*, kMaxScopes> names{};
+        std::array<bool, kMaxScopes> side{}; // only for the timeline (uploads): not in report() / smoothed()
     };
     VulkanContext& ctx_;
     VkQueryPool pool_ = VK_NULL_HANDLE;
+    PFN_vkGetCalibratedTimestampsKHR calibrate_ = nullptr;
+    u32 validBits_ = 64;
+    u64 frameCounter_ = 0;
+
+public:
+    // Whether the last frame's GPU times were placed on the CPU clock by calibrated timestamps
+    // (else estimated from the readback time: an upper bound, off by the queue's latency).
+    [[nodiscard]] bool calibrated() const { return calibrated_; }
+
+private:
+    bool calibrated_ = false;
     std::vector<Frame> frames_;
     f64 periodNs_ = 1.0;
     bool supported_ = false;

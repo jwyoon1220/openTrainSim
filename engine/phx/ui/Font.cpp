@@ -33,9 +33,15 @@ const std::array<u8, 256>& coverageCurve() {
 }
 
 std::vector<unsigned char> readFile(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
+    // one sized read (a stream iterator went byte by byte: a CJK collection is ~20 MB)
+    std::ifstream in(file, std::ios::binary | std::ios::ate);
     if (!in) return {};
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const std::streamoff size = in.tellg();
+    if (size <= 0) return {};
+    std::vector<unsigned char> data(static_cast<std::size_t>(size));
+    in.seekg(0);
+    if (!in.read(reinterpret_cast<char*>(data.data()), size)) return {};
+    return data;
 }
 
 u32 quarterPixels(f32 px) { return u32(std::lround(std::clamp(px, 1.0f, 512.0f) * 4.0f)); }
@@ -92,9 +98,11 @@ u32 decodeUtf8(std::string_view s, std::size_t& i) {
 FontAtlas::FontAtlas() : pixels_(std::size_t(kSize) * kSize, 0) { reset(); }
 FontAtlas::~FontAtlas() = default;
 
-bool FontAtlas::addFace(const std::filesystem::path& file, int index) {
+bool FontAtlas::addFace(const std::filesystem::path& file, int index) { return addFace(readFile(file), index); }
+
+bool FontAtlas::addFace(std::vector<unsigned char> data, int index) {
     auto face = std::make_unique<Face>();
-    face->data = readFile(file);
+    face->data = std::move(data);
     if (face->data.empty()) return false;
     const int offset = stbtt_GetFontOffsetForIndex(face->data.data(), index);
     if (offset < 0 || !stbtt_InitFont(&face->info, face->data.data(), offset)) return false;
@@ -111,8 +119,8 @@ int FontAtlas::addSystemFaces() {
             std::error_code ec;
             if (!std::filesystem::exists(c.path, ec)) continue;
             int index = 0;
+            std::vector<unsigned char> data = readFile(c.path); // (read once: searched, then kept by the face)
             if (c.name) { // collection: find the named face (Korean glyph forms for shared Han)
-                const std::vector<unsigned char> data = readFile(c.path);
                 for (int k = 0; !data.empty() && stbtt_GetFontOffsetForIndex(data.data(), k) >= 0; ++k) {
                     stbtt_fontinfo info{};
                     if (!stbtt_InitFont(&info, data.data(), stbtt_GetFontOffsetForIndex(data.data(), k))) continue;
@@ -127,7 +135,7 @@ int FontAtlas::addSystemFaces() {
                     }
                 }
             }
-            if (addFace(c.path, index)) {
+            if (addFace(std::move(data), index)) {
                 ++added;
                 break;
             }

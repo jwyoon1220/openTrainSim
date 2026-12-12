@@ -54,6 +54,8 @@ private:
     VkCommandPool pool_ = VK_NULL_HANDLE;
     VkCommandBuffer cmd_ = VK_NULL_HANDLE;
     VkFence fence_ = VK_NULL_HANDLE;
+    VkQueryPool timestamps_ = VK_NULL_HANDLE; // the upload's GPU time (profiler; null: unsupported)
+    double periodNs_ = 0.0;
 };
 
 // One descriptor set for the whole frame: arrays of sampled and storage images,

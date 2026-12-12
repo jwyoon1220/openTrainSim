@@ -1,3 +1,4 @@
+#include "phx/gpu/MemoryLedger.hpp"
 #include "phx/gpu/Upload.hpp"
 
 #include "phx/gpu/VulkanContext.hpp"
@@ -200,6 +201,7 @@ Image createTextureImage(VulkanContext& ctx, const tex::PreparedTexture& t) {
     VmaAllocationCreateInfo ai{};
     ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     VK_CHECK(vmaCreateImage(ctx.allocator, &ci, &ai, &img.image, &img.allocation, nullptr));
+    gpu::track(ctx.allocator, img.allocation, gpu::GpuUse::Textures);
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = img.image;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;

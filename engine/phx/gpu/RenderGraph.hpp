@@ -10,6 +10,7 @@
 //   g.pass(cmd, "scene", {{hdr, Use::ColorAttachment, Load::Discard}, {depth, Use::DepthAttachment, Load::Discard}},
 //          [&] { ...vkCmdBeginRendering... });
 //   g.pass(cmd, "post", {{hdr, Use::ShaderRead}}, [&] { ... });
+#include "phx/core/FunctionRef.hpp"
 #include "phx/gpu/VulkanContext.hpp"
 
 #include <functional>
@@ -58,12 +59,13 @@ public:
     void assume(ImageId id, Use use);
 
     // The barriers the accesses need, then `record`.
-    void pass(VkCommandBuffer cmd, const char* name, std::initializer_list<Access> accesses, const std::function<void()>& record = {});
+    void pass(VkCommandBuffer cmd, const char* name, std::initializer_list<Access> accesses, FunctionRef<void()> record = {});
     // Only the barriers (an access between passes).
     void transition(VkCommandBuffer cmd, std::initializer_list<Access> accesses) { pass(cmd, "", accesses); }
 
-    // This frame's passes and barrier count (debugging: OTS_GRAPH_DEBUG prints them).
-    void beginFrame();
+    // This frame's passes and barrier count (debugging: OTS_GRAPH_DEBUG prints them). The pass log
+    // is only built for a frame that asked for it (its strings were made every frame).
+    void beginFrame(bool log = false);
     [[nodiscard]] std::string describe() const;
     [[nodiscard]] u32 barriers() const { return barriers_; }
 
@@ -82,7 +84,8 @@ private:
     static State stateOf(Use use);
     static bool writes(VkAccessFlags2 a);
     std::vector<Image> images_;
-    std::vector<std::string> log_; // this frame: passes and their barriers
+    std::vector<std::string> log_; // this frame: passes and their barriers (when logging_)
+    bool logging_ = false;
     u32 barriers_ = 0;
 };
 

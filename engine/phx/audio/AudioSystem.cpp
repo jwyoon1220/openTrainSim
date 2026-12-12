@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <format>
 
 namespace phx {
 
@@ -116,7 +118,7 @@ void AudioSystem::initEffects() {
     e->genFilters(1, &e->muffled);
     e->filteri(e->muffled, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
     e->filterf(e->muffled, AL_LOWPASS_GAIN, 1.0f);
-    e->filterf(e->muffled, AL_LOWPASS_GAINHF, cabMuffle);
+    e->filterf(e->muffled, AL_LOWPASS_GAINHF, cabMuffle.load());
     e->genFilters(1, &e->dimSend);
     e->filteri(e->dimSend, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
     e->filterf(e->dimSend, AL_LOWPASS_GAIN, 0.25f);
@@ -128,6 +130,7 @@ void AudioSystem::initEffects() {
 }
 
 void AudioSystem::setEnvironment(AcousticSpace space) {
+    std::lock_guard lock(mutex_);
     if (space == space_) return;
     space_ = space;
     if (efx_) efx_->target = spacePreset(space), efx_->dirty = true;
@@ -206,9 +209,9 @@ void AudioSystem::route(unsigned source, bool insideListenerFrame, bool listener
 double AudioSystem::dopplerShift(double& lastDistance, double& shift, double distance, double dt) const {
     constexpr double c = 343.0;
     double target = 1.0;
-    if (doppler > 0.0f && lastDistance >= 0.0 && dt > 1e-4) {
+    if (const float dop = doppler.load(); dop > 0.0f && lastDistance >= 0.0 && dt > 1e-4) {
         const double rate = (distance - lastDistance) / dt;
-        if (std::abs(rate) < 200.0) target = c / (c + double(doppler) * rate);
+        if (std::abs(rate) < 200.0) target = c / (c + double(dop) * rate);
     }
     lastDistance = distance;
     shift += (target - shift) * std::min(1.0, dt * 10.0);
@@ -218,6 +221,8 @@ double AudioSystem::dopplerShift(double& lastDistance, double& shift, double dis
 AudioSystem::AudioSystem() = default;
 
 AudioSystem::~AudioSystem() {
+    quit_ = true;
+    if (thread_.joinable()) thread_.join();
     if (!context_) return;
     for (Stream& st : streams_) destroy(st);
     for (unsigned v : voices_) {
@@ -239,6 +244,14 @@ AudioSystem::~AudioSystem() {
 }
 
 bool AudioSystem::init(int voices) {
+#if defined(__linux__)
+    // OpenAL Soft's PipeWire and PulseAudio streams take the application's name from these (an
+    // explicit one in the environment wins)
+    if (!applicationName.empty()) {
+        setenv("PIPEWIRE_PROPS", std::format("{{ application.name = \"{}\" }}", applicationName).c_str(), 0);
+        setenv("PULSE_PROP", std::format("application.name='{}'", applicationName).c_str(), 0);
+    }
+#endif
     ALCdevice* dev = alcOpenDevice(nullptr);
     if (!dev) {
         log::warn("audio: no output device, sound disabled");
@@ -269,10 +282,27 @@ bool AudioSystem::init(int voices) {
     initEffects();
     const char* name = alcGetString(dev, ALC_DEVICE_SPECIFIER);
     log::info("audio: OpenAL {} ({} voices)", name ? name : "?", voices_.size());
+    thread_ = std::thread([this] { run(); });
     return true;
 }
 
+// The audio thread: the per-frame work about 200 times a second, from the latest listener and
+// frames, whatever the game's frame rate (streams are refilled as their buffers drain).
+void AudioSystem::run() {
+    if (onThreadStart) onThreadStart();
+    auto last = std::chrono::steady_clock::now();
+    while (!quit_) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const auto now = std::chrono::steady_clock::now();
+        const double dt = std::min(0.1, std::chrono::duration<double>(now - last).count());
+        last = now;
+        std::lock_guard lock(mutex_);
+        if (placed_) step(dt);
+    }
+}
+
 SoundBufferId AudioSystem::load(const std::filesystem::path& file) {
+    std::lock_guard lock(mutex_);
     if (!context_ || file.empty()) return -1;
     const std::string key = file.string();
     if (auto it = byPath_.find(key); it != byPath_.end()) return it->second;
@@ -297,7 +327,10 @@ SoundBufferId AudioSystem::load(const std::filesystem::path& file) {
     return id;
 }
 
-double AudioSystem::duration(SoundBufferId b) const { return b >= 0 && std::size_t(b) < buffers_.size() ? buffers_[std::size_t(b)].duration : 0.0; }
+double AudioSystem::duration(SoundBufferId b) const {
+    std::lock_guard lock(mutex_);
+    return b >= 0 && std::size_t(b) < buffers_.size() ? buffers_[std::size_t(b)].duration : 0.0;
+}
 
 AudioSystem::Sound* AudioSystem::find(SoundId s) {
     if (!s) return nullptr;
@@ -308,6 +341,7 @@ AudioSystem::Sound* AudioSystem::find(SoundId s) {
 const AudioSystem::Sound* AudioSystem::find(SoundId s) const { return const_cast<AudioSystem*>(this)->find(s); }
 
 SoundId AudioSystem::play(SoundBufferId buffer, const SoundAnchor& at, double radius, double pitch, double volume, bool looped) {
+    std::lock_guard lock(mutex_);
     if (!context_ || buffer < 0 || std::size_t(buffer) >= buffers_.size()) return 0;
     Sound s;
     s.id = nextId_++;
@@ -318,27 +352,33 @@ SoundId AudioSystem::play(SoundBufferId buffer, const SoundAnchor& at, double ra
 }
 
 void AudioSystem::set(SoundId id, double pitch, double volume) {
+    std::lock_guard lock(mutex_);
     if (Sound* s = find(id)) s->pitch = pitch, s->volume = volume;
 }
 void AudioSystem::setVolume(SoundId id, double volume) {
+    std::lock_guard lock(mutex_);
     if (Sound* s = find(id)) s->volume = volume;
     else if (Stream* st = findStream(id)) st->volume = volume;
 }
 void AudioSystem::setAnchor(SoundId id, const SoundAnchor& at) {
+    std::lock_guard lock(mutex_);
     if (Sound* s = find(id)) s->at = at;
     else if (Stream* st = findStream(id)) st->at = at;
 }
 void AudioSystem::stop(SoundId id) {
+    std::lock_guard lock(mutex_);
     if (Sound* s = find(id)) s->stopped = true;
     else if (Stream* st = findStream(id)) st->stopped = true;
 }
 bool AudioSystem::playing(SoundId id) const {
+    std::lock_guard lock(mutex_);
     if (const Sound* s = find(id)) return !s->stopped;
     for (const Stream& st : streams_)
         if (st.id == id) return !st.stopped;
     return false;
 }
 void AudioSystem::stopAll() {
+    std::lock_guard lock(mutex_);
     for (Sound& s : sounds_) s.stopped = true;
     for (Stream& st : streams_) st.stopped = true;
 }
@@ -351,6 +391,7 @@ AudioSystem::Stream* AudioSystem::findStream(SoundId id) {
 }
 
 SoundId AudioSystem::playStream(int sampleRate, StreamFill fill, const SoundAnchor& at, double radius, double volume, double latency) {
+    std::lock_guard lock(mutex_);
     if (!context_ || !fill || sampleRate <= 0) return 0;
     Stream st;
     alGenSources(1, &st.source);
@@ -400,10 +441,20 @@ void AudioSystem::destroy(Stream& st) {
     st.source = 0;
 }
 
-void AudioSystem::update(double dt, const AudioListener& listener, std::span<const AudioFrame> frames) {
+void AudioSystem::update(double, const AudioListener& listener, std::span<const AudioFrame> frames) {
     if (!context_) return;
+    std::lock_guard lock(mutex_);
+    listener_ = listener;
+    frames_.assign(frames.begin(), frames.end());
+    placed_ = true;
+}
+
+void AudioSystem::step(double dt) {
+    const AudioListener& listener = listener_;
+    const std::span<const AudioFrame> frames = frames_;
     // 1. advance cursors, drop finished sounds, compute gains
-    std::vector<glm::vec3> rel(sounds_.size());
+    std::vector<glm::vec3>& rel = rel_;
+    rel.assign(sounds_.size(), glm::vec3(0.0f));
     for (std::size_t i = 0; i < sounds_.size(); ++i) {
         Sound& s = sounds_[i];
         const double len = buffers_[std::size_t(s.buffer)].duration;
@@ -442,12 +493,14 @@ void AudioSystem::update(double dt, const AudioListener& listener, std::span<con
         }
     }
     // 2. the loudest sounds get real voices
-    std::vector<std::size_t> order(sounds_.size());
+    std::vector<std::size_t>& order = order_;
+    order.resize(sounds_.size());
     for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
     const std::size_t n = std::min(voices_.size(), order.size());
     std::partial_sort(order.begin(), order.begin() + std::ptrdiff_t(n), order.end(),
                       [&](std::size_t a, std::size_t b) { return sounds_[a].gain > sounds_[b].gain; });
-    std::vector<char> keep(sounds_.size(), 0);
+    std::vector<char>& keep = keep_;
+    keep.assign(sounds_.size(), 0);
     for (std::size_t k = 0; k < n; ++k)
         if (sounds_[order[k]].gain > 1e-4) keep[order[k]] = 1;
     for (std::size_t i = 0; i < sounds_.size(); ++i) { // demote
@@ -459,8 +512,8 @@ void AudioSystem::update(double dt, const AudioListener& listener, std::span<con
             s.voice = -1;
         }
     }
-    audible_ = 0;
-    const float master = muted ? 0.0f : masterVolume;
+    int audible = 0;
+    const float master = muted ? 0.0f : masterVolume.load();
     // streams: own voices, always running
     for (std::size_t i = 0; i < streams_.size();) {
         Stream& st = streams_[i];
@@ -478,13 +531,13 @@ void AudioSystem::update(double dt, const AudioListener& listener, std::span<con
         alSourcef(st.source, AL_PITCH, float(inside ? 1.0 : dopplerShift(st.distance, st.shift, glm::length(glm::dvec3(r)), dt)));
         route(st.source, inside, listener.insideFrame >= 0);
         refill(st);
-        if (g > 1e-4) ++audible_;
+        if (g > 1e-4) ++audible;
         ++i;
     }
     for (std::size_t i = 0; i < sounds_.size(); ++i) {
         Sound& s = sounds_[i];
         if (!keep[i]) continue;
-        ++audible_;
+        ++audible;
         bool start = false;
         if (s.voice < 0) {
             for (std::size_t v = 0; v < voices_.size(); ++v)
@@ -508,6 +561,7 @@ void AudioSystem::update(double dt, const AudioListener& listener, std::span<con
         alSource3f(src, AL_POSITION, rel[i].x, rel[i].y, rel[i].z);
         if (start) alSourcePlay(src);
     }
+    audible_ = audible;
 }
 
 } // namespace phx

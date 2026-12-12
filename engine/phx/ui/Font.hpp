@@ -35,6 +35,7 @@ public:
     // Appends a face to the fallback chain (.ttf / .otf / .ttc with `index`). False if the file
     // cannot be read or parsed.
     bool addFace(const std::filesystem::path& file, int index = 0);
+    bool addFace(std::vector<unsigned char> data, int index = 0); // a face file's bytes
     // Appends the first readable system face of each kind (UI Latin, then Korean / CJK), once.
     // Returns the number of faces added.
     int addSystemFaces();
@@ -57,6 +58,7 @@ public:
     [[nodiscard]] static constexpr f32 whiteU() { return 1.5f / f32(kSize); }
     // Bumped when the atlas is cleared (full): cached vertices with glyph UVs are stale.
     [[nodiscard]] u32 generation() const { return generation_; }
+    void bumpGenerationForTest() { ++generation_; } // (tests: as if the atlas had been cleared)
     // Rows written since the last call: [y0, y1). Empty when y1 <= y0.
     struct Band {
         u32 y0 = 0, y1 = 0;

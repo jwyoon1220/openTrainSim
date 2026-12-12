@@ -1,4 +1,5 @@
 #include "phx/gpu/VulkanContext.hpp"
+#include "phx/gpu/MemoryLedger.hpp"
 
 #include "phx/core/Log.hpp"
 #include "phx/platform/Window.hpp"
@@ -10,7 +11,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <cstdlib>
 #include <optional>
+#include <cstdio>
 #include <vector>
 
 const char* phxVkResultString(VkResult r) {
@@ -35,6 +38,46 @@ const char* phxVkResultString(VkResult r) {
 #undef PHX_CASE
     default: return "VkResult(?)";
     }
+}
+
+namespace {
+VkDevice gFaultDevice = VK_NULL_HANDLE; // the device made with VK_EXT_device_fault
+VkQueue gCheckpointQueue = VK_NULL_HANDLE; // the graphics queue, with diagnostic checkpoints on
+}
+
+void phxVkCheckpoint(VkCommandBuffer cmd, const char* name) {
+    if (gCheckpointQueue) vkCmdSetCheckpointNV(cmd, name);
+}
+
+void phxVkReportDeviceFault() {
+    if (gCheckpointQueue && vkGetQueueCheckpointDataNV) {
+        uint32_t n = 0;
+        vkGetQueueCheckpointDataNV(gCheckpointQueue, &n, nullptr);
+        std::vector<VkCheckpointDataNV> points(n, {VK_STRUCTURE_TYPE_CHECKPOINT_DATA_NV});
+        vkGetQueueCheckpointDataNV(gCheckpointQueue, &n, points.data());
+        for (const VkCheckpointDataNV& p : points)
+            std::fprintf(stderr, "checkpoint: %s (stage 0x%x)\n", p.pCheckpointMarker ? static_cast<const char*>(p.pCheckpointMarker) : "?", unsigned(p.stage));
+    }
+    if (!gFaultDevice || !vkGetDeviceFaultInfoEXT) return;
+    VkDeviceFaultCountsEXT counts{VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+    if (vkGetDeviceFaultInfoEXT(gFaultDevice, &counts, nullptr) != VK_SUCCESS) return;
+    std::vector<VkDeviceFaultAddressInfoEXT> addresses(counts.addressInfoCount);
+    std::vector<VkDeviceFaultVendorInfoEXT> vendor(counts.vendorInfoCount);
+    VkDeviceFaultInfoEXT info{VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT};
+    info.pAddressInfos = addresses.data();
+    info.pVendorInfos = vendor.data();
+    counts.vendorBinarySize = 0;
+    if (vkGetDeviceFaultInfoEXT(gFaultDevice, &counts, &info) != VK_SUCCESS) return;
+    std::fprintf(stderr, "device fault: %s\n", info.description);
+    static constexpr const char* kinds[] = {"none", "read invalid", "write invalid", "execute invalid", "instruction pointer unknown",
+                                            "instruction pointer invalid", "instruction pointer fault"};
+    for (const VkDeviceFaultAddressInfoEXT& a : addresses)
+        std::fprintf(stderr, "  address 0x%llx ±0x%llx: %s\n", (unsigned long long)a.reportedAddress, (unsigned long long)a.addressPrecision,
+                     unsigned(a.addressType) < 7 ? kinds[a.addressType] : "?");
+    for (const VkDeviceFaultVendorInfoEXT& v : vendor)
+        std::fprintf(stderr, "  vendor: %s (code 0x%llx, data 0x%llx)\n", v.description, (unsigned long long)v.vendorFaultCode,
+                     (unsigned long long)v.vendorFaultData);
+    std::fflush(stderr);
 }
 
 namespace phx {
@@ -130,7 +173,7 @@ VulkanContext::~VulkanContext() {
         savePipelineCache();
         vkDestroyPipelineCache(device, pipelineCache, nullptr);
     }
-    if (allocator) vmaDestroyAllocator(allocator);
+    if (allocator) gpu::detach(), vmaDestroyAllocator(allocator);
     if (device) vkDestroyDevice(device, nullptr);
     if (surface) vkDestroySurfaceKHR(instance, surface, nullptr);
     if (messenger_) vkDestroyDebugUtilsMessengerEXT(instance, messenger_, nullptr);
@@ -359,6 +402,12 @@ void VulkanContext::createDevice() {
     std::vector<const char*> extensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     caps.memoryBudget = hasExt(deviceExtensions(physicalDevice), VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     if (caps.memoryBudget) extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    // calibrated timestamps (GPU ↔ CPU clock pairs for the profiler): KHR, else EXT
+    {
+        const auto available = deviceExtensions(physicalDevice);
+        if (hasExt(available, "VK_KHR_calibrated_timestamps")) extensions.push_back("VK_KHR_calibrated_timestamps"), caps.calibratedTimestamps = true;
+        else if (hasExt(available, "VK_EXT_calibrated_timestamps")) extensions.push_back("VK_EXT_calibrated_timestamps"), caps.calibratedTimestamps = true;
+    }
     // NVIDIA Reflex (latency sleep + markers) needs present IDs on the swapchain.
     VkPhysicalDevicePresentIdFeaturesKHR presentId{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
     {
@@ -374,6 +423,37 @@ void VulkanContext::createDevice() {
             extensions.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);
             f.v13.pNext = &presentId; // presentId = VK_TRUE from the query
         }
+    }
+    // hardware ray queries (acceleration structures traced from compute and fragment shaders)
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR asFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    VkPhysicalDeviceRayQueryFeaturesKHR rqFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    {
+        const auto available = deviceExtensions(physicalDevice);
+        asFeatures.pNext = &rqFeatures;
+        VkPhysicalDeviceFeatures2 q{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        q.pNext = &asFeatures;
+        vkGetPhysicalDeviceFeatures2(physicalDevice, &q);
+        caps.rayQuery = !std::getenv("PHX_NO_RAY_QUERY") && hasExt(available, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+                        hasExt(available, VK_KHR_RAY_QUERY_EXTENSION_NAME) && hasExt(available, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) &&
+                        asFeatures.accelerationStructure && rqFeatures.rayQuery;
+        if (caps.rayQuery) {
+            extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+            extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+            extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+            asFeatures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+            rqFeatures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+            asFeatures.accelerationStructure = VK_TRUE;
+            rqFeatures.rayQuery = VK_TRUE;
+            asFeatures.pNext = &rqFeatures;
+            rqFeatures.pNext = f.v13.pNext; // (present ID, when enabled)
+            f.v13.pNext = &asFeatures;
+            VkPhysicalDeviceAccelerationStructurePropertiesKHR asProps{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            p2.pNext = &asProps;
+            vkGetPhysicalDeviceProperties2(physicalDevice, &p2);
+            caps.scratchAlignment = std::max(1u, asProps.minAccelerationStructureScratchOffsetAlignment);
+        }
+        log::info("Ray queries: {}", caps.rayQuery ? "on" : "unavailable");
     }
     {   // Upscaler (NGX/DLSS) requirements. VK_EXT_buffer_device_address is skipped: the
         // core 1.2 feature is enabled and the two must not be combined.
@@ -391,6 +471,24 @@ void VulkanContext::createDevice() {
         if (!list.empty()) log::info("Device extensions for NGX:{}", list);
     }
 
+    // device faults: on VK_ERROR_DEVICE_LOST the driver can say which address faulted
+    VkPhysicalDeviceFaultFeaturesEXT fault{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    if (hasExt(deviceExtensions(physicalDevice), VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 q{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        q.pNext = &fault;
+        vkGetPhysicalDeviceFeatures2(physicalDevice, &q);
+        if (fault.deviceFault) {
+            extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+            fault.pNext = f.v13.pNext;
+            f.v13.pNext = &fault;
+        }
+    }
+
+    // NVIDIA diagnostic checkpoints (phxVkCheckpoint): off unless PHX_GPU_CHECKPOINTS=1 (they cost)
+    bool checkpoints = false;
+    if (const char* e = std::getenv("PHX_GPU_CHECKPOINTS"); e && *e == '1' && hasExt(deviceExtensions(physicalDevice), VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME))
+        extensions.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME), checkpoints = true;
+
     VkDeviceCreateInfo ci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     ci.pNext = &f.core;
     ci.queueCreateInfoCount = u32(queueInfos.size());
@@ -399,8 +497,10 @@ void VulkanContext::createDevice() {
     ci.ppEnabledExtensionNames = extensions.data();
     VK_CHECK(vkCreateDevice(physicalDevice, &ci, nullptr, &device));
     volkLoadDevice(device);
+    if (fault.deviceFault) gFaultDevice = device;
 
     vkGetDeviceQueue(device, graphics.family, 0, &graphics.queue);
+    if (checkpoints) gCheckpointQueue = graphics.queue;
     vkGetDeviceQueue(device, compute.family, 0, &compute.queue);
     vkGetDeviceQueue(device, transfer.family, 0, &transfer.queue);
 }
@@ -418,6 +518,7 @@ void VulkanContext::createAllocator() {
     ci.instance = instance;
     ci.pVulkanFunctions = &fns;
     VK_CHECK(vmaCreateAllocator(&ci, &allocator));
+    gpu::attach(allocator); // (the GPU memory ledger: its user pools, its statistics)
 }
 
 } // namespace phx

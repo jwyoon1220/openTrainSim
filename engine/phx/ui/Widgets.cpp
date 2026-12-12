@@ -9,6 +9,11 @@ namespace phx::ui {
 Component::~Component() = default;
 void Component::setVisible(bool v) {
     if (visible_ != v) {
+        if (auto *window = dynamic_cast<Window *>(this); window && ui() && window->handle().value) {
+            v ? ui()->showWindow(window->handle()) : ui()->hideWindow(window->handle()); // (the Window Manager's state)
+            revalidate();
+            return;
+        }
         visible_ = v;
         if (!v) {
             if (auto *window = dynamic_cast<Window *>(this); window && ui()) {
@@ -47,18 +52,26 @@ const Theme &Component::theme() const {
     static const Theme fallback;
     return ui() ? ui()->theme() : fallback;
 }
+// Invalidation goes to the window the component is in (window-level, not the whole UI).
 void Component::repaint() {
     if (parent_)
         parent_->repaint();
     else if (owner_)
-        owner_->dirty();
+        owner_->widgetDirty(*this, InvalidationFlags::Content);
 }
 void Component::revalidate() {
     if (parent_) {
         parent_->layoutDirty_ = true;
         parent_->revalidate();
     } else if (owner_)
-        owner_->dirty(true);
+        owner_->widgetDirty(*this, InvalidationFlags::Layout | InvalidationFlags::Content);
+}
+void Component::translateTree(f32 dx, f32 dy) {
+    bounds_.x += dx;
+    bounds_.y += dy;
+    if (auto *container = dynamic_cast<Container *>(this))
+        for (auto &child : container->children_)
+            child->translateTree(dx, dy);
 }
 void Component::paint(Painter &) {
 }
@@ -712,7 +725,36 @@ void Window::close() {
     for (auto &f : closeListeners_)
         f();
 }
+namespace {
+constexpr f32 kGrip = 14.0f; // the resize grip (bottom-right corner)
+}
+constexpr f32 kEdge = 6.0f;  // the edges a resize grabs
+u32 Window::edgeAt(f32 x, f32 y) const {
+    if (!resizable_)
+        return 0;
+    const Rect b = bounds();
+    if (!b.contains(x, y))
+        return 0;
+    if (x >= b.x + b.w - kGrip && y >= b.y + b.h - kGrip)
+        return 2u | 8u;
+    u32 e = 0;
+    if (x < b.x + kEdge) e |= 1u;
+    if (x >= b.x + b.w - kEdge) e |= 2u;
+    if (y < b.y + kEdge * 0.5f) e |= 4u; // (the top edge is thin: the title bar moves the window)
+    if (y >= b.y + b.h - kEdge) e |= 8u;
+    if (closable_ && y < b.y + theme().titleHeight) e &= ~2u; // (the close button is there)
+    return e;
+}
+Component *Window::hitTest(f32 x, f32 y) {
+    if (visible() && enabled() && edgeAt(x, y))
+        return this;
+    return Container::hitTest(x, y);
+}
 void Window::onMousePress(MouseButton b, f32 x, f32 y) {
+    if (const u32 e = b == MouseButton::Left ? edgeAt(x, y) : 0) {
+        resizing_ = true, edges_ = e, start_ = bounds(), pressX_ = x, pressY_ = y;
+        return;
+    }
     if (b != MouseButton::Left || y >= bounds().y + theme().titleHeight)
         return;
     if (closable_ && x >= bounds().x + bounds().w - theme().titleHeight) {
@@ -724,12 +766,31 @@ void Window::onMousePress(MouseButton b, f32 x, f32 y) {
     dragY_ = y - bounds().y;
 }
 void Window::onMouseDrag(f32 x, f32 y) {
+    if (resizing_) {
+        const f32 dx = x - pressX_, dy = y - pressY_, minW = theme().titleHeight * 3, minH = theme().titleHeight * 2;
+        Rect r = start_;
+        if (edges_ & 2u) r.w = std::max(minW, start_.w + dx);
+        if (edges_ & 8u) r.h = std::max(minH, start_.h + dy);
+        if (edges_ & 1u) r.w = std::max(minW, start_.w - dx), r.x = start_.x + start_.w - r.w;
+        if (edges_ & 4u) r.h = std::max(minH, start_.h - dy), r.y = start_.y + start_.h - r.h;
+        if (ui() && handle_.value) {
+            if (r.x != bounds().x || r.y != bounds().y)
+                ui()->widgetMoved(*this, r.x, r.y);
+            ui()->resizeWindow(handle_, r.w, r.h);
+        } else
+            setBounds(r);
+        return;
+    }
     if (!dragging_)
         return;
-    setBounds({x - dragX_, y - dragY_, bounds().w, bounds().h});
+    if (ui() && handle_.value)
+        ui()->widgetMoved(*this, x - dragX_, y - dragY_); // a move: the cached geometry is reused
+    else
+        setBounds({x - dragX_, y - dragY_, bounds().w, bounds().h});
 }
 void Window::onMouseRelease(MouseButton, f32, f32) {
     dragging_ = false;
+    resizing_ = false;
 }
 void Window::paint(Painter &p) {
     const Theme &t = p.theme();
@@ -757,5 +818,8 @@ void Window::paint(Painter &p) {
         p.drawLine({c.x - k, c.y - k}, {c.x + k, c.y + k}, 1.6f, p.theme().text);
         p.drawLine({c.x - k, c.y + k}, {c.x + k, c.y - k}, 1.6f, p.theme().text);
     }
+    if (resizable_) // the grip: two short diagonals in the corner
+        for (f32 k : {5.0f, 10.0f})
+            p.drawLine({b.x + b.w - 3, b.y + b.h - 3 - k}, {b.x + b.w - 3 - k, b.y + b.h - 3}, 1.2f, t.border);
 }
 } // namespace phx::ui

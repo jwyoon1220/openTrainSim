@@ -1,6 +1,7 @@
 #include "phx/platform/Window.hpp"
 
 #include "phx/core/Log.hpp"
+#include "phx/host/Host.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -8,12 +9,24 @@ namespace phx {
 
 Window::Window(u32 width, u32 height, const char* title) {
     glfwSetErrorCallback([](int code, const char* msg) { log::error("GLFW error {}: {}", code, msg); });
-    if (!glfwInit()) PHX_FATAL("glfwInit failed");
+    // the window comes from the OSAL (docs/engine-kernel.md 7) when the backend offers windows on
+    // this process's GLFW; otherwise (a backend with its own static GLFW) it is made here
+    if (host::osalWindows()) {
+        const PhxWindowDesc desc{width, height, phxStr(title)};
+        void* native = nullptr;
+        if (host::osal().windowCreate(&desc, &osalWindow_) == PHX_OK && host::osal().windowNative(osalWindow_, &native) == PHX_OK)
+            window_ = static_cast<GLFWwindow*>(native);
+        else
+            log::warn("OSAL window failed; creating it directly");
+    }
+    if (!window_) {
+        if (!glfwInit()) PHX_FATAL("glfwInit failed");
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+        window_ = glfwCreateWindow(int(width), int(height), title, nullptr, nullptr);
+        if (!window_) PHX_FATAL("glfwCreateWindow failed");
+    }
     if (!glfwVulkanSupported()) PHX_FATAL("GLFW reports no Vulkan loader");
-    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-    window_ = glfwCreateWindow(int(width), int(height), title, nullptr, nullptr);
-    if (!window_) PHX_FATAL("glfwCreateWindow failed");
     glfwSetWindowUserPointer(window_, this);
 
     glfwSetKeyCallback(window_, [](GLFWwindow* w, int key, int, int action, int mods) {
@@ -50,6 +63,10 @@ Window::Window(u32 width, u32 height, const char* title) {
 }
 
 Window::~Window() {
+    if (osalWindow_) {
+        host::osal().windowDestroy(osalWindow_); // (the backend ends GLFW after its last window)
+        return;
+    }
     if (window_) glfwDestroyWindow(window_);
     glfwTerminate();
 }

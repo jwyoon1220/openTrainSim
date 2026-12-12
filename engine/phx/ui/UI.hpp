@@ -1,6 +1,9 @@
 #pragma once
 
+#include "phx/abi/Handle.h"
+#include "phx/abi/Types.h"
 #include "phx/core/Types.hpp"
+#include "phx/executive/HandleTable.hpp"
 
 #include <array>
 #include <functional>
@@ -228,6 +231,8 @@ class Component {
     friend class Container;
     friend class UI;
     virtual void paintTree(Painter &painter);
+    // Moves this component and everything in it (bounds are absolute) without a new layout.
+    void translateTree(f32 dx, f32 dy);
     Rect bounds_{};
     std::optional<Size> preferred_;
     Container *parent_ = nullptr;
@@ -549,30 +554,211 @@ class Window : public Container {
     bool modal() const;
     void addCloseListener(std::function<void()> listener);
     void close();
+    void setResizable(bool value) {
+        resizable_ = value;
+    }
+    bool resizable() const {
+        return resizable_;
+    }
+    // Its Window System handle (0 when made outside a UI).
+    HWindow handle() const {
+        return handle_;
+    }
     Size preferredSize() override;
     void onMousePress(MouseButton, f32, f32) override;
     void onMouseDrag(f32, f32) override;
     void onMouseRelease(MouseButton, f32, f32) override;
+    // its edges and the corner grip are its own (resizing) even where its content lies under them
+    Component *hitTest(f32 x, f32 y) override;
 
   protected:
     void paint(Painter &) override;
 
   private:
     friend class UI;
+    u32 edgeAt(f32 x, f32 y) const; // which edges (1 left, 2 right, 4 top, 8 bottom) the point grips
+    u32 edges_ = 0;                 // being dragged
+    Rect start_{};                  // the bounds when the drag began
+    f32 pressX_ = 0, pressY_ = 0;
     std::string title_;
     Container *content_ = nullptr;
+    HWindow handle_{};
     bool closable_ = true;
     bool modal_ = false;
+    bool resizable_ = false;
+    bool resizing_ = false;
     bool dragging_ = false;
     f32 dragX_ = 0;
     f32 dragY_ = 0;
     std::vector<std::function<void()>> closeListeners_;
 };
 
+// ---------------------------------------------------------------- the Window System
+// (docs/engine-kernel.md "창 시스템과 DWM"). The UI below is the Window Manager: it owns every
+// window's lifecycle, stacking, focus, pointer capture, hit testing, modality, popups and input
+// routing. It never touches the GPU: the Compositor (phx/ui/Compositor.hpp, the DWM) turns its
+// windows into one composed vertex list, and phx::UIRenderer draws that.
+
+// What a window is (exclusive). Behaviour that combines freely is in WindowFlags.
+enum class WindowRole : u8 {
+    TopLevel, // a widget window (ui::Window) on the Window layer
+    Popup,    // a widget window that belongs to its parent: placed relative to it, hidden by a press elsewhere
+    Overlay,  // content painted by a callback (HUDs, tool overlays); no widgets, no input by default
+    Native,   // the host's operating-system window (through the native backend; the Base layer)
+};
+enum class WindowFlags : u32 {
+    None = 0,
+    Visible = 1u << 0,
+    Resizable = 1u << 1,  // a grip in the bottom-right corner
+    Closable = 1u << 2,   // a close button (closing hides; destroyWindow destroys)
+    Modal = 1u << 3,      // while visible, windows under it take no pointer input
+    Movable = 1u << 4,    // dragged by its title bar
+    Surface = 1u << 5,    // the DWM keeps its content in its own GPU image (cached surface path)
+    NoInput = 1u << 6,    // never hit by the pointer
+    FillScreen = 1u << 7, // bounds follow the screen size
+};
+constexpr WindowFlags operator|(WindowFlags a, WindowFlags b) {
+    return WindowFlags(u32(a) | u32(b));
+}
+constexpr WindowFlags operator&(WindowFlags a, WindowFlags b) {
+    return WindowFlags(u32(a) & u32(b));
+}
+constexpr WindowFlags operator~(WindowFlags a) {
+    return WindowFlags(~u32(a));
+}
+constexpr bool has(WindowFlags set, WindowFlags f) {
+    return (u32(set) & u32(f)) != 0;
+}
+// Composition layers, bottom to top.
+enum class LayerType : u8 { Base, GameUI, Window, Overlay, Cursor };
+// What changed in a window since the DWM last looked.
+enum class InvalidationFlags : u32 {
+    None = 0,
+    Layout = 1u << 0,    // its widgets must be laid out again (and painted)
+    Content = 1u << 1,   // its geometry must be built again
+    Transform = 1u << 2, // only moved / opacity / stacking: cached geometry is reused
+    Surface = 1u << 3,   // its GPU surface must be rendered again (or made / released)
+};
+constexpr InvalidationFlags operator|(InvalidationFlags a, InvalidationFlags b) {
+    return InvalidationFlags(u32(a) | u32(b));
+}
+constexpr InvalidationFlags operator&(InvalidationFlags a, InvalidationFlags b) {
+    return InvalidationFlags(u32(a) & u32(b));
+}
+constexpr bool has(InvalidationFlags set, InvalidationFlags f) {
+    return (u32(set) & u32(f)) != 0;
+}
+
+// Content of an Overlay window: append triangles for `bounds` (screen pixels) to `out`.
+using PaintFn = std::function<void(std::vector<Vertex> &out, const Rect &bounds)>;
+
+struct WindowDesc {
+    std::string title;
+    f32 x = 40, y = 40, width = 320, height = 240; // a Popup's x, y: relative to its parent
+    // (every window can be resized by default; clear Resizable — here or later with setWindowFlags —
+    // for one that must keep its size)
+    WindowFlags flags = WindowFlags::Visible | WindowFlags::Closable | WindowFlags::Movable | WindowFlags::Resizable;
+    WindowRole role = WindowRole::TopLevel;
+    HWindow parent{};                // destroyed with it; Popups require one
+    std::optional<LayerType> layer;  // default: TopLevel / Popup → Window, Overlay → Overlay, Native → Base
+    PaintFn paint;                   // Overlay only
+    f64 updateInterval = 0.0;        // seconds between content rebuilds at most (0: on every invalidation)
+    f32 opacity = 1.0f;
+};
+
+// The Window Manager's state of one window; the DWM reads it (never writes it).
+struct WindowState {
+    HWindow handle{}, parent{};
+    WindowRole role = WindowRole::TopLevel;
+    LayerType layer = LayerType::Window;
+    WindowFlags flags = WindowFlags::None;
+    Rect bounds{};             // Overlay / Native; widget windows: their ui::Window's bounds
+    f32 opacity = 1.0f;
+    f64 updateInterval = 0.0;
+    InvalidationFlags dirty = InvalidationFlags::Layout | InvalidationFlags::Content;
+    f32 movedX = 0, movedY = 0; // translation since the DWM last took the state (Transform)
+    std::string title;
+    Window *widget = nullptr; // TopLevel / Popup
+    PaintFn paint;            // Overlay
+    [[nodiscard]] bool visible() const {
+        return has(flags, WindowFlags::Visible);
+    }
+};
+
+enum class WindowEvent : u8 { Created, Destroyed, Shown, Hidden };
+
 class UI {
   public:
     explicit UI(Theme theme = {});
-    Window &addWindow(std::string title);
+    ~UI();
+    UI(const UI &) = delete;
+    UI &operator=(const UI &) = delete;
+
+    // ---- the Window System API (handles; invalid / stale handles are refused: PHX_E_STALE_HANDLE)
+    HWindow createWindow(const WindowDesc &desc, PhxResult *result = nullptr);
+    PhxResult destroyWindow(HWindow window); // its children first; focus, capture and its node go
+    PhxResult showWindow(HWindow window);
+    PhxResult hideWindow(HWindow window); // (kept, unlike destroyWindow)
+    PhxResult moveWindow(HWindow window, f32 x, f32 y);
+    PhxResult resizeWindow(HWindow window, f32 width, f32 height);
+    PhxResult setWindowTitle(HWindow window, std::string title);
+    PhxResult setWindowOpacity(HWindow window, f32 opacity);
+    PhxResult setWindowFocus(HWindow window); // to the front, its first focusable widget focused
+    PhxResult setWindowUpdateInterval(HWindow window, f64 seconds);
+    // Changes behaviour flags (`set` added, then `clear` removed); Visible works as show / hide.
+    PhxResult setWindowFlags(HWindow window, WindowFlags set, WindowFlags clear = WindowFlags::None);
+    PhxResult invalidateWindow(HWindow window, InvalidationFlags what = InvalidationFlags::Content);
+    [[nodiscard]] bool windowValid(HWindow window) const;
+    [[nodiscard]] const WindowState *windowState(HWindow window) const;
+    [[nodiscard]] Window *widgetWindow(HWindow window) const; // TopLevel / Popup: its widgets
+    [[nodiscard]] HWindow focusedWindow() const;
+    // Every window bottom to top (layer, then stacking within the layer).
+    [[nodiscard]] const std::vector<WindowState *> &stacking() const {
+        return order_;
+    }
+    [[nodiscard]] u64 stackingRevision() const {
+        return stackingRevision_;
+    }
+    // Lifecycle notifications (the DWM attaches here). Returns an id for removeListener.
+    u32 addListener(std::function<void(HWindow, WindowEvent)> listener);
+    void removeListener(u32 id);
+    // Native windows (WindowRole::Native) are made by the host's backend (the OSAL window); without
+    // one they are refused (PHX_E_UNSUPPORTED). A failing attach leaves nothing behind.
+    struct NativeBackend {
+        std::function<PhxResult(HWindow, const WindowDesc &)> attach;
+        std::function<void(HWindow)> detach;
+        std::function<void(HWindow, const std::string &)> setTitle;
+    };
+    void setNativeBackend(NativeBackend backend);
+    // The UI createWindow() etc. (free functions below) act on: the first one made, or the one set.
+    static UI *current();
+    static void setCurrent(UI *ui);
+
+    // ---- the UI framework's side, used by the DWM: lays out and paints one window into `out`
+    //      (clip: what to keep). The combo-box drop-down is painted separately.
+    void buildWindow(const WindowState &window, std::vector<Vertex> &out, Rect clip);
+    [[nodiscard]] bool popupOpen() const {
+        return popup_ != nullptr;
+    }
+    [[nodiscard]] bool popupDirty() const {
+        return popupDirty_;
+    }
+    void buildPopup(std::vector<Vertex> &out);
+    void clearDirty(HWindow window); // the DWM took the window's changes
+    [[nodiscard]] Size screen() const {
+        return screen_;
+    }
+
+    // ---- migration adapters (the API before the Window System)
+    Window &addWindow(std::string title, bool resizable = true); // = createWindow({TopLevel, hidden}) → its ui::Window
+    // Lays out, paints and composes every visible window into `out` (direct path; a private
+    // Compositor). True when `out` changed.
+    bool build(std::vector<Vertex> &out);
+    u64 revision() const {
+        return revision_;
+    }
+
+    // ---- input routing (WindowManager::InputDispatch)
     void setScreenSize(f32 w, f32 h);
     bool mouseMove(f32 x, f32 y);
     bool mouseButton(MouseButton button, bool down);
@@ -581,11 +767,18 @@ class UI {
     bool character(u32 codepoint);
     bool wantsMouse() const;
     bool wantsKeyboard() const;
-    bool anyWindowVisible() const;
-    bool build(std::vector<Vertex> &out);
-    u64 revision() const {
-        return revision_;
+    bool anyWindowVisible() const; // widget windows (the ones that take input)
+    // for routing input from another thread (UIHost): what the decisions above go by
+    [[nodiscard]] bool capturing() const {
+        return capture_ != nullptr;
     }
+    [[nodiscard]] Rect popupRect() const {
+        return popupRect_;
+    }
+    [[nodiscard]] bool hasFrontWindow() const {
+        return frontWindow() != nullptr;
+    }
+    [[nodiscard]] bool frontWindowClosable() const;
     const Theme &theme() const {
         return theme_;
     }
@@ -594,7 +787,18 @@ class UI {
     friend class Component;
     friend class ComboBox;
     friend class Window;
-    void dirty(bool layout = false);
+    struct Entry {
+        WindowState state;
+        std::unique_ptr<Window> widget;
+        u64 sequence = 0; // stacking within the layer (higher: in front)
+    };
+    Entry *entry(HWindow h) const;
+    void restack();
+    void invalidateAll(InvalidationFlags what);
+    void widgetDirty(Component &root, InvalidationFlags what); // Component::repaint / revalidate
+    void widgetMoved(Window &window, f32 x, f32 y);           // a title-bar drag
+    void notify(HWindow h, WindowEvent e);
+    void setVisible(Entry &e, bool visible);
     Component *hit(f32 x, f32 y) const;
     Window *frontWindow() const;
     void setFocus(Component *component);
@@ -605,10 +809,16 @@ class UI {
     bool popupHit(f32 x, f32 y, bool select);
     void bringToFront(Window &window);
     void windowHidden(Window &window);
+    void attachTree(Component &c);
     Theme theme_;
-    u32 fontGeneration_ = 0;
     Size screen_{};
-    std::vector<std::unique_ptr<Window>> windows_;
+    mutable executive::HandleTable<std::unique_ptr<Entry>> table_;
+    std::vector<WindowState *> order_; // bottom to top
+    u64 sequence_ = 0, stackingRevision_ = 1;
+    std::vector<std::pair<u32, std::function<void(HWindow, WindowEvent)>>> listeners_;
+    u32 nextListener_ = 1;
+    NativeBackend native_;
+    std::unique_ptr<class Compositor> legacy_; // build()'s
     Component *hover_ = nullptr;
     Component *capture_ = nullptr;
     Component *focus_ = nullptr;
@@ -616,10 +826,23 @@ class UI {
     Rect popupRect_{};
     f32 mouseX_ = 0;
     f32 mouseY_ = 0;
-    bool dirty_ = true;
+    bool popupDirty_ = false;
     u64 revision_ = 0;
     int popupFirst_ = 0;
     int popupHover_ = -1;
 };
+using WindowManager = UI;
+
+// The Window System API on UI::current() (an invalid handle / PHX_E_NOT_FOUND without one).
+HWindow createWindow(const WindowDesc &desc, PhxResult *result = nullptr);
+PhxResult destroyWindow(HWindow window);
+PhxResult showWindow(HWindow window);
+PhxResult hideWindow(HWindow window);
+PhxResult moveWindow(HWindow window, f32 x, f32 y);
+PhxResult resizeWindow(HWindow window, f32 width, f32 height);
+PhxResult setWindowTitle(HWindow window, std::string title);
+PhxResult setWindowOpacity(HWindow window, f32 opacity);
+PhxResult setWindowFocus(HWindow window);
+PhxResult invalidateWindow(HWindow window, InvalidationFlags what = InvalidationFlags::Content);
 
 } // namespace phx::ui

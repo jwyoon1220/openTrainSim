@@ -1,6 +1,10 @@
+#include <cstdlib>
+#include <cstdio>
+#include "phx/gpu/MemoryLedger.hpp"
 #include "phx/gpu/Resources.hpp"
 
 #include "phx/gpu/VulkanContext.hpp"
+#include "phx/profile/Profiler.hpp"
 
 #include <cstring>
 #include <fstream>
@@ -11,6 +15,15 @@
 #endif
 
 namespace phx {
+
+namespace {
+// PHX_LOG_BUFFERS=1: every buffer's device address range as it is made and destroyed (stderr), to
+// tell which buffer a device fault address (phxVkReportDeviceFault) belonged to.
+bool logBuffers() {
+    static const bool on = [] { const char* e = std::getenv("PHX_LOG_BUFFERS"); return e && *e == '1'; }();
+    return on;
+}
+} // namespace
 
 Buffer createBuffer(VulkanContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage, MemoryUsage mem) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -24,17 +37,27 @@ Buffer createBuffer(VulkanContext& ctx, VkDeviceSize size, VkBufferUsageFlags us
         ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
     Buffer b;
     VmaAllocationInfo info{};
-    VK_CHECK(vmaCreateBuffer(ctx.allocator, &bi, &ai, &b.buffer, &b.allocation, &info));
+    const gpu::GpuUse use = gpu::classifyBuffer(usage, mem == MemoryUsage::HostUpload, mem == MemoryUsage::HostReadback);
+    // its use's user pool where there is one (staging); the default pools if that type will not do
+    ai.pool = gpu::poolFor(use);
+    if (!ai.pool || vmaCreateBuffer(ctx.allocator, &bi, &ai, &b.buffer, &b.allocation, &info) != VK_SUCCESS) {
+        ai.pool = VK_NULL_HANDLE;
+        VK_CHECK(vmaCreateBuffer(ctx.allocator, &bi, &ai, &b.buffer, &b.allocation, &info));
+    }
+    gpu::track(ctx.allocator, b.allocation, use);
     b.mapped = info.pMappedData;
     b.size = size;
     VkBufferDeviceAddressInfo da{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     da.buffer = b.buffer;
     b.address = vkGetBufferDeviceAddress(ctx.device, &da);
+    if (logBuffers()) std::fprintf(stderr, "buffer + 0x%llx..0x%llx (%llu B, usage 0x%x)\n", (unsigned long long)b.address,
+                                   (unsigned long long)(b.address + size), (unsigned long long)size, unsigned(usage));
     return b;
 }
 
 void destroyBuffer(VulkanContext& ctx, Buffer& b) {
-    if (b.buffer) vmaDestroyBuffer(ctx.allocator, b.buffer, b.allocation);
+    if (b.buffer && logBuffers()) std::fprintf(stderr, "buffer - 0x%llx (%llu B)\n", (unsigned long long)b.address, (unsigned long long)b.size);
+    if (b.buffer) gpu::untrack(ctx.allocator, b.allocation), vmaDestroyBuffer(ctx.allocator, b.buffer, b.allocation);
     b = {};
 }
 
@@ -58,6 +81,7 @@ Image createImage2D(VulkanContext& ctx, VkExtent2D extent, VkFormat format, VkIm
     img.format = format;
     img.extent = extent;
     VK_CHECK(vmaCreateImage(ctx.allocator, &ci, &ai, &img.image, &img.allocation, nullptr));
+    gpu::track(ctx.allocator, img.allocation, gpu::classifyImage(usage));
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = img.image;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -69,7 +93,7 @@ Image createImage2D(VulkanContext& ctx, VkExtent2D extent, VkFormat format, VkIm
 
 void destroyImage(VulkanContext& ctx, Image& img) {
     if (img.view) vkDestroyImageView(ctx.device, img.view, nullptr);
-    if (img.image) vmaDestroyImage(ctx.allocator, img.image, img.allocation);
+    if (img.image) gpu::untrack(ctx.allocator, img.allocation), vmaDestroyImage(ctx.allocator, img.image, img.allocation);
     img = {};
 }
 
@@ -87,9 +111,24 @@ ImmediateSubmitter::ImmediateSubmitter(VulkanContext& ctx) : ctx_(ctx) {
     VK_CHECK(vkAllocateCommandBuffers(ctx.device, &ai, &cmd_));
     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VK_CHECK(vkCreateFence(ctx.device, &fi, nullptr, &fence_));
+    // GPU time of each submission, read after the fence this already waits on (no extra wait)
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(ctx.physicalDevice, &props);
+    u32 n = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(ctx.physicalDevice, &n, nullptr);
+    std::vector<VkQueueFamilyProperties> fam(n);
+    vkGetPhysicalDeviceQueueFamilyProperties(ctx.physicalDevice, &n, fam.data());
+    if (props.limits.timestampPeriod > 0 && fam[ctx.graphics.family].timestampValidBits > 0) {
+        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qi.queryCount = 2;
+        if (vkCreateQueryPool(ctx.device, &qi, nullptr, &timestamps_) != VK_SUCCESS) timestamps_ = VK_NULL_HANDLE;
+        periodNs_ = props.limits.timestampPeriod;
+    }
 }
 
 ImmediateSubmitter::~ImmediateSubmitter() {
+    if (timestamps_) vkDestroyQueryPool(ctx_.device, timestamps_, nullptr);
     vkDestroyFence(ctx_.device, fence_, nullptr);
     vkDestroyCommandPool(ctx_.device, pool_, nullptr);
 }
@@ -99,9 +138,14 @@ void ImmediateSubmitter::begin() {
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_CHECK(vkBeginCommandBuffer(cmd_, &bi));
+    if (timestamps_) {
+        vkCmdResetQueryPool(cmd_, timestamps_, 0, 2);
+        vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, timestamps_, 0);
+    }
 }
 
 void ImmediateSubmitter::end() {
+    if (timestamps_) vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps_, 1);
     VK_CHECK(vkEndCommandBuffer(cmd_));
     VkCommandBufferSubmitInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
     ci.commandBuffer = cmd_;
@@ -109,8 +153,18 @@ void ImmediateSubmitter::end() {
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &ci;
     VK_CHECK(vkQueueSubmit2(ctx_.graphics.queue, 1, &si, fence_));
-    VK_CHECK(vkWaitForFences(ctx_.device, 1, &fence_, VK_TRUE, UINT64_MAX));
+    {
+        PHX_PROFILE_WAIT("gpu immediate upload");
+        VK_CHECK(vkWaitForFences(ctx_.device, 1, &fence_, VK_TRUE, UINT64_MAX));
+    }
     VK_CHECK(vkResetFences(ctx_.device, 1, &fence_));
+    u64 ts[2];
+    if (timestamps_ && profile::mode() == PHX_PROFILE_TRACE &&
+        vkGetQueryPoolResults(ctx_.device, timestamps_, 0, 2, sizeof ts, ts, sizeof(u64), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && ts[1] >= ts[0]) {
+        // the copy ended no later than the fence wait returned: placed ending now (an upper bound)
+        const u64 dur = u64(double(ts[1] - ts[0]) * periodNs_), t = profile::now();
+        profile::record(PHX_EV_GPU, PHX_PROFILE_NAME("upload (immediate)"), t - std::min(t, dur), dur, 0, 1);
+    }
 }
 
 void ImmediateSubmitter::uploadBuffer(const Buffer& dst, const void* data, VkDeviceSize size) {

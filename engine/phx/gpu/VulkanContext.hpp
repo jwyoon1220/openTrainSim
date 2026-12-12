@@ -23,7 +23,12 @@ struct GPUCaps {
     bool validation = false;     // validation layer active
     VkDeviceSize deviceLocalBytes = 0;
     bool memoryBudget = false;   // VK_EXT_memory_budget (process VRAM usage / budget)
+    bool calibratedTimestamps = false; // VK_KHR/EXT_calibrated_timestamps (profiler: GPU times on the CPU clock)
     bool lowLatency = false;     // VK_NV_low_latency2 + VK_KHR_present_id (NVIDIA Reflex)
+    // Hardware ray queries (VK_KHR_acceleration_structure + VK_KHR_ray_query): acceleration
+    // structures built and traced from any shader. Off when missing or PHX_NO_RAY_QUERY is set.
+    bool rayQuery = false;
+    u32 scratchAlignment = 256; // minAccelerationStructureScratchOffsetAlignment
 };
 
 // Instance, device, queues (graphics / async compute / transfer) and VMA allocator.

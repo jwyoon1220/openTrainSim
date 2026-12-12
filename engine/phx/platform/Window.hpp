@@ -5,6 +5,7 @@
 #include <vector>
 
 struct GLFWwindow;
+struct PhxOsalWindow;
 
 namespace phx {
 
@@ -64,6 +65,7 @@ public:
 
 private:
     GLFWwindow* window_ = nullptr;
+    PhxOsalWindow* osalWindow_ = nullptr; // set when the OSAL made the window (it destroys it)
     InputFrame pending_;
     f64 lastX_ = 0, lastY_ = 0;
     bool dragging_ = false;

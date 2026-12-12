@@ -52,12 +52,14 @@ void RenderGraph::assume(ImageId id, Use use) {
     if (id < images_.size()) images_[id].state = stateOf(use);
 }
 
-void RenderGraph::beginFrame() {
+void RenderGraph::beginFrame(bool log) {
+    logging_ = log;
     log_.clear();
     barriers_ = 0;
 }
 
-void RenderGraph::pass(VkCommandBuffer cmd, const char* name, std::initializer_list<Access> accesses, const std::function<void()>& record) {
+void RenderGraph::pass(VkCommandBuffer cmd, const char* name, std::initializer_list<Access> accesses, FunctionRef<void()> record) {
+    phxVkCheckpoint(cmd, name);
     VkImageMemoryBarrier2 b[16];
     u32 n = 0;
     std::string note;
@@ -79,7 +81,7 @@ void RenderGraph::pass(VkCommandBuffer cmd, const char* name, std::initializer_l
             m.srcQueueFamilyIndex = m.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             m.image = img.image;
             m.subresourceRange = {img.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-            note += std::format(" {}{}→{}", img.name, a.load == Load::Discard ? "(discard)" : "", useName(a.use));
+            if (logging_) note += std::format(" {}{}→{}", img.name, a.load == Load::Discard ? "(discard)" : "", useName(a.use));
         }
         img.state = to;
     }
@@ -90,8 +92,10 @@ void RenderGraph::pass(VkCommandBuffer cmd, const char* name, std::initializer_l
         vkCmdPipelineBarrier2(cmd, &di);
         barriers_ += n;
     }
-    if (name && *name) log_.push_back(std::format("{}:{}", name, note.empty() ? " (no barrier)" : note));
-    else if (!note.empty()) log_.push_back(std::format("·{}", note));
+    if (logging_) {
+        if (name && *name) log_.push_back(std::format("{}:{}", name, note.empty() ? " (no barrier)" : note));
+        else if (!note.empty()) log_.push_back(std::format("·{}", note));
+    }
     if (record) record();
 }
 

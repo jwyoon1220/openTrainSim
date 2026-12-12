@@ -13,15 +13,24 @@
 // outside the frame the listener is inside of are low-passed (a closed cab), the inside frame's
 // own sounds send little to the outside reverb; and a moving source is pitched by its Doppler
 // shift (from how fast its distance changes).
+//
+// Threads: the audio thread (made by init()) does the per-frame work — virtual cursors, gains,
+// voices, Doppler, the reverb, and the streams' synthesis (their fill callbacks run there).
+// update() only hands it the listener and the frames. Every call locks the system; whatever a
+// fill callback reads must be written under lock() too.
 
 #include <glm/glm.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -57,8 +66,13 @@ public:
     AudioSystem(const AudioSystem&) = delete;
     AudioSystem& operator=(const AudioSystem&) = delete;
 
-    // Opens the default output device. Without one, everything below is a no-op.
+    // Opens the default output device and starts the audio thread. Without a device, everything
+    // below is a no-op.
     bool init(int voices = 64);
+    // Run first on the audio thread (e.g. registering it with the runtime as an Audio thread).
+    std::function<void()> onThreadStart;
+    // Holds off the audio thread (and the other callers) while what a stream's fill reads is changed.
+    [[nodiscard]] std::unique_lock<std::recursive_mutex> lock() const { return std::unique_lock(mutex_); }
     [[nodiscard]] bool available() const { return context_ != nullptr; }
 
     // Decodes and uploads a file (cached by path). Returns -1 if it cannot be loaded.
@@ -73,27 +87,38 @@ public:
     void stopAll();
 
     // Generated sound (synthesis): `fill` writes the next mono 16-bit samples at `sampleRate`.
-    // It is called from update() on the calling thread, keeping about `latency` seconds queued,
-    // so whatever it reads may be changed between frames without locking. Streams always own a
-    // voice of their own (they are never virtual). stop() / setVolume() apply; pitch does not.
+    // It is called on the audio thread (and once per buffer here, under the lock), keeping about
+    // `latency` seconds queued: what it reads is changed under lock(). Streams always own a voice
+    // of their own (they are never virtual). stop() / setVolume() apply; pitch does not.
     using StreamFill = std::function<void(std::span<int16_t> samples)>;
     SoundId playStream(int sampleRate, StreamFill fill, const SoundAnchor& at, double radius, double volume, double latency = 0.08);
     // Moves a sound or stream to another anchor.
     void setAnchor(SoundId s, const SoundAnchor& at);
 
-    // Once per frame. `frames` resolves frame anchors.
+    // Once per frame: where the listener and the frames are (`frames` resolves frame anchors).
+    // The audio thread works from the latest ones. (`dt` is unused: it keeps its own time.)
     void update(double dt, const AudioListener& listener, std::span<const AudioFrame> frames);
 
     // The reverb crossfades to `space` over about a second.
     void setEnvironment(AcousticSpace space);
-    [[nodiscard]] AcousticSpace environment() const { return space_; }
+    [[nodiscard]] AcousticSpace environment() const {
+        std::lock_guard l(mutex_);
+        return space_;
+    }
     [[nodiscard]] bool hasEffects() const { return efx_ != nullptr; }
 
-    float masterVolume = 1.0f;
-    float doppler = 1.0f;       // 0: no Doppler shift
-    float cabMuffle = 0.3f;     // high-frequency gain of outside sounds heard in a closed cab (1: none)
-    bool muted = false;
-    [[nodiscard]] int activeSounds() const { return int(sounds_.size() + streams_.size()); }
+    // The name the desktop's mixer shows and remembers the stream's volume and mute by (set before
+    // init). Without one, PipeWire falls back to the generic "Playback Stream", whose saved state
+    // is shared with every unnamed stream (once muted there, this one starts muted too).
+    std::string applicationName;
+    std::atomic<float> masterVolume{1.0f};
+    std::atomic<float> doppler{1.0f};   // 0: no Doppler shift
+    std::atomic<float> cabMuffle{0.3f}; // high-frequency gain of outside sounds heard in a closed cab (1: none)
+    std::atomic<bool> muted{false};
+    [[nodiscard]] int activeSounds() const {
+        std::lock_guard l(mutex_);
+        return int(sounds_.size() + streams_.size());
+    }
     [[nodiscard]] int audibleVoices() const { return audible_; }
 
 private:
@@ -135,6 +160,8 @@ private:
     Stream* findStream(SoundId s);
     void refill(Stream& st);
     void destroy(Stream& st);
+    void run();               // the audio thread
+    void step(double dt);     // one pass of the per-frame work (under the lock)
 
     void* device_ = nullptr;
     void* context_ = nullptr;
@@ -145,7 +172,18 @@ private:
     std::vector<Sound> sounds_;
     std::vector<Stream> streams_;
     SoundId nextId_ = 1;
-    int audible_ = 0;
+    std::atomic<int> audible_{0};
+    // the audio thread
+    mutable std::recursive_mutex mutex_;
+    std::thread thread_;
+    std::atomic<bool> quit_{false};
+    AudioListener listener_;
+    std::vector<AudioFrame> frames_;
+    bool placed_ = false; // update() has given a listener
+    // step()'s scratch
+    std::vector<glm::vec3> rel_;
+    std::vector<std::size_t> order_;
+    std::vector<char> keep_;
     std::unique_ptr<Efx> efx_;
     AcousticSpace space_ = AcousticSpace::Open;
 };
