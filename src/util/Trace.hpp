@@ -1,6 +1,7 @@
 #pragma once
 // A frame trace in the Chrome trace event format (chrome://tracing, ui.perfetto.dev): every CPU
-// stage of every frame on the main thread's row, every GPU pass on the GPU's row. Kept in memory
+// stage of every frame on the main (game) thread's row, the render thread's stages on its own
+// row, every GPU pass on the GPU's row. Kept in memory
 // (the last kMax events) and written at the end (openTrainSim --trace out.json).
 #include <chrono>
 #include <cstdint>
@@ -16,7 +17,7 @@ class TraceWriter {
 public:
     using Clock = std::chrono::steady_clock;
     static constexpr std::size_t kMax = 400000;
-    enum Row : int { Main = 1, Gpu = 2 };
+    enum Row : int { Main = 1, Gpu = 2, Render = 3 };
     explicit TraceWriter(std::filesystem::path file) : file_(std::move(file)), epoch_(Clock::now()) {}
     ~TraceWriter() { write(); }
     TraceWriter(const TraceWriter&) = delete;
@@ -32,7 +33,8 @@ public:
         if (!out) return false;
         out << "{\"traceEvents\":[\n";
         out << "{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":1,\"args\":{\"name\":\"main (CPU)\"}},\n";
-        out << "{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":2,\"args\":{\"name\":\"GPU\"}}";
+        out << "{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":2,\"args\":{\"name\":\"GPU\"}},\n";
+        out << "{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":3,\"args\":{\"name\":\"render thread (CPU)\"}}";
         for (const Event& e : events_)
             out << ",\n{\"name\":\"" << e.name << "\",\"ph\":\"X\",\"pid\":1,\"tid\":" << int(e.row) << ",\"ts\":" << std::fixed << e.start << ",\"dur\":" << e.duration << "}";
         out << "\n]}\n";

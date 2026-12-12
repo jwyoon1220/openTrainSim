@@ -124,6 +124,7 @@ VoiceMixer::VoiceMixer() = default;
 VoiceMixer::~VoiceMixer() = default;
 
 void VoiceMixer::receive(std::span<const u8> d) {
+    std::lock_guard lock(mutex_);
     VoicePacket p;
     if (!parseVoice(d, p)) return;
     auto& sp = speakers_[p.player];
@@ -156,6 +157,7 @@ void VoiceMixer::receive(std::span<const u8> d) {
 }
 
 void VoiceMixer::read(std::span<std::int16_t> out) {
+    std::lock_guard lock(mutex_);
     for (std::int16_t& o : out) {
         float mix = 0;
         for (auto& [id, sp] : speakers_)
@@ -165,6 +167,7 @@ void VoiceMixer::read(std::span<std::int16_t> out) {
 }
 
 bool VoiceMixer::talking() const {
+    std::lock_guard lock(mutex_);
     return std::ranges::any_of(speakers_, [](const auto& kv) { return kv.second->started || !kv.second->pcm.empty(); });
 }
 

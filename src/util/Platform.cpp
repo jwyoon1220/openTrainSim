@@ -5,6 +5,10 @@
 #include <cstdlib>
 #include "util/Platform.hpp"
 
+#include "phx/core/Log.hpp"
+
+#include "phx/host/Host.hpp"
+
 #include <cstdlib>
 
 #ifdef _WIN32
@@ -25,6 +29,12 @@ extern char** environ;
 namespace ots {
 
 namespace {
+const std::chrono::steady_clock::time_point gProcessStart = std::chrono::steady_clock::now();
+}
+std::chrono::steady_clock::time_point processStartTime() { return gProcessStart; }
+
+
+namespace {
 std::filesystem::path envPath(const char* name) {
 #ifdef _WIN32
     // Wide API: the narrow environment is in the ANSI code page.
@@ -42,23 +52,12 @@ std::filesystem::path envPath(const char* name) {
 }
 } // namespace
 
+// through the OSAL (docs/engine-kernel.md 7): no native API here any more
 std::filesystem::path executablePath() {
-#ifdef _WIN32
-    std::wstring buf(MAX_PATH, L'\0');
-    for (;;) {
-        const DWORD n = GetModuleFileNameW(nullptr, buf.data(), DWORD(buf.size()));
-        if (n == 0) return {};
-        if (n < buf.size()) {
-            buf.resize(n);
-            return std::filesystem::path(buf);
-        }
-        buf.resize(buf.size() * 2);
-    }
-#else
-    std::error_code ec;
-    std::filesystem::path p = std::filesystem::read_symlink("/proc/self/exe", ec);
-    return ec ? std::filesystem::path() : p;
-#endif
+    char buf[4096];
+    uint64_t n = 0;
+    if (phx::host::osal().executablePath(buf, sizeof buf, &n) != PHX_OK) return {};
+    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(buf), std::size_t(n)));
 }
 
 std::filesystem::path executableDir() {
@@ -106,56 +105,22 @@ void initConsole() {
 
 int runProcess(const std::vector<std::string>& args) {
     if (args.empty()) return -1;
-#ifdef _WIN32
-    auto widen = [](const std::string& u) {
-        const int n = MultiByteToWideChar(CP_UTF8, 0, u.data(), int(u.size()), nullptr, 0);
-        std::wstring w(std::size_t(n), L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, u.data(), int(u.size()), w.data(), n);
-        return w;
-    };
-    std::wstring cmd;
-    for (const std::string& a : args) { // CommandLineToArgvW quoting
-        if (!cmd.empty()) cmd += L' ';
-        cmd += L'"';
-        std::size_t slashes = 0;
-        for (wchar_t c : widen(a)) {
-            if (c == L'\\') {
-                ++slashes;
-                continue;
-            }
-            cmd.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
-            slashes = 0;
-            cmd += c;
-        }
-        cmd.append(slashes * 2, L'\\');
-        cmd += L'"';
-    }
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return -1;
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return int(code);
-#else
-    std::vector<char*> argv;
-    for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
-    argv.push_back(nullptr);
-    pid_t pid = 0;
-    if (posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ) != 0) return -1;
-    int status = 0;
-    if (waitpid(pid, &status, 0) < 0) return -1;
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-#endif
+    std::vector<PhxStringView> argv;
+    for (const std::string& a : args) argv.push_back({a.data(), a.size()});
+    const PhxOsalApi& os = phx::host::osal();
+    PhxOsalProcess* p = nullptr;
+    if (os.processSpawn(argv.data(), uint32_t(argv.size()), &p) != PHX_OK) return -1;
+    int32_t code = -1;
+    const PhxResult r = os.processWait(p, PHX_WAIT_FOREVER, &code);
+    os.processClose(p);
+    return r == PHX_OK ? int(code) : -1;
 }
 
 void finishProcess(int code) {
 #if defined(__SANITIZE_ADDRESS__)
     __lsan_do_leak_check(); // _Exit skips LeakSanitizer's own exit check
 #endif
+    phx::log::flush(); // (the log writer thread's pending lines: _Exit would drop them)
     std::fflush(stdout);
     std::fflush(stderr);
     std::_Exit(code);

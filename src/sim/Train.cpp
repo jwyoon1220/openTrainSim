@@ -1,4 +1,5 @@
 #include "sim/Train.hpp"
+#include "phx/profile/Profiler.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -45,6 +46,11 @@ void TrainSim::setFront(double f) {
     front = f;
     followTrack();
     updateCars();
+}
+
+void TrainSim::moveFront(double f) {
+    front = f;
+    followTrack();
 }
 
 void TrainSim::placeOnLink(double x, const TrainLink& link) {
@@ -226,6 +232,15 @@ bool TrainSim::occupiesEdge(u32 edge, double lo, double hi) const {
 
 bool TrainSim::foulsMain(double a, double b) const {
     if (chain_.empty()) return false;
+    const TrackNetwork& net = route_.network;
+    if (net.sideFoulings.size() == net.edges.size()) { // only the foulings of the edges under the train
+        for (const u32 e : chainEdges_)
+            for (const u32 k : net.sideFoulings[e]) {
+                const TrackFouling& f = net.foulings[k];
+                if (occupiesEdge(e, std::max(a, f.lo), std::min(b, f.hi))) return true;
+            }
+        return false;
+    }
     for (const TrackFouling& f : route_.network.foulings) {
         const TrackEdge &ea = route_.network.edges[f.a], &eb = route_.network.edges[f.b];
         if (ea.main() == eb.main()) continue;

@@ -35,6 +35,9 @@ public:
     void placeAt(double frontTrackPosition, double track = 0.0);
     // Moves the train without touching its speed (collision clamp).
     void setFront(double frontTrackPosition);
+    // The front moved, the cars not yet posed (a kinematic warm-up, nobody watching): setFront
+    // once at its end poses them.
+    void moveFront(double frontTrackPosition);
     // Puts the front at train coordinate x on the track graph, `link` mapping the coordinate to
     // the edge there (a remote train placed as its sender reports it); keeps the chain if it
     // already has that link.
@@ -137,6 +140,8 @@ public:
     [[nodiscard]] TrackPose trackPose(double trackPos) const;
     // Part of [a, b] under the train lies on the signalled main track (rail 0 and paths onto it).
     [[nodiscard]] bool occupiesMain(double a, double b) const;
+    // The intervals of rail 0's main track it is on (what occupiesMain tests against): f(lo, hi).
+    template <class F> void forEachMainSpan(F&& f) const;
     [[nodiscard]] bool frontOnMain() const;
     // Part of the train on `edge` within [lo, hi].
     [[nodiscard]] bool occupiesEdge(u32 edge, double lo, double hi) const;
@@ -170,5 +175,12 @@ private:
     double motorTarget_ = 0.0;
     std::vector<double> carOffsets_; // car centre distance behind the train front
 };
+
+template <class F> void TrainSim::forEachMainSpan(F&& f) const {
+    if (chain_.empty()) return f(rear(), front);
+    for (const TrainLink& l : chain_)
+        if (route_.network.edges[l.edge].main())
+            if (const auto sp = span(l.edge)) f(sp->first, sp->second);
+}
 
 } // namespace ots

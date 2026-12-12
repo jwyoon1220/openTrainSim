@@ -189,6 +189,13 @@ int openSocket(int family, std::string_view addr, u16 port, u16& boundPort, std:
 #else
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
 #endif
+    // 4 MiB each way (the system caps it at net.core.rmem_max / wmem_max): the default ~200 KiB
+    // overflowed under a hundred players' traffic and its ACKs, and the datagrams it dropped
+    // included handshakes (players timing out while joining)
+    for (const int opt : {SO_RCVBUF, SO_SNDBUF}) {
+        int bytes = 4 << 20;
+        setsockopt(fd, SOL_SOCKET, opt, reinterpret_cast<const char*>(&bytes), sizeof bytes);
+    }
     sockaddr_storage ss{};
     socklen_t len = 0;
     if (family == AF_INET6) {
@@ -329,6 +336,7 @@ void Endpoint::flush(Connection& c) {
             const ngtcp2_ssize n = ngtcp2_conn_writev_datagram(c.conn, &ps.path, &pi, buf, sizeof buf, &accepted, NGTCP2_WRITE_DATAGRAM_FLAG_NONE, 0, &v, 1, ts);
             if (n < 0 && n != NGTCP2_ERR_WRITE_MORE) {
                 c.datagrams.pop_front(); // too large / not allowed: drop
+                ++datagramsDropped;
                 continue;
             }
             if (accepted) c.datagrams.pop_front();
@@ -389,10 +397,23 @@ bool Endpoint::send(u32 conn, std::span<const u8> message) {
 
 bool Endpoint::sendDatagram(u32 conn, std::span<const u8> d) {
     Connection* c = find(conn);
-    if (!c || c->closed || d.size() > 1100 || c->datagrams.size() > 64) return false;
+    if (!c || c->closed || d.size() > kMaxDatagram || c->datagrams.size() > 64) return ++datagramsRefused, false;
     c->datagrams.emplace_back(d.begin(), d.end());
     flush(*c);
     return true;
+}
+
+std::size_t Endpoint::queuedDatagrams(u32 conn) const {
+    const auto it = conns_.find(conn);
+    return it == conns_.end() ? 0 : it->second->datagrams.size();
+}
+
+std::size_t Endpoint::dropQueuedDatagrams(u32 conn, bool (*stale)(u8 kind)) {
+    Connection* c = find(conn);
+    if (!c) return 0;
+    const std::size_t before = c->datagrams.size();
+    std::erase_if(c->datagrams, [&](const Bytes& d) { return !d.empty() && stale(d[0]); });
+    return before - c->datagrams.size();
 }
 
 void Endpoint::close(u32 conn, std::string_view reason) {

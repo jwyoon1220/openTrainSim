@@ -10,6 +10,8 @@
 #include <string_view>
 #include <vector>
 
+struct PhxOsalSocket;
+
 namespace ots::net {
 
 class HTTPServer {
@@ -41,14 +43,14 @@ public:
 private:
     HTTPServer() = default;
     struct Connection {
-        long long fd = -1;
+        PhxOsalSocket* socket = nullptr; // (OSAL socket: docs/engine-kernel.md 7)
         std::string in, out, peer;
         std::size_t sent = 0;
         double age = 0.0;
         bool answered = false;
     };
     void handle(Connection& c);
-    long long listen_ = -1;
+    PhxOsalSocket* listen_ = nullptr;
     unsigned short port_ = 0;
     Handler handler_;
     std::size_t maxRequest_ = 64 * 1024;

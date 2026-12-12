@@ -4,6 +4,8 @@
 // leaves the route at its terminal. Defined by the route's Route.RunInterval and by
 // <route>.traffic.json.
 #include "sim/Train.hpp"
+
+#include <glm/glm.hpp>
 #include "util/Expected.hpp"
 
 #include <filesystem>
@@ -39,8 +41,23 @@ struct StationProgress {
     double stopError = 0.0; // metres from the stop point when stopped
 };
 
+// One stop of a timetabled train (traffic.json "services"): a station by its name, facility
+// address or shown name, and its clock times there (seconds since midnight; either may be absent).
+struct TimedStop {
+    std::string station;
+    std::optional<double> arrival, departure;
+};
+
 struct TrafficOptions {
     std::string name;
+    // A timetabled train (docs/traffic.md "운행시간표"): it starts at the first stop (leaving at its
+    // departure), stops only at these stations, never leaves one before its departure time, and
+    // leaves the railway after the last. Empty: the route's timetable, shifted (interval/departure).
+    std::vector<TimedStop> timetable;
+    // Platform announcement of this train at the stations it stops at, 600 m out (its
+    // destination; traffic.json "announcements"; empty: none).
+    std::filesystem::path approachSound;
+    bool doors = true; // opens its doors at its stops (false: a freight train)
     // Timetable shift in seconds: > 0 runs that much earlier (preceding train), < 0 later
     // (following). Route.RunInterval semantics.
     double interval = 0.0;
@@ -59,6 +76,10 @@ struct TrafficOptions {
     // World runtime (traffic.json of a compiled world): where it runs from and to, a facility
     // address or an edge position (world/WorldDriver).
     std::string from, to;
+    // A flying start (traffic.json "at", "speed"): it appears with its front at this track
+    // position already running at this speed (m/s), not at a station — a train passing by.
+    std::optional<double> startAt;
+    double startSpeed = 0.0;
 };
 
 class TrafficTrain {
@@ -74,6 +95,16 @@ public:
     // The speed its driver wants now (m/s; 0 while it holds): a train run without its traction
     // and brake model (Simulation::mesoDistance) goes by this.
     [[nodiscard]] double targetSpeed() const { return target_; }
+    // A world driver's wanted speed (its handles are set apart), for the kinematic run above.
+    void setTargetSpeed(double v) { target_ = v; }
+    // The next station it stops at ahead, as its driver sees it (none: no stop ahead): what the
+    // platform announcements go by (game/ApproachAnnouncer).
+    struct Approach {
+        std::string stop;           // the station (route station name, or facility address)
+        double distance = 0.0;      // metres to its stopping point
+        glm::dvec3 at{0.0};         // the stopping point, engine coordinates (set within 1.5 km)
+    };
+    std::optional<Approach> approach;
     // The switch thrown for it to enter a side track (released once it has passed it).
     std::optional<std::size_t> sidingSwitch;
     // The single-track stretch it may run into next (Simulation::grantStretches).
@@ -103,6 +134,8 @@ public:
         worldFollower_ = follower, worldDriver_ = std::move(driver);
     }
     [[nodiscard]] bool onWorld() const { return worldFollower_ != nullptr; }
+    // World runtime: whether its start is free to appear on (none: always)
+    std::function<bool(const Simulation&)> worldStartClear;
     void finish() { state_ = State::Done; } // left the railway (world driver)
     TrainOrder order; // the dispatcher's (drive() obeys it)
     // Puts a world train on its follower now, running at `speed` (a loaded save; its driver has
@@ -118,7 +151,11 @@ private:
     void serveStop(const Simulation& sim);
     [[nodiscard]] std::optional<std::size_t> nextStop(const Simulation& sim);
     [[nodiscard]] bool tryArrive(const Simulation& sim, std::size_t station);
-    [[nodiscard]] double departureAt(const Station& s, double arrival) const;
+    [[nodiscard]] double departureAt(std::size_t station, double arrival) const;
+    [[nodiscard]] bool stopsAt(std::size_t station) const;
+    // a timetabled train: per route station, its stop there (none: it runs through)
+    std::vector<std::optional<TimedStop>> timed_;
+    std::optional<std::size_t> lastStop_;
     [[nodiscard]] double stopPosition(std::size_t station) const;
     void setHandles(double target, double neededDeceleration, double brakeRate);
     void hold();
@@ -143,6 +180,7 @@ private:
 };
 
 // ------------------------------------------------------------------ traffic.json
+// "services" (운행시간표) expand into one entry per train run; "vehicles" name the train folders.
 struct TrafficEntry {
     std::filesystem::path trainFolder; // empty = the player's train
     TrafficOptions options;

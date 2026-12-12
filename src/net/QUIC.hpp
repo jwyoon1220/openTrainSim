@@ -16,6 +16,9 @@ struct ngtcp2_conn;
 
 namespace ots::net {
 
+// The largest datagram sendDatagram takes (it fits a QUIC packet with its headers, 1200-byte frames).
+inline constexpr std::size_t kMaxDatagram = 1100;
+
 struct NetEvent {
     enum class Kind : u8 { Connected, Message, Datagram, Closed } kind;
     u32 conn = 0;
@@ -47,6 +50,11 @@ public:
     void poll(int timeoutMs, std::vector<NetEvent>& out);
     bool send(u32 conn, std::span<const u8> message);
     bool sendDatagram(u32 conn, std::span<const u8> datagram);
+    // Datagrams queued for `conn` (not yet taken by QUIC: its congestion window was full), and
+    // dropping those whose first byte (their kind) `stale` says are superseded.
+    [[nodiscard]] std::size_t queuedDatagrams(u32 conn) const;
+    std::size_t dropQueuedDatagrams(u32 conn, bool (*stale)(u8 kind));
+    u64 datagramsRefused = 0, datagramsDropped = 0; // (statistics) not queued (full / too large), dropped by QUIC
     void close(u32 conn, std::string_view reason = {});
     void closeAll();
 

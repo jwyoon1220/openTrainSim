@@ -7,6 +7,7 @@
 #include "sim/World.hpp"
 
 #include <optional>
+#include <functional>
 #include <string>
 #include <variant>
 
@@ -18,8 +19,9 @@ enum Capability : u32 {
     kCapVoice = 1u << 0,      // Opus voice datagrams
     kCapRadioText = 1u << 1,  // recognised radio phrases as text
     kCapDispatcher = 1u << 2, // human dispatcher
+    kCapStateBatch = 1u << 3, // train states relayed in batches (DatagramKind::TrainStates)
 };
-inline constexpr u32 kCapsAll = kCapVoice | kCapRadioText | kCapDispatcher;
+inline constexpr u32 kCapsAll = kCapVoice | kCapRadioText | kCapDispatcher | kCapStateBatch;
 
 enum class Role : u8 { Driver, Dispatcher, Spectator };
 
@@ -80,9 +82,15 @@ Bytes encode(const Message& m);
 std::optional<Message> decode(std::span<const u8> data);
 
 // datagrams: [u8 kind] ...
-enum class DatagramKind : u8 { TrainState = 1, Voice = 2 };
+enum class DatagramKind : u8 { TrainState = 1, Voice = 2, TrainStates = 3 };
 Bytes encodeTrainState(u32 player, const RemoteTrainState& s);
 bool decodeTrainState(std::span<const u8> d, u32& player, RemoteTrainState& s);
+// Several encoded TrainState datagrams in one: [u8 TrainStates][u8 count]([u16 length][state])…
+// (the server relays the latest state of every player in a few of these per tick, not one
+// datagram per state and recipient). appendToBatch: false when `state` would not fit in `limit`.
+bool appendToBatch(Bytes& batch, std::span<const u8> state, std::size_t limit);
+// The states of a batch, in order (false: malformed — the rest is dropped).
+bool forEachInBatch(std::span<const u8> d, const std::function<void(std::span<const u8>)>& f);
 
 // Server-side plausibility check of a reported state against the previous one.
 struct StateCheck {

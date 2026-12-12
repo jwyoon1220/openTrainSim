@@ -147,6 +147,9 @@ public:
     // target speed with the train's top acceleration and service deceleration, without the
     // traction and brake model. 0: off (every train in full).
     double mesoDistance = 0.0;
+    // Changes whenever the trains may have moved or one appeared (each traffic update, each spawn):
+    // what is worked out from where all the trains are can be kept while it stays the same.
+    u64 trafficEpoch = 0;
     // Every train on the route now: f(const TrainSim&, const std::vector<StationProgress>&, bool player).
     template <class F>
     void forEachTrain(F&& f) const {
@@ -182,12 +185,16 @@ public:
     bool overspeed = false;
     int cameraMode = 0;                       // 0 interior, 1 exterior (for scripts)
     glm::dvec3 cameraPosition{0.0};
+    bool cameraKnown = false; // the game sets cameraPosition every frame (mesoDistance goes by it)
 
     // The signalled track a train is on (Route::signalLines; 0 without surveyed tracks). On a
     // turnout lead: the track it came from.
     [[nodiscard]] std::size_t lineOf(const TrainSim& t) const;
     // Part of [a, b] of a signal line under the train (its turnout leads onto it included).
     [[nodiscard]] bool occupiesLine(const TrainSim& t, std::size_t line, double a, double b) const;
+    // The lines a train can occupy (occupiesLine false for every other one): rail 0 always, and the
+    // lines of the edges under it. One per train, then per-section checks skip the trains elsewhere.
+    void linesOf(const TrainSim& t, std::vector<char>& out) const;
     [[nodiscard]] double speedLimit() const;  // route + signal limit at the front, m/s
     // An AI train standing on a side track may leave it: nothing on rail 0's line from 2.5 km
     // behind its leading end to 300 m ahead (the junction it rejoins by is just ahead), in its
@@ -246,6 +253,10 @@ public:
     // the last junction within `range`, the track's remaining blocks. Ends where the path leaves
     // rail 0's line (no signals on other lines yet). None: the train is on an unsignalled track.
     [[nodiscard]] std::optional<std::vector<safety::PathSection>> pathSections(const TrainSim& t, double range = 10000.0) const;
+    // The same into out (its capacity reused: the per-step and per-frame callers allocate nothing);
+    // false where pathSections gives nullopt.
+    bool pathSectionsInto(const TrainSim& t, std::vector<safety::PathSection>& out, double range = 10000.0) const;
+    std::vector<safety::PathSection> pathScratch_; // (the simulation thread's)
     [[nodiscard]] double distanceToStop(std::size_t station) const;
     // The same for Route::branchStations (infinite while the train is not on that line).
     [[nodiscard]] double distanceToBranchStop(std::size_t station) const;
@@ -276,10 +287,65 @@ private:
     [[nodiscard]] std::optional<StretchNeed> stretchNeed(const TrafficTrain& t) const;
     [[nodiscard]] double placeStop(std::size_t place) const; // the up stop at a passing place
     mutable std::optional<std::vector<std::size_t>> passing_;
+    mutable std::vector<std::optional<std::size_t>> sidingCache_; // sidingSwitch per station: up, down
+    [[nodiscard]] std::optional<std::size_t> findSidingSwitch(std::size_t station, int dir) const;
     void separateTrains();
-    [[nodiscard]] bool spawnAreaClear(const TrafficTrain& t) const;
+    // What the spawn checks of one step share (computed when first needed, dropped after a spawn):
+    // with many trains waiting their turn the per-train checks were O(trains²) and allocated twice each.
+    struct SpawnCache {
+        std::vector<int> held, load;
+        bool valid = false;
+        // every train's main-track intervals, by start, with the running maximum of their ends:
+        // "is (a, b) occupied" in O(log trains) — the waiting trains were each checked against
+        // every train on every step
+        std::vector<std::pair<double, double>> spans;
+        std::vector<double> maxEnd;
+        bool spansValid = false;
+        bool occupied(double a, double b) const;
+    };
+    [[nodiscard]] bool spawnAreaClear(const TrafficTrain& t, SpawnCache& cache) const;
+    SpawnCache spawnCache_;
     bool playerPresent_ = true;
+    bool warmingUp_ = false; // runTrafficUntil: the traffic run forward to the start, every train kinematic
+    long warmUpSteps_ = 0;
+    u64 trafficStep_ = 0; // updateTraffic's count (meso drivers' turns)
+public:
+    // Each step of the warm-up (runTrafficUntil): what the game does after a step besides the
+    // route's sections — the world runtime's signals (else they stayed at danger and no world
+    // train moved before the start).
+    std::function<void(const Simulation&)> warmUpStep;
+private:
     std::vector<TrainSim*> order_; // separateTrains() scratch
+    std::vector<std::pair<u32, u32>> onEdge_; // separateTrains(): (edge, index in order_) for the fouling points
+    std::vector<std::vector<u32>> foulingsOnA_; // per edge: the fouling points whose `a` it is (built once)
+    std::vector<u32> foulingsHere_;            // separateTrains(): those under a train this step
+    std::vector<char> meso_; // per traffic entry: moved kinematically this step (out of sight, not posed)
+    // updateSections() scratch: the trains once per update, the lines each can be on (row per train)
+    struct SectionTrain {
+        const TrainSim* t;
+        const std::vector<StationProgress>* progress;
+        bool player, forwardOnMain;
+        double front;
+        double mainLo, mainHi; // rail 0's line: where it may occupy or foul the main
+    };
+    std::vector<SectionTrain> sectionTrains_;
+    std::vector<std::vector<u32>> lineTrains_; // per line: indices into sectionTrains_ (this update)
+    std::vector<u32> lineStamp_;               // per line: the last train added (no repeats)
+    std::vector<const SectionTrain*> here_, approaching_;
+    // rail 0's line: the trains of here_ by 1 km of track position (their mainLo…mainHi), so a
+    // block looks only at the trains that reach it (blocks × trains before); unbounded ones apart
+    struct SectionGrid {
+        double origin = 0.0;
+        std::vector<std::vector<u32>> buckets; // indices into here_
+        std::vector<u32> everywhere;
+        std::vector<u32> seen; // per here_ entry: the block it was last looked at for
+    } grid_;
+    // per line and direction: worked out last with no train on it, at this dispatch version
+    std::vector<char> sectionsIdle_;
+    std::vector<u64> sectionsVersion_;
+    u64 dispatchVersion_ = 0; // dispatch() count
+    std::vector<int> heldNow_, heldBefore_; // heldStretches() this update and the last
+    bool heldSame_ = false;
     std::optional<int> lastRev_, lastPow_, lastBrk_; // handles last sent to the plugin
     int lastDoors_ = 0;
     std::optional<std::size_t> lastSection_; // plugin signal list sent for this section

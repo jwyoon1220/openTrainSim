@@ -34,6 +34,11 @@ private:
     std::string_view s_;
     std::size_t pos_ = 0;
     std::string error_;
+    // Children of the containers being read, above each container's base: a container's
+    // elements go into its vector at once, exactly sized (no growth reallocations moving whole
+    // nodes). The stacks themselves are reused by every container of the document.
+    std::vector<JSON> items_;
+    std::vector<std::pair<std::string, JSON>> members_;
 
     std::string fail(std::string_view msg) {
         int line = 1;
@@ -88,6 +93,17 @@ private:
     }
     bool string(std::string& o) {
         ++pos_; // opening quote
+        { // the common case: no escapes, one assignment
+            std::size_t e = pos_;
+            while (e < s_.size() && s_[e] != '"' && s_[e] != '\\') ++e;
+            if (e < s_.size() && s_[e] == '"') {
+                o.assign(s_.data() + pos_, e - pos_);
+                pos_ = e + 1;
+                return true;
+            }
+            o.assign(s_.data() + pos_, e - pos_);
+            pos_ = e;
+        }
         while (pos_ < s_.size()) {
             const char c = s_[pos_++];
             if (c == '"') return true;
@@ -128,36 +144,50 @@ private:
         if (c == '{') {
             v.type_ = JSON::Type::Object;
             ++pos_;
+            const std::size_t base = members_.size();
+            auto done = [&] {
+                v.members_.reserve(members_.size() - base);
+                for (std::size_t i = base; i < members_.size(); ++i) v.members_.push_back(std::move(members_[i]));
+                members_.resize(base);
+                return true;
+            };
             for (;;) {
                 skip();
-                if (pos_ < s_.size() && s_[pos_] == '}') return ++pos_, true;
+                if (pos_ < s_.size() && s_[pos_] == '}') return ++pos_, done();
                 if (pos_ >= s_.size() || s_[pos_] != '"') return fail("expected a \"key\" or }"), false;
                 std::string key;
                 if (!string(key)) return false;
                 skip();
                 if (pos_ >= s_.size() || s_[pos_] != ':') return fail("expected : after \"" + key + "\""), false;
                 ++pos_;
-                JSON item;
+                JSON item; // (a local: its own children go on the stacks meanwhile, which may move)
                 if (!value(item, depth + 1)) return false;
-                v.members_.emplace_back(std::move(key), std::move(item));
+                members_.emplace_back(std::move(key), std::move(item));
                 skip();
                 if (pos_ < s_.size() && s_[pos_] == ',') ++pos_;
-                else if (pos_ < s_.size() && s_[pos_] == '}') return ++pos_, true;
+                else if (pos_ < s_.size() && s_[pos_] == '}') return ++pos_, done();
                 else return fail("expected , or }"), false;
             }
         }
         if (c == '[') {
             v.type_ = JSON::Type::Array;
             ++pos_;
+            const std::size_t base = items_.size();
+            auto done = [&] {
+                v.items_.reserve(items_.size() - base);
+                for (std::size_t i = base; i < items_.size(); ++i) v.items_.push_back(std::move(items_[i]));
+                items_.resize(base);
+                return true;
+            };
             for (;;) {
                 skip();
-                if (pos_ < s_.size() && s_[pos_] == ']') return ++pos_, true;
+                if (pos_ < s_.size() && s_[pos_] == ']') return ++pos_, done();
                 JSON item;
                 if (!value(item, depth + 1)) return false;
-                v.items_.push_back(std::move(item));
+                items_.push_back(std::move(item));
                 skip();
                 if (pos_ < s_.size() && s_[pos_] == ',') ++pos_;
-                else if (pos_ < s_.size() && s_[pos_] == ']') return ++pos_, true;
+                else if (pos_ < s_.size() && s_[pos_] == ']') return ++pos_, done();
                 else return fail("expected , or ]"), false;
             }
         }

@@ -1,34 +1,74 @@
 #include "util/ThreadPool.hpp"
 
-#include <algorithm>
+#include "phx/abi/Scheduler.h"
+#include "phx/host/Host.hpp"
+
+#include <condition_variable>
+#include <cstdlib>
+#include <string_view>
+#include <mutex>
+#include <set>
+#include <utility>
 
 namespace ots {
 
-struct JobTicket::Task {
-    std::function<void()> fn;
-    std::size_t level = 0;
-    bool queued = true; // false once taken by a worker or cancelled
-};
-
 namespace {
-constexpr std::size_t kFirstPrefetchLevel = std::size_t(JobPriority::Ahead);
-constexpr std::size_t levelOf(JobPriority p) { return std::size_t(std::clamp<int>(std::int8_t(p), 0, int(kJobLevels) - 1)); }
+phx::kernel::Level levelOf(JobPriority p) { return phx::kernel::Level(std::clamp<int>(std::int8_t(p), 0, int(kJobLevels) - 1)); }
 } // namespace
 
+// Runtime mode: what this pool has on the kernel's scheduler (the kernel's queue is shared with
+// other modules: waitIdle, pending and cancelQueued only look at this pool's jobs).
+struct ThreadPool::Outstanding {
+    std::mutex mutex;
+    std::condition_variable idle;
+    std::set<JobTicket::Remote*> live;
+    std::size_t count = 0;
+    void done(JobTicket::Remote* r) {
+        std::lock_guard l(mutex);
+        live.erase(r);
+        if (--count == 0) idle.notify_all();
+    }
+};
+
+struct JobTicket::Remote {
+    const PhxSchedulerApi* api = nullptr;
+    PhxTask* task = nullptr;
+    std::function<void()> fn;
+    std::weak_ptr<ThreadPool::Outstanding> pool;
+    std::shared_ptr<Remote>* selfRef = nullptr; // what the kernel task holds (freed by the trampoline, or on a cancel)
+    std::atomic<bool> finished{false}; // ran or was cancelled (exactly one of them)
+    ~Remote() {
+        if (task) api->releaseTask(task);
+    }
+    static void PHX_CALL trampoline(void* self) {
+        // the task holds a reference to itself while queued (released here)
+        auto* r = static_cast<std::shared_ptr<Remote>*>(self);
+        std::shared_ptr<Remote> keep = std::move(*r);
+        delete r;
+        if (keep->finished.exchange(true)) return;
+        std::function<void()> f = std::move(keep->fn);
+        f();
+        f = nullptr;
+        if (auto p = keep->pool.lock()) p->done(keep.get());
+    }
+};
+
 ThreadPool::ThreadPool(unsigned threads) {
-    threads = std::max(1u, threads);
-    prefetchLimit_ = threads > 1 ? threads - 1 : 1; // keep one worker for visible work
-    for (unsigned i = 0; i < threads; ++i) workers_.emplace_back([this] { run(); });
+    const PhxKernelApi* k = phx::host::kernel();
+    const char* force = std::getenv("OTS_POOL"); // "local": a local scheduler even under the runtime (ablation)
+    if (k && k->scheduler && phxAbiAccepts(&k->scheduler->header, 1, sizeof(PhxSchedulerApi)) && !(force && std::string_view(force) == "local")) {
+        kernel_ = k->scheduler; // the runtime's workers: `threads` is the kernel's to decide
+        outstanding_ = std::make_shared<Outstanding>();
+    } else {
+        scheduler_ = std::make_unique<phx::kernel::Scheduler>(phx::kernel::Scheduler::Config{.workers = std::max(1u, threads)});
+    }
 }
 
 ThreadPool::~ThreadPool() {
-    {
-        std::lock_guard lock(mutex_);
-        stop_ = true;
+    if (kernel_) {
+        cancelQueued();
+        waitIdle(); // running jobs may still use what their submitters own
     }
-    cancelQueued();
-    cv_.notify_all();
-    workers_.clear(); // joins
 }
 
 JobTicket ThreadPool::submit(std::function<void()> job, JobPriority priority) {
@@ -36,113 +76,94 @@ JobTicket ThreadPool::submit(std::function<void()> job, JobPriority priority) {
         job();
         return {};
     }
-    auto task = std::make_shared<Task>(Task{.fn = std::move(job), .level = levelOf(priority)});
+    if (!kernel_) return JobTicket(scheduler_->submit(std::move(job), levelOf(priority)));
+    auto r = std::make_shared<JobTicket::Remote>();
+    r->api = kernel_, r->fn = std::move(job), r->pool = outstanding_;
     {
-        std::lock_guard lock(mutex_);
-        queues_[task->level].push_back(task);
-        ++queued_[task->level];
+        std::lock_guard l(outstanding_->mutex);
+        outstanding_->live.insert(r.get());
+        ++outstanding_->count;
     }
-    cv_.notify_one();
-    return JobTicket(std::move(task));
+    auto* self = new std::shared_ptr<JobTicket::Remote>(r);
+    r->selfRef = self;
+    if (kernel_->submit(JobTicket::Remote::trampoline, self, uint32_t(levelOf(priority)), &r->task) != PHX_OK) {
+        delete self;
+        outstanding_->done(r.get());
+        return {};
+    }
+    return JobTicket(std::move(r));
 }
 
 bool ThreadPool::raise(const JobTicket& ticket, JobPriority priority) {
-    if (!ticket) return false;
-    const auto& task = ticket.task_;
-    {
-        std::lock_guard lock(mutex_);
-        const std::size_t level = levelOf(priority);
-        if (!task->queued || level >= task->level) return false;
-        --queued_[task->level];
-        task->level = level;
-        ++queued_[level];
-        queues_[level].push_back(task);
-    }
-    cv_.notify_one(); // may now be runnable on the reserved worker
-    return true;
+    if (priority == JobPriority::Immediate) return false;
+    if (ticket.remote_) return ticket.remote_->task && kernel_->raise(ticket.remote_->task, uint32_t(levelOf(priority)));
+    return scheduler_ && scheduler_->raise(ticket.task_, levelOf(priority));
 }
 
 bool ThreadPool::cancel(const JobTicket& ticket) {
-    if (!ticket) return false;
-    std::function<void()> dropped; // destroyed outside the lock
-    {
-        std::lock_guard lock(mutex_);
-        const auto& task = ticket.task_;
-        if (!task->queued) return false;
-        task->queued = false;
-        --queued_[task->level];
-        dropped = std::move(task->fn);
-        if (running_ == 0 && std::ranges::all_of(queued_, [](std::size_t n) { return n == 0; })) idle_.notify_all();
+    if (ticket.remote_) {
+        JobTicket::Remote* r = ticket.remote_.get();
+        if (!r->task || !kernel_->cancel(r->task)) return false; // it started (or ended)
+        // the kernel will never run it: it is done, and its self reference is released here
+        r->finished = true;
+        if (auto p = r->pool.lock()) p->done(r);
+        std::function<void()> dropped = std::move(r->fn);
+        delete std::exchange(r->selfRef, nullptr);
+        return true;
     }
-    return true;
+    return scheduler_ && scheduler_->cancel(ticket.task_);
 }
 
 void ThreadPool::cancelQueued() {
-    std::array<std::deque<std::shared_ptr<Task>>, kJobLevels> dropped;
+    if (!kernel_) return scheduler_->cancelQueued();
+    std::vector<JobTicket::Remote*> live;
     {
-        std::lock_guard lock(mutex_);
-        for (auto& q : queues_)
-            for (auto& t : q) t->queued = false;
-        dropped = std::move(queues_);
-        queues_ = {};
-        queued_ = {};
-        if (running_ == 0) idle_.notify_all();
+        std::lock_guard l(outstanding_->mutex);
+        live.assign(outstanding_->live.begin(), outstanding_->live.end());
+    }
+    for (JobTicket::Remote* r : live) { // (each still holds its self reference while queued)
+        if (!r->task || !kernel_->cancel(r->task)) continue;
+        std::shared_ptr<JobTicket::Remote> hold = *r->selfRef; // keep it alive past the release below
+        r->finished = true;
+        outstanding_->done(r);
+        delete std::exchange(r->selfRef, nullptr);
     }
 }
 
 std::size_t ThreadPool::pending() const {
-    std::lock_guard lock(mutex_);
-    std::size_t n = running_;
-    for (std::size_t q : queued_) n += q;
-    return n;
+    if (!kernel_) return scheduler_->pending();
+    std::lock_guard l(outstanding_->mutex);
+    return outstanding_->count;
 }
 
 ThreadPool::Load ThreadPool::load() const {
-    std::lock_guard lock(mutex_);
-    return {queued_, running_, unsigned(workers_.size())};
+    if (!kernel_) {
+        const auto l = scheduler_->load();
+        return {l.queued, l.running, l.workers};
+    }
+    PhxSchedulerLoad k{};
+    k.header.size = sizeof k;
+    kernel_->load(&k);
+    Load l;
+    for (std::size_t i = 0; i < kJobLevels; ++i) l.queued[i] = std::size_t(k.queued[i]);
+    l.running = k.running, l.workers = k.workers;
+    return l;
 }
 
 void ThreadPool::waitIdle() {
-    std::unique_lock lock(mutex_);
-    idle_.wait(lock, [&] { return running_ == 0 && std::ranges::all_of(queued_, [](std::size_t n) { return n == 0; }); });
+    if (!kernel_) return scheduler_->waitIdle();
+    std::unique_lock l(outstanding_->mutex);
+    outstanding_->idle.wait(l, [&] { return outstanding_->count == 0; });
 }
 
-std::shared_ptr<ThreadPool::Task> ThreadPool::takeLocked() {
-    for (std::size_t level = 0; level < kJobLevels; ++level) {
-        auto& q = queues_[level];
-        while (!q.empty() && !(q.front()->queued && q.front()->level == level)) q.pop_front(); // cancelled / raised away
-        if (q.empty()) continue;
-        if (level >= kFirstPrefetchLevel && prefetchRunning_ >= prefetchLimit_) return nullptr; // reserved worker
-        auto task = std::move(q.front());
-        q.pop_front();
-        task->queued = false;
-        --queued_[level];
-        return task;
-    }
-    return nullptr;
+unsigned ThreadPool::size() const {
+    if (!kernel_) return scheduler_->workers();
+    return load().workers;
 }
 
-void ThreadPool::run() {
-    for (;;) {
-        std::shared_ptr<Task> task;
-        {
-            std::unique_lock lock(mutex_);
-            cv_.wait(lock, [&] { return stop_ || (task = takeLocked()); });
-            if (stop_ && !task) return;
-            ++running_;
-            if (task->level >= kFirstPrefetchLevel) ++prefetchRunning_;
-        }
-        std::function<void()> fn = std::move(task->fn);
-        fn();
-        fn = nullptr;
-        {
-            std::lock_guard lock(mutex_);
-            --running_;
-            if (task->level >= kFirstPrefetchLevel) --prefetchRunning_;
-            if (running_ == 0 && std::ranges::all_of(queued_, [](std::size_t n) { return n == 0; })) idle_.notify_all();
-        }
-        if (task->level >= kFirstPrefetchLevel) cv_.notify_one(); // a prefetch slot freed up
-    }
+void ThreadPool::beginFrame(std::uint64_t budgetNs) {
+    if (kernel_) kernel_->beginFrame(budgetNs);
+    else scheduler_->beginFrame(budgetNs);
 }
 
 } // namespace ots

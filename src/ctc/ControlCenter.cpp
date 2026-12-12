@@ -9,6 +9,7 @@
 #include "util/Platform.hpp"
 
 #include <algorithm>
+#include <unordered_map>
 #include <array>
 #include <cmath>
 #include <format>
@@ -373,8 +374,16 @@ struct ControlCenter::Impl {
         u32 edge;
         BoardItem item; // dim (not set), set, occupied, selected
         bool connecting;
+        std::vector<u32> switches; // the switches with this edge among their options (filled on first use)
     };
     std::vector<EdgeItem> edgeItems;
+    bool edgeSwitchesFilled = false;
+    // board drawing (update()): redrawn at 20 Hz (the lamps blink at 1 Hz), scratch kept between
+    double drawAge = 1e9;
+    std::vector<std::string> trafficNumbers;       // per Simulation::traffic entry: its number window's text
+    std::vector<char> edgeOccupied;                // per track edge
+    std::vector<std::vector<const TrainSim*>> lineTrains; // per signal line: the trains that can be on it
+    std::vector<char> lines;
     std::array<ObjectId, 3> signalLamp{kNoObject, kNoObject, kNoObject}; // red, yellow, green
     std::vector<glm::vec2> signalAt; // per section (board x, y), NaN = not drawn
     ObjectId numberFrame = kNoObject;
@@ -1203,9 +1212,6 @@ void ControlCenter::update(const Simulation& sim, double dt, const std::string& 
     Impl& d = *impl_;
     d.time += dt;
     const bool blink = std::fmod(d.time, 1.0) < 0.5;
-    d.draw.clear();
-    for (ObjectId id : d.bodies) d.draw.push_back({id, {}, kRoomBrightness});
-    for (ObjectId id : d.glowBodies) d.draw.push_back({id, {}, 1.0f});
 
     actions.insert(actions.end(), d.pending.begin(), d.pending.end());
     d.pending.clear();
@@ -1236,11 +1242,31 @@ void ControlCenter::update(const Simulation& sim, double dt, const std::string& 
     }
     actions = std::move(expanded);
 
-    // block sections
+    // the board: what the trains occupy, the lamps, the number windows (20 Hz is enough to look at)
+    if ((d.drawAge += dt) < 0.05) return;
+    d.drawAge = 0.0;
+    d.draw.clear();
+    for (ObjectId id : d.bodies) d.draw.push_back({id, {}, kRoomBrightness});
+    for (ObjectId id : d.glowBodies) d.draw.push_back({id, {}, 1.0f});
+
+    // block sections (the trains' lines once, not per section)
+    for (auto& l : d.lineTrains) l.clear();
+    sim.forEachTrain([&](const TrainSim& t, auto&&, bool) {
+        sim.linesOf(t, d.lines);
+        if (d.lineTrains.size() < d.lines.size()) d.lineTrains.resize(d.lines.size());
+        for (std::size_t l = 0; l < d.lines.size(); ++l)
+            if (d.lines[l]) d.lineTrains[l].push_back(&t);
+    });
     for (std::size_t i = 0; i < d.sectionItems.size() && i < sim.sections.size(); ++i) {
         BoardItem& it = d.sectionItems[i];
         bool occ = false;
-        sim.forEachTrain([&](const TrainSim& t, auto&&, bool) { occ = occ || sim.occupiesLine(t, sim.sections[i].line, sim.sections[i].trackPos, d.sectionEnd[i]); });
+        const std::size_t line = sim.sections[i].line;
+        if (line < d.lineTrains.size())
+            for (const TrainSim* t : d.lineTrains[line])
+                if (sim.occupiesLine(*t, line, sim.sections[i].trackPos, d.sectionEnd[i])) {
+                    occ = true;
+                    break;
+                }
         const SectionDispatch& o = i < sim.dispatchState.size() ? sim.dispatchState[i] : SectionDispatch{};
         int s = 0;
         if (o.order == DispatchOrder::Stop) s = blink || occ ? 4 : 0;
@@ -1263,14 +1289,25 @@ void ControlCenter::update(const Simulation& sim, double dt, const std::string& 
     }
     // other tracks
     const TrackNetwork& net = d.route.network;
+    if (!d.edgeSwitchesFilled) { // (once: every edge against every switch was most of a frame on a big network)
+        std::unordered_map<u32, std::vector<u32>> byEdge;
+        for (u32 k = 0; k < net.switches.size(); ++k)
+            for (const auto option : net.switches[k].options) byEdge[u32(option)].push_back(k);
+        for (Impl::EdgeItem& e : d.edgeItems)
+            if (const auto it = byEdge.find(e.edge); it != byEdge.end()) e.switches = it->second;
+        d.edgeSwitchesFilled = true;
+    }
+    // the edges under the trains (each train's chain once, not every train for every edge)
+    d.edgeOccupied.assign(net.edges.size(), 0);
+    sim.forEachTrain([&](const TrainSim& t, auto&&, bool) {
+        for (const u32 e : t.trackChain())
+            if (e < net.edges.size() && !d.edgeOccupied[e] && t.occupiesEdge(e, net.edges[e].s0, net.edges[e].s1)) d.edgeOccupied[e] = 1;
+    });
     for (Impl::EdgeItem& e : d.edgeItems) {
-        const TrackEdge& ed = net.edges[e.edge];
-        bool occ = false;
-        sim.forEachTrain([&](const TrainSim& t, auto&&, bool) { occ = occ || t.occupiesEdge(e.edge, ed.s0, ed.s1); });
+        const bool occ = d.edgeOccupied[e.edge] != 0;
         bool set = true, selected = false;
-        for (std::size_t k = 0; k < net.switches.size(); ++k) {
+        for (const u32 k : e.switches) {
             const TrackSwitch& s = net.switches[k];
-            if (std::ranges::find(s.options, e.edge) == s.options.end()) continue;
             const u8 pos = k < sim.switchPositions.size() ? sim.switchPositions[k] : s.initial;
             set = set && pos < s.options.size() && s.options[pos] == e.edge;
             selected = selected || d.sw == k;
@@ -1281,12 +1318,6 @@ void ControlCenter::update(const Simulation& sim, double dt, const std::string& 
     }
 
     // train number windows
-    auto digitsOf = [](std::string_view s) {
-        std::string n;
-        for (char c : s)
-            if (c >= '0' && c <= '9') n += c;
-        return n;
-    };
     auto drawNumber = [&](const SevenSeg& seg, std::string_view text, glm::vec2 centre, f32 z, f32 pitch, bool offDigits) {
         const auto lay = seg.layout();
         const int n = int(text.size());
@@ -1313,24 +1344,32 @@ void ControlCenter::update(const Simulation& sim, double dt, const std::string& 
             }
         }
     };
-    int index = 0;
-    sim.forEachTrain([&](const TrainSim& t, auto&&, bool) {
-        std::string number;
-        if (&t == sim.train.get()) number = playerNumber;
-        for (const PlayerTrain& p : sim.players)
-            if (p.train.get() == &t) number = digitsOf(p.name).empty() ? std::to_string(p.id) : digitsOf(p.name);
-        for (std::size_t k = 0; k < sim.traffic.size(); ++k)
-            if (&sim.traffic[k].train() == &t) number = digitsOf(sim.traffic[k].name()).empty() ? std::to_string(901 + k) : digitsOf(sim.traffic[k].name());
-        if (number.empty()) number = std::to_string(1 + index);
-        if (number.size() > 4) number = number.substr(number.size() - 4);
-        while (number.size() < 4) number.insert(number.begin(), ' ');
-        ++index;
+    // a train's number window: the digits of its name (its last four), else `fallback`
+    auto window = [](std::string_view name, std::string fallback, bool digitsOnly = true) {
+        std::string n;
+        for (char c : name)
+            if (!digitsOnly || (c >= '0' && c <= '9')) n += c;
+        if (n.empty()) n = std::move(fallback);
+        if (n.size() > 4) n = n.substr(n.size() - 4);
+        while (n.size() < 4) n.insert(n.begin(), ' ');
+        return n;
+    };
+    auto drawTrain = [&](const TrainSim& t, std::string_view number) {
         const glm::vec2 at = d.boardPoint(t.routePosition(t.front)) + glm::vec2(-0.1f, 0.2f);
         RigidPose frame;
         frame.position = glm::dvec3(at.x, at.y, kBoardZ - 0.014);
         d.draw.push_back({d.numberFrame, frame, 1.0f});
         drawNumber(d.trainDigits, number, at, f32(kBoardZ - 0.016), 0.075f, true);
-    });
+    };
+    if (sim.playerOnTrack()) drawTrain(*sim.train, window(playerNumber, "1", false));
+    for (const PlayerTrain& p : sim.players)
+        if (p.present) drawTrain(*p.train, window(p.name, std::to_string(p.id)));
+    if (d.trafficNumbers.size() != sim.traffic.size()) { // (the names do not change: made once)
+        d.trafficNumbers.resize(sim.traffic.size());
+        for (std::size_t k = 0; k < sim.traffic.size(); ++k) d.trafficNumbers[k] = window(sim.traffic[k].name(), std::to_string(901 + k));
+    }
+    for (std::size_t k = 0; k < sim.traffic.size(); ++k)
+        if (sim.traffic[k].active()) drawTrain(sim.traffic[k].train(), d.trafficNumbers[k]);
     // clock
     {
         const int t = int(std::floor(sim.time)) % 86400;

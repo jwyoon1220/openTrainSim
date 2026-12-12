@@ -1,4 +1,5 @@
 #include "sim/Traffic.hpp"
+#include <map>
 
 #include "phx/core/Log.hpp"
 #include "sim/World.hpp"
@@ -42,7 +43,32 @@ double signalSpeed(const Route& route, int aspect) {
 
 TrafficTrain::TrafficTrain(const TrainDef& def, const Route& route, TrafficOptions options)
     : options_(std::move(options)), route_(route), train_(std::make_unique<TrainSim>(def, route)), progress_(route.stations.size()),
-      dir_(options_.direction < 0 ? -1 : 1) {}
+      dir_(options_.direction < 0 ? -1 : 1) {
+    // (the world runtime's railway has no route stations: its driver keeps the timetable)
+    if (options_.timetable.empty() || route.stations.empty()) return;
+    // the timetable's stations on the running line (rail 0's stations: by name, address or shown name)
+    timed_.resize(route.stations.size());
+    for (const TimedStop& ts : options_.timetable) {
+        std::optional<std::size_t> found;
+        for (std::size_t i = 0; i < route.stations.size() && !found; ++i) {
+            const Station& st = route.stations[i];
+            if (st.line == 0 && (st.name == ts.station || st.address == ts.station || st.shownName() == ts.station)) found = i;
+        }
+        if (!found) {
+            phx::log::warn("Traffic {}: no station '{}' on the line (runs through)", options_.name, ts.station);
+            continue;
+        }
+        timed_[*found] = ts;
+        // in travel order: the first and last stop
+        if (!startStation_ || (dir_ > 0 ? *found < *startStation_ : *found > *startStation_)) startStation_ = found;
+        if (!lastStop_ || (dir_ > 0 ? *found > *lastStop_ : *found < *lastStop_)) lastStop_ = found;
+    }
+}
+
+bool TrafficTrain::stopsAt(std::size_t station) const {
+    if (!timed_.empty()) return timed_[station].has_value();
+    return options_.stops && route_.stations[station].stopsHere();
+}
 
 double TrafficTrain::stopPosition(std::size_t station) const {
     // where the leading end stops: running up, the station's stop point; running down, the
@@ -51,9 +77,54 @@ double TrafficTrain::stopPosition(std::size_t station) const {
     return dir_ > 0 ? up : up - train_->length();
 }
 
+// How long before the start a timetabled train may have left and still be there (it is run
+// forward from its departure to now: the game's start waits for it).
+constexpr double kTimetableWarmUp = 90.0 * 60.0;
+
 double TrafficTrain::schedule(double clock, std::optional<std::size_t> playerStation) {
+    if (!timed_.empty()) { // a timetabled train: from its first stop at its departure
+        if (!startStation_ || !lastStop_) {
+            state_ = State::Done;
+            return clock;
+        }
+        // a down train needs one down line from its first stop to its last (the line it runs: a
+        // native route's down track; a compiled world's drive splits its down line where tracks
+        // interleave in the big stations — world mode runs those, docs/traffic.md "운행시간표")
+        if (dir_ < 0) {
+            const double hi = stopPosition(*startStation_) + train_->length(), lo = stopPosition(*lastStop_) - 50.0;
+            const bool covered = std::ranges::any_of(route_.signalLines, [&](const SignalLine& l) { return l.dir < 0 && l.s0 <= lo && hi <= l.s1; });
+            if (!covered) {
+                phx::log::warn("Traffic {}: no down line runs from {} to {} (left out; world mode runs it)", options_.name, route_.stations[*startStation_].shownName(),
+                               route_.stations[*lastStop_].shownName());
+                state_ = State::Done;
+                return clock;
+            }
+        }
+        const TimedStop& first = *timed_[*startStation_];
+        const TimedStop& last = *timed_[*lastStop_];
+        const double leaves = first.departure.value_or(first.arrival.value_or(clock));
+        const double ends = last.arrival.value_or(last.departure.value_or(leaves));
+        timeOffset_ = 0.0;
+        // its run ended before the game starts, or it left longer ago than the warm-up runs (a
+        // timetable is many trains: running them all for hours took minutes): not on the railway now
+        if (ends < clock - 60.0 || leaves < clock - kTimetableWarmUp) {
+            state_ = State::Done;
+            return clock;
+        }
+        spawnTime_ = leaves - std::max(options_.dwell.value_or(60.0), 30.0);
+        return spawnTime_;
+    }
+    if (!options_.timetable.empty()) { // a world train's timetable: not there at all once its run ended
+        const TimedStop& last = options_.timetable.back();
+        const auto leaves = options_.timetable.front().departure;
+        if (const auto ends = last.arrival ? last.arrival : last.departure; (ends && *ends < clock - 60.0) || (leaves && *leaves < clock - kTimetableWarmUp)) {
+            state_ = State::Done;
+            return clock;
+        }
+    }
     startStation_ = options_.station && *options_.station < route_.stations.size() ? options_.station : playerStation;
     if (dir_ < 0 && !options_.station && !route_.stations.empty()) startStation_ = route_.stations.size() - 1; // down trains start at the far end
+    if (options_.startAt) startStation_.reset(); // (a flying start: at a track position, not a station)
     const Station* st = startStation_ ? &route_.stations[*startStation_] : nullptr;
     const double dwell = options_.dwell.value_or(st ? st->stopDuration : 30.0);
     if (options_.departure) {
@@ -71,6 +142,7 @@ double TrafficTrain::spawnFront() const {
     // the high end (front) where it appears: up trains with their front at the stop, down trains
     // with their leading (low) end at theirs; without a station at the route's start or end
     const double len = train_->length();
+    if (options_.startAt) return dir_ > 0 ? *options_.startAt : *options_.startAt + len;
     if (!startStation_) return dir_ > 0 ? len + 1.0 : route_.endPosition() - 61.0;
     return dir_ > 0 ? std::max(len + 1.0, stopPosition(*startStation_)) : std::min(route_.endPosition() - 61.0, stopPosition(*startStation_) + len);
 }
@@ -107,6 +179,11 @@ void TrafficTrain::spawn(double clock) {
     hold();
     state_ = State::Running;
     section_.reset();
+    if (options_.startAt && options_.startSpeed > 0.0) { // a flying start: running already
+        train_->speed = options_.startSpeed * dir_;
+        train_->powerNotch = 0, train_->brakeNotch = 0;
+        target_ = options_.startSpeed;
+    }
     if (!startStation_) return;
     const std::size_t start = *startStation_;
     for (std::size_t i = 0; i < route_.stations.size(); ++i)
@@ -116,6 +193,7 @@ void TrafficTrain::spawn(double clock) {
     const Station& s = route_.stations[start];
     double departAt = options_.departure.value_or(clock + options_.dwell.value_or(s.stopDuration));
     if (s.departure && !options_.departure && dir_ > 0) departAt = std::max(departAt, *s.departure - timeOffset_);
+    if (!timed_.empty() && timed_[start]) departAt = timed_[start]->departure.value_or(clock + options_.dwell.value_or(30.0));
     stop_ = Stop{start, departAt};
 }
 
@@ -132,7 +210,13 @@ void TrafficTrain::hold() {
     train_->brakeNotch = train_->maxBrake();
 }
 
-double TrafficTrain::departureAt(const Station& s, double arrival) const {
+double TrafficTrain::departureAt(std::size_t station, double arrival) const {
+    const Station& s = route_.stations[station];
+    if (!timed_.empty() && timed_[station]) { // not before the timetable's departure (late: the shortest stop)
+        const TimedStop& t = *timed_[station];
+        const double earliest = arrival + options_.dwell.value_or(std::min(s.stopDuration, 30.0));
+        return t.departure ? std::max(earliest, *t.departure) : earliest;
+    }
     const double earliest = arrival + options_.dwell.value_or(s.stopDuration);
     // the station times are the up timetable's: a down train keeps its stops only
     return s.departure && dir_ > 0 ? std::max(earliest, *s.departure - timeOffset_) : earliest;
@@ -153,7 +237,7 @@ void TrafficTrain::serveStop(const Simulation& sim) {
     const Station& s = route_.stations[stop_->station];
     StationProgress& p = progress_[stop_->station];
     constexpr double kDoorTime = 5.0; // doors close this long before departure
-    if (!p.doorsOpened && sim.time < stop_->departAt - kDoorTime) {
+    if (!p.doorsOpened && options_.doors && sim.time < stop_->departAt - kDoorTime) {
         train_->leftDoorsTarget = s.doors <= 0;
         train_->rightDoorsTarget = s.doors >= 0;
         p.doorsOpened = true;
@@ -161,7 +245,8 @@ void TrafficTrain::serveStop(const Simulation& sim) {
     if (sim.time >= stop_->departAt - kDoorTime) train_->leftDoorsTarget = train_->rightDoorsTarget = false;
     if (sim.time < stop_->departAt || !train_->doorsClosed()) return;
     if (sim.lineOf(*train_) != line_ && !sim.mayLeaveSiding(*train_)) return; // on a side track: the main line must be clear first
-    if (dir_ > 0 ? s.terminal || stop_->station + 1 == route_.stations.size() : stop_->station == 0) {
+    const bool terminal = !timed_.empty() ? stop_->station == lastStop_ : (dir_ > 0 ? s.terminal || stop_->station + 1 == route_.stations.size() : stop_->station == 0);
+    if (terminal) {
         state_ = State::Done; // leaves the route at its terminal
         return;
     }
@@ -178,7 +263,7 @@ std::optional<std::size_t> TrafficTrain::nextStop(const Simulation&) {
         const Station& s = route_.stations[i];
         const StopPoint* sp = s.stopFor(int(train_->cars.size()));
         const double d = (stopPosition(i) - train_->lead()) * dir_, forward = sp ? sp->forward : 5.0;
-        const bool stopsHere = options_.stops && s.stopsHere();
+        const bool stopsHere = stopsAt(i);
         if (!stopsHere) {
             // runs through: a station's departure hold (its starting signal kept at danger until
             // the train coming may leave) is not for this train
@@ -205,7 +290,7 @@ bool TrafficTrain::tryArrive(const Simulation& sim, std::size_t station) {
     p.arrived = true;
     p.arrivalTime = sim.time;
     p.stopError = -d;
-    stop_ = Stop{station, departureAt(s, sim.time)};
+    stop_ = Stop{station, departureAt(station, sim.time)};
     hold();
     return true;
 }
@@ -245,6 +330,12 @@ void TrafficTrain::drive(const Simulation& sim) {
         return;
     }
     const auto next = nextStop(sim);
+    if (next) {
+        const double dist = ahead(stopPosition(*next));
+        approach = Approach{route_.stations[*next].name, dist, dist < 1500.0 ? tr.trackPose(stopPosition(*next)).position : glm::dvec3(0.0)};
+    } else {
+        approach.reset();
+    }
     if (next && tryArrive(sim, *next)) return;
     const double exitAt = line_ ? (d > 0 ? route_.signalLines[line_].s1 - 60.0 : route_.signalLines[line_].s0 + 60.0) // where it leaves the route
                                 : (d > 0 ? route_.endPosition() - 60.0 : 60.0);
@@ -291,7 +382,10 @@ void TrafficTrain::drive(const Simulation& sim) {
         if (&other == &tr) return;
         const auto [lo, hi] = other.routeExtent(); // rail 0's track positions (the player may have come round another line)
         const double gap = d > 0 ? lo - lead : lead - hi; // from our leading end to its near end
-        if (gap < -tr.length() || gap > horizon) return;  // behind us, or too far to matter
+        const double far = d > 0 ? hi - lead : lead - lo; // … to its far end
+        // behind us (all of it short of our leading end: one standing beside us on a side track,
+        // its rear still over the turnout, held a train at 전의 for good), or too far to matter
+        if (far <= 0.0 || gap < -tr.length() || gap > horizon) return;
         // one on another track (a train waiting on a side track, the main beside it) is no obstacle
         if (sim.occupiesLine(other, line, std::min(lo, hi), std::max(lo, hi))) target = std::min(target, curve(0.0, gap - 30.0));
     });
@@ -372,6 +466,7 @@ Expected<TrafficEntry> parseEntry(const std::filesystem::path& file, const JSON&
         o.departure = parseClock(j["departure"].string());
         if (!o.departure) return Unexpected(std::format("bad departure time '{}'", j["departure"].string()));
     }
+    if (j["at"].isNumber()) o.startAt = j.num("at", 0.0), o.startSpeed = std::max(0.0, j.num("speed", 0.0)) / 3.6;
     if (!o.departure && o.interval == 0.0) return Unexpected("needs \"interval\" (s) or \"departure\" (HH:MM:SS)");
     if (j["station"].isNumber() && j["station"].number() >= 0) o.station = std::size_t(j["station"].number());
     if (j.has("maxSpeed")) o.maxSpeed = j.num("maxSpeed", 0.0) / 3.6;
@@ -392,6 +487,236 @@ std::filesystem::path findTrafficFile(const std::filesystem::path& routeFile) {
     return resolvePath(routeFile.parent_path(), base + ".traffic.json");
 }
 
+namespace {
+
+// A vehicle type of the timetable: its train folder (the first of the candidates that exists;
+// none: the player's train), top speed and least stop.
+struct Vehicle {
+    std::filesystem::path folder;
+    double maxSpeed = std::numeric_limits<double>::infinity(); // m/s
+    std::optional<double> dwell;
+    bool doors = true;
+};
+
+Expected<Vehicle> parseVehicle(const std::filesystem::path& file, const JSON& j) {
+    Vehicle v;
+    std::vector<std::string> candidates;
+    if (j["train"].isString()) candidates.push_back(j["train"].string());
+    for (const JSON& c : j["train"].items())
+        if (c.isString()) candidates.push_back(c.string());
+    for (const std::string& c : candidates)
+        if (const auto p = resolvePath(file.parent_path(), c); !p.empty()) {
+            v.folder = p;
+            break;
+        }
+    if (!candidates.empty() && v.folder.empty()) return Unexpected("none of its train folders is there: " + candidates.front());
+    if (j.has("maxSpeed")) v.maxSpeed = j.num("maxSpeed", 0.0) / 3.6;
+    if (j["dwell"].isNumber()) v.dwell = j["dwell"].number();
+    v.doors = j.flag("doors", true);
+    return v;
+}
+
+Expected<std::optional<double>> clockOrNull(const JSON& j, std::string_view what) {
+    if (j.isNull() || (j.isString() && j.string().empty())) return std::optional<double>{};
+    if (!j.isString()) return Unexpected(std::format("{}: a time \"HH:MM[:SS]\" or null", what));
+    const auto t = parseClock(j.string());
+    if (!t) return Unexpected(std::format("{}: bad time '{}'", what, j.string()));
+    return std::optional<double>(*t);
+}
+
+// A kind of service (운행 종류, "types"): its name ("1호선 인천급행"), vehicle and stopping pattern,
+// written for one direction (`direction`, default up); the times at its stops are minutes after
+// leaving the first (none: it keeps only its stops, no times between).
+struct ServiceType {
+    std::string vehicle, approach;
+    int direction = 1;
+    struct Stop {
+        std::string station;
+        std::optional<double> arrival, departure; // seconds after leaving the first stop
+    };
+    std::vector<Stop> stops;
+    std::optional<double> maxSpeed, dwell;
+};
+
+// "+H:MM" / "H:MM" or a number (minutes) → seconds; null / absent → none
+Expected<std::optional<double>> offsetOrNull(const JSON& j, std::string_view what) {
+    if (j.isNull()) return std::optional<double>{};
+    if (j.isNumber()) return std::optional<double>(j.number() * 60.0);
+    if (j.isString()) {
+        std::string t = j.string();
+        if (t.starts_with('+')) t.erase(0, 1);
+        if (const auto c = parseClock(t)) return std::optional<double>(*c);
+    }
+    return Unexpected(std::format("{}: minutes after leaving the first stop (a number, or \"+H:MM\")", what));
+}
+
+Expected<ServiceType> parseType(const JSON& j, const std::map<std::string, Vehicle>& vehicles) {
+    ServiceType t;
+    t.vehicle = j.str("vehicle");
+    t.approach = j.str("approach");
+    if (!t.vehicle.empty() && !vehicles.contains(t.vehicle)) return Unexpected(std::format("no vehicle '{}' in \"vehicles\"", t.vehicle));
+    t.direction = j.str("direction", "up") == "down" ? -1 : 1;
+    if (j.has("maxSpeed")) t.maxSpeed = j.num("maxSpeed", 0.0) / 3.6;
+    if (j["dwell"].isNumber()) t.dwell = j["dwell"].number();
+    // stops: "역", ["역", 분] (its arrival; the first stop leaves at 0), ["역", 도착, 출발]
+    const JSON& pattern = j["stops"];
+    for (std::size_t k = 0; k < pattern.size(); ++k) {
+        const JSON& x = pattern[k];
+        const std::string where = std::format("stops[{}]", k);
+        ServiceType::Stop st;
+        if (x.isString()) {
+            st.station = x.string();
+        } else if (x.isArray() && x.size() >= 1 && x[0].isString()) {
+            st.station = x[0].string();
+            if (x.size() >= 2) {
+                auto a = offsetOrNull(x[1], where);
+                if (!a) return Unexpected(a.error());
+                st.arrival = *a;
+            }
+            if (x.size() >= 3) {
+                auto d = offsetOrNull(x[2], where);
+                if (!d) return Unexpected(d.error());
+                st.departure = *d;
+            }
+        }
+        if (st.station.empty()) return Unexpected(where + ": a station name");
+        t.stops.push_back(std::move(st));
+    }
+    if (t.stops.size() < 2) return Unexpected("\"stops\": at least two stations");
+    t.stops.front().departure = 0.0, t.stops.front().arrival.reset();
+    return t;
+}
+
+// One service (운행시간표 한 줄): a run of one vehicle type through timed stops, perhaps repeated —
+// its own stops, or a type's ("type") from its departure time.
+// The platform announcements: their folder (this file's) and the announcement per key
+// ("광운대행", "청량리행 급행").
+struct Announcements {
+    std::map<std::string, std::filesystem::path> approach;
+};
+
+Expected<std::vector<TrafficEntry>> parseService(const std::filesystem::path& file, const JSON& j, const std::map<std::string, Vehicle>& vehicles,
+                                                 const std::map<std::string, ServiceType>& types, const Announcements& ann) {
+    TrafficEntry base;
+    TrafficOptions& o = base.options;
+    const ServiceType* type = nullptr;
+    if (const std::string tn = j.str("type"); !tn.empty()) {
+        const auto it = types.find(tn);
+        if (it == types.end()) return Unexpected(std::format("no type '{}' in \"types\"", tn));
+        type = &it->second;
+    }
+    const std::string vehicle = j.str("vehicle", type ? type->vehicle : std::string());
+    if (!vehicle.empty()) {
+        const auto it = vehicles.find(vehicle);
+        if (it == vehicles.end()) return Unexpected(std::format("no vehicle '{}' in \"vehicles\"", vehicle));
+        base.trainFolder = it->second.folder, o.maxSpeed = it->second.maxSpeed, o.dwell = it->second.dwell, o.doors = it->second.doors;
+    }
+    if (type && type->maxSpeed) o.maxSpeed = *type->maxSpeed;
+    if (type && type->dwell) o.dwell = type->dwell;
+    if (j.has("maxSpeed")) o.maxSpeed = j.num("maxSpeed", 0.0) / 3.6;
+    if (j["dwell"].isNumber()) o.dwell = j["dwell"].number();
+    o.direction = j.str("direction", type && type->direction < 0 ? "down" : "up") == "down" ? -1 : 1;
+    if (j.has("doors")) o.doors = j.flag("doors", true);
+    if (type) { // the type's stops from this service's departure: the other way, in reverse
+        auto dep = clockOrNull(j["departure"], "departure");
+        if (!dep) return Unexpected(dep.error());
+        if (!*dep) return Unexpected("\"departure\": the time it leaves the first stop (HH:MM)");
+        std::vector<ServiceType::Stop> st = type->stops;
+        if (o.direction != type->direction) {
+            std::ranges::reverse(st);
+            // times the other way: a stop's arrival is the run's end less its departure the first way
+            const auto& lastUp = type->stops.back();
+            const std::optional<double> total = lastUp.arrival ? lastUp.arrival : lastUp.departure;
+            for (ServiceType::Stop& x : st) {
+                const auto a = x.arrival, d = x.departure;
+                x.arrival = total && d ? std::optional(*total - *d) : std::nullopt;
+                x.departure = total && a ? std::optional(*total - *a) : std::nullopt;
+            }
+            st.front().departure = 0.0, st.front().arrival.reset();
+        }
+        for (const ServiceType::Stop& x : st) {
+            TimedStop t;
+            t.station = x.station;
+            if (x.arrival) t.arrival = **dep + *x.arrival;
+            if (x.departure) t.departure = **dep + *x.departure;
+            o.timetable.push_back(std::move(t));
+        }
+    }
+    for (const JSON& x : j["sidings"].items())
+        if (x.isString()) o.sidings.push_back(x.string());
+    // stops: "역", ["역", 시각] (the first: its departure, else its arrival), ["역", 도착, 출발], or
+    // { "station", "arr", "dep" } (a type's service: the type's, above)
+    const JSON& stops = type ? JSON() : j["stops"];
+    for (std::size_t k = 0; k < stops.size(); ++k) {
+        const JSON& x = stops[k];
+        const std::string where = std::format("stops[{}]", k);
+        TimedStop t;
+        if (x.isString()) {
+            t.station = x.string();
+        } else if (x.isArray() && x.size() >= 1 && x[0].isString()) {
+            t.station = x[0].string();
+            if (x.size() == 2) {
+                auto c = clockOrNull(x[1], where);
+                if (!c) return Unexpected(c.error());
+                (k == 0 ? t.departure : t.arrival) = *c;
+            } else if (x.size() >= 3) {
+                auto a = clockOrNull(x[1], where), d = clockOrNull(x[2], where);
+                if (!a) return Unexpected(a.error());
+                if (!d) return Unexpected(d.error());
+                t.arrival = *a, t.departure = *d;
+            }
+        } else if (x.isObject()) {
+            t.station = x.str("station");
+            auto a = clockOrNull(x["arr"], where), d = clockOrNull(x["dep"], where);
+            if (!a) return Unexpected(a.error());
+            if (!d) return Unexpected(d.error());
+            t.arrival = *a, t.departure = *d;
+        }
+        if (t.station.empty()) return Unexpected(where + ": a station name");
+        o.timetable.push_back(std::move(t));
+    }
+    if (o.timetable.size() < 2) return Unexpected("\"stops\": at least two stations");
+    if (!o.timetable.front().departure) return Unexpected("the first stop needs its departure time");
+    // its announcement by key (the service's, else its type's)
+    if (const std::string key = j.str("approach", type ? type->approach : std::string()); !key.empty()) {
+        const auto it = ann.approach.find(key);
+        if (it == ann.approach.end()) return Unexpected(std::format("no approach announcement '{}' in \"announcements\"", key));
+        o.approachSound = it->second;
+    }
+    // the train number: digits counted on per repeat (numberStep, default 2: one way's numbers are all odd or all even)
+    const std::string number = j.str("number");
+    const std::string label = j.str("name", type ? j.str("type") : vehicle.empty() ? std::string("열차") : vehicle);
+    // repeat: { "every": "00:30", "until": "22:00" } or { "every": ..., "count": n }
+    int count = 1;
+    double every = 0.0;
+    if (const JSON& r = j["repeat"]; r.isObject()) {
+        const auto e = parseClock(r.str("every"));
+        if (!e || *e <= 0.0) return Unexpected("repeat.every: an interval \"HH:MM\"");
+        every = *e;
+        if (r["count"].isNumber()) count = std::max(1, int(r["count"].number()));
+        else if (const auto u = parseClock(r.str("until"))) count = 1 + int(std::floor((*u - *o.timetable.front().departure) / every + 1e-6));
+        else return Unexpected("repeat: \"until\" (HH:MM) or \"count\"");
+    }
+    const int step = j["repeat"].isObject() ? int(j["repeat"].num("numberStep", 2.0)) : 0;
+    std::vector<TrafficEntry> out;
+    for (int n = 0; n < count; ++n) {
+        TrafficEntry e = base;
+        for (TimedStop& t : e.options.timetable) {
+            if (t.arrival) *t.arrival += n * every;
+            if (t.departure) *t.departure += n * every;
+        }
+        std::string num = number;
+        if (!number.empty() && n > 0)
+            if (long v = 0; std::from_chars(number.data(), number.data() + number.size(), v).ec == std::errc()) num = std::to_string(v + long(n) * step);
+        e.options.name = num.empty() ? std::format("{} {}", label, n + 1) : std::format("{} {}", label, num);
+        e.options.departure = e.options.timetable.front().departure;
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
+} // namespace
+
 Expected<TrafficConfig> loadTrafficConfig(const std::filesystem::path& file) {
     const auto root = JSON::parseFile(file);
     if (!root) return Unexpected(root.error());
@@ -402,6 +727,40 @@ Expected<TrafficConfig> loadTrafficConfig(const std::filesystem::path& file) {
         auto e = parseEntry(file, list[i], i);
         if (!e) return Unexpected(std::format("trains[{}]: {}", i, e.error()));
         out.trains.push_back(std::move(*e));
+    }
+    // the timetable: vehicle types, then the services that run them
+    std::map<std::string, Vehicle> vehicles;
+    for (const auto& [name, v] : (*root)["vehicles"].members()) {
+        auto parsed = parseVehicle(file, v);
+        if (!parsed) return Unexpected(std::format("vehicles.{}: {}", name, parsed.error()));
+        vehicles[name] = std::move(*parsed);
+    }
+    std::map<std::string, ServiceType> types; // kinds of service: name, vehicle, stopping pattern
+    for (const auto& [name, t] : (*root)["types"].members()) {
+        auto parsed = parseType(t, vehicles);
+        if (!parsed) return Unexpected(std::format("types.{}: {}", name, parsed.error()));
+        types[name] = std::move(*parsed);
+    }
+    // the platform announcements (sound files beside each other; missing ones: no sound, logged)
+    Announcements ann;
+    if (const JSON& a = (*root)["announcements"]; a.isObject()) {
+        const std::filesystem::path folder = resolvePath(file.parent_path(), a.str("folder", "."));
+        auto sound = [&](const std::string& name) -> std::filesystem::path {
+            if (name.empty()) return {};
+            if (folder.empty()) return {};
+            const auto p = resolvePath(folder, name);
+            if (p.empty()) phx::log::warn("{}: announcement '{}' not found in {}", pathString(file), name, pathString(folder));
+            return p;
+        };
+        if (folder.empty()) phx::log::warn("{}: announcements folder '{}' not found (no announcements)", pathString(file), a.str("folder"));
+        for (const auto& [key, v] : a["approach"].members())
+            if (v.isString()) ann.approach[key] = sound(v.string());
+    }
+    const JSON& services = (*root)["services"];
+    for (std::size_t i = 0; i < services.size(); ++i) {
+        auto runs = parseService(file, services[i], vehicles, types, ann);
+        if (!runs) return Unexpected(std::format("services[{}]: {}", i, runs.error()));
+        for (TrafficEntry& e : *runs) out.trains.push_back(std::move(e));
     }
     return out;
 }

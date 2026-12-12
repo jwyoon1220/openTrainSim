@@ -1,4 +1,5 @@
 #include "net/Protocol.hpp"
+#include "util/Text.hpp"
 
 #include <bit>
 #include <cmath>
@@ -227,6 +228,30 @@ struct WireState {
 #pragma pack(pop)
 } // namespace
 
+bool appendToBatch(Bytes& batch, std::span<const u8> state, std::size_t limit) {
+    if (batch.empty()) batch = {u8(DatagramKind::TrainStates), 0};
+    if (batch[1] == 255 || batch.size() + 2 + state.size() > limit || state.size() > 0xFFFF) return false;
+    const u16 n = u16(state.size());
+    batch.push_back(u8(n & 0xFF)), batch.push_back(u8(n >> 8));
+    batch.insert(batch.end(), state.begin(), state.end());
+    ++batch[1];
+    return true;
+}
+
+bool forEachInBatch(std::span<const u8> d, const std::function<void(std::span<const u8>)>& f) {
+    if (d.size() < 2 || d[0] != u8(DatagramKind::TrainStates)) return false;
+    std::size_t at = 2;
+    for (u8 i = 0; i < d[1]; ++i) {
+        if (at + 2 > d.size()) return false;
+        const std::size_t n = std::size_t(d[at]) | std::size_t(d[at + 1]) << 8;
+        at += 2;
+        if (at + n > d.size()) return false;
+        f(d.subspan(at, n));
+        at += n;
+    }
+    return true;
+}
+
 Bytes encodeTrainState(u32 player, const RemoteTrainState& s) {
     WireState w{u8(DatagramKind::TrainState), player, s.tick, s.front, f32(s.speed), f32(s.acceleration), i8(std::clamp(s.reverser, -1, 1)),
                 u8(std::clamp(s.power, 0, 255)), u8(std::clamp(s.brake, 0, 255)), u8(std::lround(std::clamp(s.leftDoors, 0.0, 1.0) * 255)),
@@ -310,9 +335,9 @@ bool plausible(const RemoteTrainState& prev, const RemoteTrainState& next, const
 }
 
 u64 fileHash(const std::filesystem::path& file) {
-    std::ifstream f(file, std::ios::binary);
-    if (!f) return 0;
-    const std::string b(std::istreambuf_iterator<char>(f), {});
+    const auto read = readBinaryFile(file);
+    if (!read) return 0;
+    const std::string& b = *read;
     return contentHash({reinterpret_cast<const u8*>(b.data()), b.size()});
 }
 

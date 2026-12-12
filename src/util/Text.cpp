@@ -1,4 +1,6 @@
 #include "util/Text.hpp"
+#include <format>
+#include <thread>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -130,7 +132,7 @@ std::string toUtf8(std::string_view bytes, std::string_view codepage) {
 }
 #endif
 
-std::optional<std::string> readTextFile(const std::filesystem::path& path, std::string_view fallbackCodepage) {
+std::optional<std::string> readBinaryFile(const std::filesystem::path& path) {
     // One sized read instead of a character-at-a-time stream iterator.
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) return std::nullopt;
@@ -139,6 +141,33 @@ std::optional<std::string> readTextFile(const std::filesystem::path& path, std::
     std::string bytes(std::size_t(size), '\0');
     f.seekg(0);
     if (size && !f.read(bytes.data(), size)) return std::nullopt;
+    return bytes;
+}
+
+bool writeFileAtomic(const std::filesystem::path& path, std::string_view bytes) {
+    std::error_code ec;
+    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
+    const std::filesystem::path tmp = path.string() + std::format(".{:x}.tmp", std::hash<std::thread::id>{}(std::this_thread::get_id()));
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f || !f.write(bytes.data(), std::streamsize(bytes.size()))) {
+            f.close();
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+    }
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+std::optional<std::string> readTextFile(const std::filesystem::path& path, std::string_view fallbackCodepage) {
+    auto read = readBinaryFile(path);
+    if (!read) return std::nullopt;
+    std::string bytes = std::move(*read);
     const std::string_view v(bytes);
     if (v.starts_with("\xEF\xBB\xBF")) {
         bytes.erase(0, 3);

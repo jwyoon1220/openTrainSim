@@ -1,13 +1,17 @@
 #pragma once
-// Frame profiler for the main thread: time per stage of the frame (smoothed) and a history
-// of whole-frame times for the graph. Stages are charged with lap(): the time since the
-// previous lap (or beginFrame) goes to the named stage.
+// Frame profiler of the game thread: time per stage of the frame (smoothed) and a history of
+// whole-frame times for the graph. Stages are charged with lap(): the time since the previous
+// lap (or beginFrame) goes to the named stage. The render thread's stages (record, submit,
+// pace) are timed there and charged here by the game thread afterwards (charge()). Used by the
+// game thread only.
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
+#include "phx/profile/Profiler.hpp"
 #include "util/Trace.hpp"
 
 namespace ots {
@@ -34,6 +38,8 @@ public:
             head_ = (head_ + 1) % kHistory;
             count_ = std::min(count_ + 1, kHistory);
             frameMs_ += (frame - frameMs_) * kSmoothing;
+            if (phx::profile::mode() != PHX_PROFILE_OFF) phx::profile::frame(frameNumber_, ns(frameStart_), ns(now) - ns(frameStart_));
+            ++frameNumber_;
             for (std::size_t i = 0; i < kCpuStages; ++i) smoothed_[i] += (current_[i] - smoothed_[i]) * kSmoothing;
         }
         current_ = {};
@@ -44,8 +50,17 @@ public:
     void lap(CPUStage stage) {
         const auto now = Clock::now();
         if (started_) current_[std::size_t(stage)] += ms(now - last_);
+        if (started_ && phx::profile::mode() != PHX_PROFILE_OFF) phx::profile::span(stageName(stage), ns(last_), ns(now) - ns(last_));
         if (trace_ && started_) trace_->add(kCpuStageNames[std::size_t(stage)], TraceWriter::Main, trace_->us(last_), trace_->us(now) - trace_->us(last_));
         last_ = now;
+    }
+    // A stage another thread ran from `from` to `to` (the render thread's): charged to this frame
+    // without moving the lap clock.
+    void charge(CPUStage stage, Clock::time_point from, Clock::time_point to) {
+        if (!started_ || to <= from) return;
+        current_[std::size_t(stage)] += ms(to - from);
+        if (phx::profile::mode() != PHX_PROFILE_OFF) phx::profile::span(stageName(stage), ns(from), ns(to) - ns(from));
+        if (trace_) trace_->add(kCpuStageNames[std::size_t(stage)], TraceWriter::Render, trace_->us(from), trace_->us(to) - trace_->us(from));
     }
     // Every lap also goes to the trace (null: off).
     void setTrace(TraceWriter* t) { trace_ = t; }
@@ -73,6 +88,17 @@ public:
     }
 
 private:
+    static std::uint64_t ns(Clock::time_point t) { return std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count()); }
+    static std::uint32_t stageName(CPUStage s) { // interned once: "frame.<stage>"
+        static const auto ids = [] {
+            std::array<std::uint32_t, kCpuStages> a{};
+            for (std::size_t i = 0; i < kCpuStages; ++i) a[i] = phx::profile::intern(("frame." + std::string(kCpuStageNames[i])).c_str());
+            return a;
+        }();
+        return ids[std::size_t(s)];
+    }
+    std::uint64_t frameNumber_ = 0;
+
     static constexpr float kSmoothing = 0.05f; // ~20 frames
     static float ms(Clock::duration d) { return std::chrono::duration<float, std::milli>(d).count(); }
     Clock::time_point frameStart_{}, last_{};

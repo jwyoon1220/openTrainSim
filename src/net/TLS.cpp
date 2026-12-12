@@ -1,6 +1,7 @@
 #include "net/TLS.hpp"
 
 #include "phx/core/Log.hpp"
+#include "util/Text.hpp"
 
 #include <ngtcp2/ngtcp2_crypto_boringssl.h>
 #include <openssl/bio.h>
@@ -168,9 +169,7 @@ Expected<ServerIdentity::ECHKey> makeEchKey(u8 id, std::span<const u8> privateKe
 }
 
 std::optional<std::string> readFile(const fs::path& p) {
-    std::ifstream f(p, std::ios::binary);
-    if (!f) return std::nullopt;
-    return std::string(std::istreambuf_iterator<char>(f), {});
+    return readBinaryFile(p);
 }
 bool writePrivate(const fs::path& p, std::string_view data) {
     std::ofstream f(p, std::ios::binary | std::ios::trunc);

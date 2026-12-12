@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <optional>
 #include <span>
+#include <streambuf>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,6 +15,18 @@ namespace ots {
 // Reads a whole text file as UTF-8. Files that are not valid UTF-8 are decoded with
 // `fallbackCodepage` (empty: the default, CP949 for Korean content). nullopt if unreadable.
 std::optional<std::string> readTextFile(const std::filesystem::path& path, std::string_view fallbackCodepage = {});
+// Reads a whole file's bytes as they are (one sized read). nullopt if unreadable.
+std::optional<std::string> readBinaryFile(const std::filesystem::path& path);
+// Writes `bytes` to `path`: its folder made, a private temporary renamed over it (a reader never
+// sees it half written). false if it could not be written.
+bool writeFileAtomic(const std::filesystem::path& path, std::string_view bytes);
+// A read-only stream buffer over bytes in memory (std::istream on what readBinaryFile gave, no copy).
+struct MemoryStreamBuffer : std::streambuf {
+    explicit MemoryStreamBuffer(std::string_view bytes) {
+        char* p = const_cast<char*>(bytes.data());
+        setg(p, p, p + bytes.size());
+    }
+};
 void setDefaultCodepage(std::string codepage);
 // Converts a byte string from `codepage` to UTF-8 (invalid sequences become '?').
 std::string toUtf8(std::string_view bytes, std::string_view codepage);

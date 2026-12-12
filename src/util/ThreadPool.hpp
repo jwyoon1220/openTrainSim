@@ -10,26 +10,30 @@
 //   Far        (4)  long-range prefetch
 //   Idle       (5)  might be needed later (other states of animated objects, ...)
 //
+// Since the runtime redesign this is an adapter over the PHX kernel scheduler
+// (docs/engine-kernel.md 6.7), which keeps exactly this contract (tests/ThreadPoolTests.cpp) on
+// the work-stealing JobSystem: the runtime kernel's own scheduler through its ABI when this code
+// runs as a module under phxboot (one set of workers per process), else a local
+// phx::kernel::Scheduler.
+//
 // Workers always take the most urgent queued job. Prefetch levels (Ahead and below) never
 // occupy every worker: one is kept free for Critical..View, so a newly visible object starts
 // loading at once even while thousands of prefetch jobs are queued. A queued job can be raised
 // to a more urgent level (the object came into view) or cancelled (no longer wanted).
+#include "phx/abi/Scheduler.h"
+#include "phx/kernel/Scheduler.hpp"
+
 #include <algorithm>
 #include <array>
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <memory>
-#include <mutex>
-#include <thread>
-#include <vector>
 
 namespace ots {
 
 enum class JobPriority : std::int8_t { Immediate = -1, Critical = 0, Near = 1, View = 2, Ahead = 3, Far = 4, Idle = 5 };
 
-inline constexpr std::size_t kJobLevels = 6; // queued levels: Critical..Idle
+inline constexpr std::size_t kJobLevels = phx::kernel::kLevels; // queued levels: Critical..Idle
 
 // Lower value = more urgent (scoped enums compare by value: Near < View).
 constexpr JobPriority lessUrgent(JobPriority p, int steps = 1) {
@@ -42,13 +46,15 @@ class ThreadPool;
 class JobTicket {
 public:
     JobTicket() = default;
-    [[nodiscard]] explicit operator bool() const { return task_ != nullptr; }
+    [[nodiscard]] explicit operator bool() const { return task_ != nullptr || remote_ != nullptr; }
 
 private:
     friend class ThreadPool;
-    struct Task;
-    explicit JobTicket(std::shared_ptr<Task> t) : task_(std::move(t)) {}
-    std::shared_ptr<Task> task_;
+    struct Remote; // a task on the runtime kernel's scheduler
+    explicit JobTicket(phx::kernel::Scheduler::Ticket t) : task_(std::move(t)) {}
+    explicit JobTicket(std::shared_ptr<Remote> r) : remote_(std::move(r)) {}
+    phx::kernel::Scheduler::Ticket task_;
+    std::shared_ptr<Remote> remote_;
 };
 
 class ThreadPool {
@@ -75,22 +81,20 @@ public:
     [[nodiscard]] Load load() const;
     // Blocks until the queue is empty and no job is running.
     void waitIdle();
-    [[nodiscard]] unsigned size() const { return unsigned(workers_.size()); }
+    [[nodiscard]] unsigned size() const;
+    // Background start budget for the frame now beginning (0: unlimited; the kernel scheduler's).
+    void beginFrame(std::uint64_t backgroundBudgetNs);
+    // Whether jobs run on the runtime kernel's scheduler (else a local one).
+    [[nodiscard]] bool usesKernel() const { return kernel_ != nullptr; }
 
 private:
-    using Task = JobTicket::Task;
-    std::shared_ptr<Task> takeLocked();
-    void run();
+    std::unique_ptr<phx::kernel::Scheduler> scheduler_; // local mode
+    const PhxSchedulerApi* kernel_ = nullptr;           // runtime mode
+public:
+    struct Outstanding; // (runtime mode bookkeeping; public for JobTicket::Remote)
 
-    mutable std::mutex mutex_;
-    std::condition_variable cv_, idle_;
-    // A raised job is pushed again into its new level; the old entry stays behind and is
-    // skipped when reached (its task is no longer queued at that level).
-    std::array<std::deque<std::shared_ptr<Task>>, kJobLevels> queues_;
-    std::array<std::size_t, kJobLevels> queued_{}; // live jobs per level
-    std::vector<std::jthread> workers_;
-    unsigned running_ = 0, prefetchRunning_ = 0, prefetchLimit_ = 1;
-    bool stop_ = false;
+private:
+    std::shared_ptr<Outstanding> outstanding_;          // runtime mode: this pool's queued + running jobs
 };
 
 } // namespace ots

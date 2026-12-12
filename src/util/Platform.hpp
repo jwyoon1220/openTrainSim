@@ -1,6 +1,7 @@
 #pragma once
 // The few things that differ between Linux and Windows outside the plugin host process
 // (sim/Plugin.cpp): where the executable lives, per-user directories, console setup.
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -11,6 +12,8 @@ namespace ots {
 std::filesystem::path executablePath();
 // Directory of the running executable (current directory if unknown).
 std::filesystem::path executableDir();
+// When the process started (steady clock; taken while static objects are initialised, before main).
+std::chrono::steady_clock::time_point processStartTime();
 // Per-user cache directory for openTrainSim (XDG_CACHE_HOME / %LOCALAPPDATA%).
 std::filesystem::path userCacheDir();
 // Per-user data that is kept (saves): XDG_DATA_HOME/openTrainSim, %APPDATA%\openTrainSim.

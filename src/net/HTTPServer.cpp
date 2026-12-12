@@ -4,22 +4,11 @@
 #include <chrono>
 #include <cstdlib>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <format>
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-using socklen_t = int;
-#define OTS_CLOSESOCKET closesocket
-#else
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#define OTS_CLOSESOCKET ::close
-#endif
+#include "phx/host/Host.hpp"
 
 namespace ots::net {
 
@@ -27,15 +16,6 @@ namespace {
 
 constexpr std::size_t kMaxConnections = 32;
 constexpr double kTimeout = 5.0;
-
-void nonBlocking(long long fd) {
-#ifdef _WIN32
-    u_long nb = 1;
-    ioctlsocket(SOCKET(fd), FIONBIO, &nb);
-#else
-    fcntl(int(fd), F_SETFL, fcntl(int(fd), F_GETFL, 0) | O_NONBLOCK);
-#endif
-}
 
 double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -72,41 +52,37 @@ std::string HTTPServer::Request::header(std::string_view name) const {
 }
 
 Expected<std::unique_ptr<HTTPServer>> HTTPServer::start(const std::string& bindAddress, unsigned short port, Handler handler, std::size_t maxRequest) {
-#ifdef _WIN32
-    static const bool wsa = [] {
-        WSADATA w;
-        return WSAStartup(MAKEWORD(2, 2), &w) == 0;
-    }();
-    if (!wsa) return Unexpected(std::string("WSAStartup failed"));
-#endif
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(port);
-    if (inet_pton(AF_INET, bindAddress.empty() ? "127.0.0.1" : bindAddress.c_str(), &a.sin_addr) != 1)
-        return Unexpected(std::format("HTTP: bad address '{}' (IPv4 expected)", bindAddress));
-    const auto fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd == decltype(fd)(-1)) return Unexpected(std::string("HTTP: socket()"));
-    int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof one);
-    if (::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || ::listen(fd, 16) != 0) {
-        OTS_CLOSESOCKET(fd);
+    // dotted IPv4 only
+    PhxSocketAddress a{{127, 0, 0, 1}, port, 0};
+    if (!bindAddress.empty()) {
+        unsigned b[4];
+        char tail = 0;
+        if (std::sscanf(bindAddress.c_str(), "%u.%u.%u.%u%c", &b[0], &b[1], &b[2], &b[3], &tail) != 4 || b[0] > 255 || b[1] > 255 || b[2] > 255 || b[3] > 255)
+            return Unexpected(std::format("HTTP: bad address '{}' (IPv4 expected)", bindAddress));
+        for (int k = 0; k < 4; ++k) a.ipv4[k] = uint8_t(b[k]);
+    }
+    const PhxOsalApi& os = phx::host::osal();
+    PhxOsalSocket* s = nullptr;
+    if (os.socketCreate(PHX_SOCKET_TCP, &s) != PHX_OK) return Unexpected(std::string("HTTP: socket()"));
+    if (os.socketBind(s, &a) != PHX_OK || os.socketListen(s, 16) != PHX_OK) {
+        os.socketClose(s);
         return Unexpected(std::format("HTTP: cannot listen on {}:{}", bindAddress.empty() ? "127.0.0.1" : bindAddress, port));
     }
-    nonBlocking(fd);
-    socklen_t len = sizeof a;
-    getsockname(fd, reinterpret_cast<sockaddr*>(&a), &len);
-    auto s = std::unique_ptr<HTTPServer>(new HTTPServer());
-    s->listen_ = (long long)fd;
-    s->port_ = ntohs(a.sin_port);
-    s->handler_ = std::move(handler);
-    s->maxRequest_ = maxRequest;
-    s->last_ = seconds();
-    return s;
+    os.socketSetNonBlocking(s, 1);
+    os.socketLocalAddress(s, &a);
+    auto server = std::unique_ptr<HTTPServer>(new HTTPServer());
+    server->listen_ = s;
+    server->port_ = a.port;
+    server->handler_ = std::move(handler);
+    server->maxRequest_ = maxRequest;
+    server->last_ = seconds();
+    return server;
 }
 
 HTTPServer::~HTTPServer() {
-    for (Connection& c : connections_) OTS_CLOSESOCKET(decltype(::socket(0, 0, 0))(c.fd));
-    if (listen_ >= 0) OTS_CLOSESOCKET(decltype(::socket(0, 0, 0))(listen_));
+    const PhxOsalApi& os = phx::host::osal();
+    for (Connection& c : connections_) os.socketClose(c.socket);
+    if (listen_) os.socketClose(listen_);
 }
 
 void HTTPServer::handle(Connection& c) {
@@ -145,27 +121,24 @@ void HTTPServer::handle(Connection& c) {
 }
 
 void HTTPServer::poll() {
-    using Socket = decltype(::socket(0, 0, 0));
+    const PhxOsalApi& os = phx::host::osal();
     const double now = seconds(), dt = now - last_;
     last_ = now;
     // new connections
     for (int i = 0; i < 8 && connections_.size() < kMaxConnections; ++i) {
-        sockaddr_in peer{};
-        socklen_t len = sizeof peer;
-        const auto fd = ::accept(Socket(listen_), reinterpret_cast<sockaddr*>(&peer), &len);
-        if (fd == Socket(-1)) break; // nothing waiting (INVALID_SOCKET on Windows)
-        nonBlocking((long long)fd);
-        char text[INET_ADDRSTRLEN] = {};
-        inet_ntop(AF_INET, &peer.sin_addr, text, sizeof text);
-        connections_.push_back({(long long)fd, {}, {}, text});
+        PhxSocketAddress peer{};
+        PhxOsalSocket* fd = nullptr;
+        if (os.socketAccept(listen_, &fd, &peer) != PHX_OK) break; // nothing waiting
+        os.socketSetNonBlocking(fd, 1);
+        connections_.push_back({fd, {}, {}, std::format("{}.{}.{}.{}", peer.ipv4[0], peer.ipv4[1], peer.ipv4[2], peer.ipv4[3])});
     }
     for (Connection& c : connections_) {
         c.age += dt;
         if (!c.answered) {
             char buf[4096];
             for (;;) {
-                const auto n = ::recv(Socket(c.fd), buf, sizeof buf, 0);
-                if (n <= 0) break;
+                uint64_t n = 0;
+                if (os.socketReceive(c.socket, buf, sizeof buf, &n) != PHX_OK || n == 0) break;
                 c.in.append(buf, std::size_t(n));
                 if (c.in.size() > maxRequest_ + 8192) break;
             }
@@ -173,14 +146,14 @@ void HTTPServer::poll() {
         }
         if (c.answered)
             while (c.sent < c.out.size()) {
-                const auto n = ::send(Socket(c.fd), c.out.data() + c.sent, int(std::min<std::size_t>(c.out.size() - c.sent, 1 << 16)), 0);
-                if (n <= 0) break;
+                uint64_t n = 0;
+                if (os.socketSend(c.socket, c.out.data() + c.sent, std::min<std::size_t>(c.out.size() - c.sent, 1 << 16), &n) != PHX_OK || n == 0) break;
                 c.sent += std::size_t(n);
             }
     }
     std::erase_if(connections_, [&](Connection& c) {
         const bool done = (c.answered && c.sent >= c.out.size()) || c.age > kTimeout;
-        if (done) OTS_CLOSESOCKET(Socket(c.fd));
+        if (done) os.socketClose(c.socket);
         return done;
     });
 }

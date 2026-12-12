@@ -1,5 +1,9 @@
 #include "net/Session.hpp"
 
+#include "phx/kernel/ThreadManager.hpp"
+
+#include <chrono>
+
 #include "net/Voice.hpp"
 
 #include <openssl/mem.h>
@@ -42,6 +46,44 @@ void SessionServer::poll(int timeoutMs) {
     events_.clear();
     ep_->poll(timeoutMs, events_);
     for (const NetEvent& e : events_) handle(e);
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastFlush_ >= std::chrono::microseconds(33333)) lastFlush_ = now, flushStates();
+    if (now - lastBacklogLog_ >= std::chrono::seconds(30)) { // the relay's health, now and then
+        lastBacklogLog_ = now;
+        std::size_t mx = 0, sum = 0;
+        for (auto& [conn, q] : players_) { const std::size_t b = ep_->queuedDatagrams(conn); mx = std::max(mx, b), sum += b; }
+        if (!players_.empty()) log(std::format("relay: {} players, datagrams waiting max {} avg {:.1f}; states rejected (implausible {}, from the future {}); datagrams refused {}, dropped {}", players_.size(), mx, double(sum) / double(players_.size()), rejectedImplausible_, rejectedFuture_, ep_->datagramsRefused, ep_->datagramsDropped));
+    }
+}
+
+// Every player's state that arrived since the last flush, to everyone else: a batch-capable peer
+// gets them packed into a few datagrams (≤ kMaxDatagram bytes),
+// the others one datagram per state. A player who sent several states since gets only the
+// latest (the receivers interpolate between states anyway).
+void SessionServer::flushStates() {
+    std::vector<const Player*> fresh;
+    for (auto& [conn, p] : players_)
+        if (p.fresh) fresh.push_back(&p);
+    if (fresh.empty()) return;
+    constexpr std::size_t kLimit = kMaxDatagram; // (larger ones Endpoint::sendDatagram refuses)
+    Bytes batch;
+    for (auto& [conn, q] : players_) {
+        batch.clear();
+        for (const Player* p : fresh) {
+            if (p->conn == conn) continue;
+            if (!(q.caps & kCapStateBatch)) {
+                ep_->sendDatagram(conn, p->relay);
+                continue;
+            }
+            if (!appendToBatch(batch, p->relay, kLimit)) {
+                ep_->sendDatagram(conn, batch);
+                batch.clear();
+                appendToBatch(batch, p->relay, kLimit);
+            }
+        }
+        if (batch.size() > 2) ep_->sendDatagram(conn, batch);
+    }
+    for (auto& [conn, p] : players_) p.fresh = false;
 }
 
 void SessionServer::handle(const NetEvent& e) {
@@ -76,17 +118,15 @@ void SessionServer::handle(const NetEvent& e) {
         Player& p = it->second;
         // only one's own train, and only physically possible motion
         if (p.last && !plausible(*p.last, s)) {
-            ++rejectedStates;
+            ++rejectedStates, ++rejectedImplausible_;
             break;
         }
         if (s.tick > tick_ + 120) { // from the future
-            ++rejectedStates;
+            ++rejectedStates, ++rejectedFuture_;
             break;
         }
         p.last = s;
-        const Bytes out = encodeTrainState(p.info.id, s);
-        for (auto& [conn, q] : players_)
-            if (conn != e.conn) ep_->sendDatagram(conn, out);
+        p.relay = encodeTrainState(p.info.id, s), p.fresh = true; // (relayed at the next flush)
         break;
     }
     }
@@ -153,16 +193,61 @@ Expected<std::unique_ptr<SessionClient>> SessionClient::connect(const ServerPin&
     std::unique_ptr<SessionClient> c(new SessionClient());
     c->ep_ = std::move(*ep);
     c->hello_ = std::move(hello);
+    c->net_ = std::thread([p = c.get()] { p->netLoop(); });
     return c;
+}
+
+SessionClient::~SessionClient() {
+    quit_ = true;
+    if (net_.joinable()) net_.join();
+}
+
+void SessionClient::netLoop() {
+    phx::kernel::ThreadManager::get().registerCurrent(phx::jobs::ThreadRole::Network, "session");
+    std::vector<NetEvent> got;
+    std::vector<Outgoing> send;
+    while (!quit_) {
+        {
+            std::lock_guard lock(netMutex_);
+            send.swap(outbox_);
+        }
+        for (const Outgoing& o : send) o.datagram ? void(ep_->sendDatagram(1, o.bytes)) : void(ep_->send(1, o.bytes));
+        send.clear();
+        ep_->poll(1, got); // (waits up to 1 ms for traffic: what the game hands over goes out within it)
+        if (!connected_ && ep_->connected()) {
+            std::lock_guard lock(netMutex_);
+            fingerprint_ = ep_->peerFingerprint();
+            ech_ = ep_->echAccepted();
+            connected_ = true;
+        }
+        if (!got.empty()) {
+            {
+                std::lock_guard lock(netMutex_);
+                inbox_.insert(inbox_.end(), std::make_move_iterator(got.begin()), std::make_move_iterator(got.end()));
+            }
+            netArrived_.notify_all();
+            got.clear();
+        }
+    }
+    phx::kernel::ThreadManager::get().unregisterCurrent();
+}
+
+void SessionClient::post(bool datagram, std::span<const u8> bytes) {
+    std::lock_guard lock(netMutex_);
+    outbox_.push_back({datagram, Bytes(bytes.begin(), bytes.end())});
 }
 
 void SessionClient::poll(Simulation& sim, int timeoutMs) {
     events_.clear();
-    ep_->poll(timeoutMs, events_);
-    if (!sentHello_ && ep_->connected()) {
+    {
+        std::unique_lock lock(netMutex_);
+        if (timeoutMs > 0 && inbox_.empty()) netArrived_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return !inbox_.empty(); });
+        events_.swap(inbox_);
+    }
+    if (!sentHello_ && connected_) {
         sentHello_ = true;
-        ep_->send(1, encode(hello_));
-        status_ = ep_->echAccepted() ? "connected (TLS 1.3 + ECH)" : "connected (TLS 1.3, no ECH)";
+        post(false, encode(hello_));
+        status_ = ech_ ? "connected (TLS 1.3 + ECH)" : "connected (TLS 1.3, no ECH)";
     }
     for (const NetEvent& e : events_) {
         if (e.kind == NetEvent::Kind::Closed) {
@@ -176,12 +261,16 @@ void SessionClient::poll(Simulation& sim, int timeoutMs) {
                 if (onVoice) onVoice(e.data);
                 continue;
             }
-            u32 who = 0;
-            RemoteTrainState s;
-            if (decodeTrainState(e.data, who, s) && who != playerId_ && s.tick >= serverTickOffset_) {
-                s.tick -= serverTickOffset_; // server timeline → ours
-                sim.pushRemoteState(who, s);
-            }
+            auto apply = [&](std::span<const u8> d) {
+                u32 who = 0;
+                RemoteTrainState s;
+                if (decodeTrainState(d, who, s) && who != playerId_ && s.tick >= serverTickOffset_) {
+                    s.tick -= serverTickOffset_; // server timeline → ours
+                    sim.pushRemoteState(who, s);
+                }
+            };
+            if (e.data[0] == u8(DatagramKind::TrainStates)) forEachInBatch(e.data, apply);
+            else apply(e.data);
         } else if (e.kind == NetEvent::Kind::Message) {
             const auto m = decode(e.data);
             if (!m) continue;
@@ -223,27 +312,27 @@ void SessionClient::sendState(const Simulation& sim) {
     lastSentTick_ = sim.tick;
     RemoteTrainState s = sim.localState();
     s.tick += serverTickOffset_;
-    ep_->sendDatagram(1, encodeTrainState(playerId_, s));
+    post(true, encodeTrainState(playerId_, s));
 }
 
 void SessionClient::sendVoice(std::span<const u8> datagram) {
-    if (joined()) ep_->sendDatagram(1, datagram);
+    if (joined()) post(true, datagram);
 }
 
 void SessionClient::sendDispatch(u32 section, DispatchOrder order, std::optional<double> limit) {
-    if (joined()) ep_->send(1, encode(DispatchMessage{section, order, limit, 0}));
+    if (joined()) post(false, encode(DispatchMessage{section, order, limit, 0}));
 }
 
 void SessionClient::sendTrainOrder(const std::string& train, const TrainOrder& order) {
-    if (joined()) ep_->send(1, encode(TrainOrderMessage{train, u8(order.kind), order.speedLimit}));
+    if (joined()) post(false, encode(TrainOrderMessage{train, u8(order.kind), order.speedLimit}));
 }
 
 void SessionClient::sendSwitch(u32 index, bool reverse) {
-    if (joined()) ep_->send(1, encode(SwitchMessage{index, reverse}));
+    if (joined()) post(false, encode(SwitchMessage{index, reverse}));
 }
 
 void SessionClient::sendRadio(u32 to, u16 intent, std::string text) {
-    if (joined()) ep_->send(1, encode(RadioText{playerId_, to, intent, std::move(text)}));
+    if (joined()) post(false, encode(RadioText{playerId_, to, intent, std::move(text)}));
 }
 
 } // namespace ots::net

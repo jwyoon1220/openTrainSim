@@ -7,7 +7,9 @@
 
 #include <cstdint>
 #include <deque>
+#include <atomic>
 #include <map>
+#include <mutex>
 #include <memory>
 #include <span>
 #include <vector>
@@ -46,7 +48,8 @@ bool parseVoice(std::span<const u8> datagram, VoicePacket& out);
 // The same datagram with the sender replaced (the server never relays a claimed identity).
 std::vector<u8> withSender(std::span<const u8> datagram, u32 player);
 
-// Receiver: decoded, filtered radio audio at kVoiceRate, mixed over all speakers.
+// Receiver: decoded, filtered radio audio at kVoiceRate, mixed over all speakers. receive() comes
+// from the game thread (the session), read() from the audio thread: they lock.
 class VoiceMixer {
 public:
     VoiceMixer();
@@ -61,8 +64,9 @@ public:
 
 private:
     struct Speaker;
+    mutable std::mutex mutex_;
     std::map<u32, std::unique_ptr<Speaker>> speakers_;
-    u32 lastSpeaker_ = 0;
+    std::atomic<u32> lastSpeaker_{0};
 };
 
 } // namespace ots::net

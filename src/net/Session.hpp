@@ -11,7 +11,11 @@
 #include "net/Protocol.hpp"
 #include "net/QUIC.hpp"
 
+#include <atomic>
+#include <condition_variable>
 #include <functional>
+#include <mutex>
+#include <thread>
 #include <map>
 #include <unordered_map>
 
@@ -29,7 +33,7 @@ struct ServerOptions {
 class SessionServer {
 public:
     static Expected<std::unique_ptr<SessionServer>> start(const ServerIdentity& id, ServerOptions options);
-    void poll(int timeoutMs); // network + 60 Hz tick
+    void poll(int timeoutMs); // network + 60 Hz tick; train states relayed at 30 Hz
     [[nodiscard]] u16 port() const { return ep_->port(); }
     [[nodiscard]] std::size_t playerCount() const { return players_.size(); }
     [[nodiscard]] u64 tick() const { return tick_; }
@@ -39,12 +43,21 @@ public:
     u64 rejectedStates = 0;
 
 private:
+    u64 rejectedImplausible_ = 0, rejectedFuture_ = 0;
+
+public:
+
+private:
     struct Player {
         u32 conn = 0;
         PlayerInfo info;
         u32 caps = 0;
         std::optional<RemoteTrainState> last;
+        Bytes relay;        // its latest state, encoded (sent at the next flush)
+        bool fresh = false; // a state arrived since the last flush
     };
+    void flushStates(); // the fresh states to everyone (batched where the peer can take batches)
+    std::chrono::steady_clock::time_point lastFlush_{}, lastBacklogLog_{};
     void handle(const NetEvent& e);
     void message(u32 conn, const Message& m);
     void broadcast(const Bytes& b, u32 exceptConn = 0);
@@ -61,9 +74,13 @@ private:
 };
 
 // Game side. poll() once per frame; apply() hands received state to the simulation.
+// The client side of a session. Its endpoint lives on a network thread of its own (receiving,
+// QUIC timers, sending); the game thread only hands it messages and takes what arrived (poll).
 class SessionClient {
 public:
     static Expected<std::unique_ptr<SessionClient>> connect(const ServerPin& pin, Hello hello);
+    ~SessionClient();
+    // What arrived since the last poll, applied to `sim` (waits up to `timeoutMs` for something).
     void poll(Simulation& sim, int timeoutMs = 0);
     // Own train state (call every step; sent at 30 Hz).
     void sendState(const Simulation& sim);
@@ -78,8 +95,11 @@ public:
     [[nodiscard]] u32 playerId() const { return playerId_; }
     [[nodiscard]] bool closed() const { return closed_; }
     [[nodiscard]] const std::string& status() const { return status_; }
-    [[nodiscard]] bool echAccepted() const { return ep_->echAccepted(); }
-    [[nodiscard]] Fingerprint serverFingerprint() const { return ep_->peerFingerprint(); }
+    [[nodiscard]] bool echAccepted() const { return ech_; }
+    [[nodiscard]] Fingerprint serverFingerprint() const {
+        std::lock_guard lock(netMutex_);
+        return fingerprint_;
+    }
     [[nodiscard]] Role role() const { return hello_.role; }
     // A joining player's train: the definition to build it from (the game loads its folder).
     std::function<const TrainDef*(const PlayerInfo&)> trainFor;
@@ -88,7 +108,21 @@ public:
     std::vector<PlayerInfo> roster;
 
 private:
-    std::unique_ptr<Endpoint> ep_;
+    SessionClient() = default;
+    void netLoop();                                // the network thread
+    void post(bool datagram, std::span<const u8> bytes); // to send, from the game thread
+    std::unique_ptr<Endpoint> ep_; // (the network thread's alone)
+    mutable std::mutex netMutex_;
+    std::condition_variable netArrived_;
+    std::vector<NetEvent> inbox_; // received, for the next poll
+    struct Outgoing {
+        bool datagram;
+        Bytes bytes;
+    };
+    std::vector<Outgoing> outbox_; // to send
+    std::atomic<bool> quit_{false}, connected_{false}, ech_{false};
+    Fingerprint fingerprint_{};
+    std::thread net_;
     Hello hello_;
     u32 playerId_ = 0;
     u64 serverTickOffset_ = 0; // server tick − local tick at Welcome
