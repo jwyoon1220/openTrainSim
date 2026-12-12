@@ -1,4 +1,7 @@
 #pragma once
+
+#include <chrono>
+#include "phx/executive/HandleTable.hpp"
 // Textures and materials with reference counting.
 //  * TextureCache: one GPU image per (file, colour key), decoded + mip-mapped + BC-compressed on
 //    worker threads, uploaded within the frame budget, bindless slots allocated per sampler
@@ -56,7 +59,9 @@ public:
     // Raises a texture still decoding (or waiting for upload) to `priority`.
     void prioritize(TextureId id, JobPriority priority);
     // Uploads finished decodes (within the upload budget), frees unreferenced textures.
-    void update();
+    // Finished decodes uploaded, most urgent first, until `deadline` (the rest waits for the next
+    // frame: a burst of new images was most of the frame's hitches).
+    void update(std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
     [[nodiscard]] bool settled(TextureId id) const; // resident or failed
     [[nodiscard]] u32 slot(TextureId id, bool clamp);
     [[nodiscard]] bool translucent(TextureId id) const { return entries_[id].translucent; }
@@ -106,7 +111,7 @@ private:
     static void dropTopLevels(phx::tex::PreparedTexture& t, u32 levels);
     void destroy(Entry& e);
     static bool decodeTexture(const std::string& path, bool colorKey, u8 r, u8 g, u8 b, const TextureSettings& s, bool raw, f32 hdrScale,
-                              phx::tex::PreparedTexture& out, std::size_t& rawBytes);
+                              phx::tex::PreparedTexture& out, std::size_t& rawBytes, bool tryCache = true);
     phx::VulkanContext& ctx_;
     phx::Bindless& bindless_;
     phx::UploadQueue& upload_;
@@ -140,10 +145,20 @@ enum class AlphaMode : u8 { Opaque, AlphaTest, Blend, Additive };
 
 class MaterialTable {
 public:
-    explicit MaterialTable(TextureCache& textures) : textures_(textures) {}
+    explicit MaterialTable(TextureCache& textures);
     // Its texture is decoded at `priority` (raised if already queued lower).
     MaterialId acquire(const Material& m, JobPriority priority = JobPriority::View);
-    void release(MaterialId id);
+    // The owning reference to a material as a generation-checked handle (docs/engine-kernel.md
+    // 6.4): what holders keep and release with; the MaterialId stays the GPU table index.
+    [[nodiscard]] HMaterial handle(MaterialId id) const;
+    // The GPU table index of a live handle (kNone if stale).
+    [[nodiscard]] MaterialId idOf(HMaterial material) const;
+    // Drops one reference; a stale handle (released twice, or kept past its material) is refused
+    // and counted (Object Manager, kind Material) instead of corrupting another material's count.
+    bool release(HMaterial material);
+    // Once per frame after its slot's fence: slots of released materials are reused only after
+    // every frame that could still read them on the GPU is done.
+    void advanceFrame();
     // Its textures wanted at `priority` (streaming: Near brings their full mip chains).
     void prioritize(MaterialId id, JobPriority priority);
     [[nodiscard]] bool ready(MaterialId id) const;
@@ -159,10 +174,15 @@ private:
         Material m;
         TextureId texture = kNone, normal = kNone, orm = kNone;
         u32 refs = 0;
+        u32 generation = 1; // of the handle; bumped when the slot is freed
     };
+    static constexpr u32 kRetireFrames = 4; // frames in flight (at most 3) + 1
     TextureCache& textures_;
     std::vector<Entry> entries_;
     std::vector<MaterialId> free_;
+    std::vector<std::pair<MaterialId, u64>> retired_; // (slot, frame it was released in)
+    u64 frame_ = 0;
+    phx::executive::ObjectCounters& counters_;
     std::unordered_map<std::string, MaterialId> index_;
     u64 version_ = 0;
 };

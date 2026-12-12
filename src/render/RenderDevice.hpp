@@ -93,6 +93,7 @@ private:
     u64 number_ = 0;
     u32 extraImages_ = 0;
     bool vsync_ = true;
+    bool swapchainStale_ = false; // a present found it out of date (submit() may run off the window's thread)
     // pacing (steerPace)
     static constexpr double kPaceMarginMs = 1.5;
     double paceDelayMs_ = 0.0;

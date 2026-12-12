@@ -74,7 +74,7 @@ void SceneStreamer::streamWorld(const FrameView& view) {
         if (!loaded || it != partitionBatches_.end()) return;
         scratch_.clear();
         for (const world::ScenePlacement& p : placements)
-            if (!p.signal && lib_[p.object].kind == ObjectKind::Static) addPlacement(p.object, glm::mat3(p.rotation), glm::vec3(p.position - centre));
+            if (!p.signal && !p.door && lib_[p.object].kind == ObjectKind::Static) addPlacement(p.object, glm::mat3(p.rotation), glm::vec3(p.position - centre));
         partitionBatches_[part] = {scene_.addBatch(centre, scratch_), version};
     });
 }

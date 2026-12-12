@@ -1,0 +1,50 @@
+#version 460
+// The TLAS instances of this frame (src/render/RayScene.hpp): one thread per static placement of
+// the GPU scene. A placement whose object has a BLAS and whose bounding sphere is within range of
+// the camera becomes an instance (camera-relative transform, custom index = its object's first
+// hit record); the unused slots stay zero (inactive).
+#include "phx/Bindless.glsl"
+
+struct SceneInstance { vec4 row0; vec4 row1; vec4 row2; uint object; uint lod; float lodDistance; float maxDistance; uint flags; float brightness; uint pad0; uint pad1; };
+struct SceneBatch { uint first; uint count; uint prefix; uint pad; vec4 offset; };
+struct RayObject { uint64_t blas; uint firstGeometry; uint pad; vec4 sphere; };
+struct AsInstance { vec4 row0; vec4 row1; vec4 row2; uint customMask; uint sbtFlags; uint64_t blas; };
+layout(buffer_reference, scalar) readonly buffer SceneInstanceRef { SceneInstance i[]; };
+layout(buffer_reference, scalar) readonly buffer SceneBatchRef { SceneBatch b[]; };
+layout(buffer_reference, scalar) readonly buffer RayObjectRef { RayObject o[]; };
+layout(buffer_reference, scalar) writeonly buffer AsInstanceRef { AsInstance i[]; };
+layout(buffer_reference, scalar) buffer CounterRef { uint n; };
+
+layout(push_constant, scalar) uniform Push {
+    uint64_t instances, batches, objects, outInstances, counter;
+    uint batchCount, instanceCount, capacity;
+    float range;
+} pc;
+layout(local_size_x = 64) in;
+
+const uint FACING_CULL_DISABLE = 1u, FLIP_FACING = 2u;
+
+void main() {
+    uint t = gl_GlobalInvocationID.x;
+    if (t >= pc.instanceCount) return;
+    uint lo = 0u, hi = pc.batchCount;
+    while (hi - lo > 1u) {
+        uint mid = (lo + hi) / 2u;
+        if (SceneBatchRef(pc.batches).b[mid].prefix <= t) lo = mid; else hi = mid;
+    }
+    SceneBatch b = SceneBatchRef(pc.batches).b[lo];
+    SceneInstance s = SceneInstanceRef(pc.instances).i[b.first + (t - b.prefix)];
+    RayObject o = RayObjectRef(pc.objects).o[s.object];
+    if (o.blas == 0ul) return;
+    vec3 origin = vec3(s.row0.w, s.row1.w, s.row2.w) + b.offset.xyz;
+    mat3 rot = transpose(mat3(s.row0.xyz, s.row1.xyz, s.row2.xyz));
+    vec3 c = rot * o.sphere.xyz + origin;
+    float scale = max(max(length(rot[0]), length(rot[1])), length(rot[2]));
+    if (length(c) - o.sphere.w * scale > pc.range) return;
+    uint idx = atomicAdd(CounterRef(pc.counter).n, 1u);
+    if (idx >= pc.capacity) return;
+    // a mirroring placement turns its faces round on screen; ray facing is judged in object space
+    uint flags = FACING_CULL_DISABLE | (determinant(rot) < 0.0 ? FLIP_FACING : 0u);
+    AsInstanceRef(pc.outInstances).i[idx] = AsInstance(vec4(s.row0.xyz, origin.x), vec4(s.row1.xyz, origin.y), vec4(s.row2.xyz, origin.z),
+                                              (o.firstGeometry & 0xFFFFFFu) | (0xFFu << 24), (flags << 24), o.blas);
+}

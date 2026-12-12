@@ -1,0 +1,88 @@
+#version 460
+// Probe rays of the GI volumes (src/render/GlobalIllumination.hpp): one workgroup per probe due
+// this frame (new ones, then every n-th frame by cascade: GIScroll.comp's list, an indirect
+// dispatch), one thread per ray. A ray finds the
+// nearest surface through the TLAS and shades it: the sun or moon (with a shadow ray), the light
+// the volumes held last frame there (the bounces before: light builds up over frames), its
+// emission; a ray that leaves sees the sky. Radiance and distance go to the ray buffer
+// (a back face of a one-sided surface: black, its distance negative and shortened, so the probe
+// can tell it is inside something).
+#define OTS_OWN_PUSH // (its own push constants below)
+#include "Common.glsl"
+#include "RayScene.glsl"
+#include "GI.glsl"
+
+layout(push_constant, scalar) uniform Push {
+    uint64_t frame, volume, materials;
+} pc;
+layout(local_size_x = 64) in;
+
+vec3 srgbToLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+
+void main() {
+    GIVolumeRef vol = GIVolumeRef(pc.volume);
+    FrameRef frame = FrameRef(pc.frame);
+    uint entry = GIDueRef(vol.v.due).e[gl_WorkGroupID.x]; // (a due probe: GIScroll.comp's list)
+    uint cascade = entry >> 16, probe = entry & 0xFFFFu, ray = gl_LocalInvocationID.x;
+    ivec3 d = ivec3(vol.v.dims.xyz);
+    GICascade c = vol.v.c[cascade];
+    uint64_t tlas = vol.v.tlas, geometries = vol.v.geometries, indices = vol.v.indices, vertices = vol.v.vertices;
+    ivec3 s = giProbeStorage(probe, d);
+    vec3 origin = giProbePosition(c, giProbeCell(c, s, d));
+    vec3 dir = giRayDirection(mat3(vol.v.rotation), vol.v.dims.w, ray);
+    float maxDist = c.camFrac.w * 24.0;
+    vec4 env = frame.f.env;
+    bool physical = env.w > 0.5;
+    float exposure = max(physical ? EnvLightRef(frame.f.envLight).e.c[9].w * env.z : env.z, 1e-9); // (stored as shown)
+
+    vec3 radiance;
+    float dist;
+    rayQueryEXT rq;
+    RAY_TRACE(rq, tlas, origin, dir, 0.0, maxDist, geometries, indices, vertices, pc.materials)
+    if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+        float t = rayQueryGetIntersectionTEXT(rq, true);
+        RayHit h = rayHit(rq, dir, geometries, indices, vertices);
+        if (h.backFace) {
+            radiance = vec3(0.0);
+            dist = -t * 0.2;
+        } else {
+            Material m = MaterialRef(pc.materials).m[h.material];
+            vec3 tex = (m.flags & MAT_TEXTURED) != 0u ? textureLod(gTextures[nonuniformEXT(m.texture)], h.uv, 2.0 + log2(1.0 + t * 0.25)).rgb : vec3(1.0);
+            vec3 albedo = min(srgbToLinear(unpackUnorm4x8(m.color).rgb) * tex, vec3(0.9)) * vol.v.params.w;
+            vec3 p = origin + dir * t;
+            vec3 n = h.normal;
+            // the main light (sun, or the moon by night) and the sky, or the route's
+            vec3 l = frame.f.lightDir.xyz;
+            vec3 mainE, skyE;
+            if (physical) {
+                EnvLightRef el = EnvLightRef(frame.f.envLight);
+                mainE = frame.f.sunDir.y > 0.0 ? el.e.c[9].rgb : el.e.c[10].rgb;
+                skyE = shIrradiance(el.e, n);
+            } else {
+                mainE = frame.f.routeSun.rgb;
+                skyE = frame.f.routeAmbient.rgb;
+            }
+            float nl = dot(n, l);
+            vec3 direct = vec3(0.0);
+            if (nl > 0.0 && !rayOccluded(tlas, p + n * 0.05, l, 0.0, 2000.0)) direct = mainE * nl;
+            // the bounces before: last frame's volumes at the hit (or the open sky beyond them)
+            vec4 gi = giIrradiance(pc.volume, p, n, -dir, exposure);
+            vec3 indirect = mix(skyE, gi.rgb, gi.w);
+            // emission as light: openBVE content mostly makes whole lit objects (a station roof by
+            // night) emissive to show them lit, not to light the place: its texture's colour, a
+            // fraction of what it shows (kEmissionLight)
+            const float kEmissionLight = 0.15;
+            vec3 emissive = srgbToLinear(unpackUnorm4x8(m.emissive).rgb) * tex * (float(m.emissive >> 24) / 16.0) * (1.3 * kEmissionLight / exposure);
+            radiance = albedo / 3.14159265 * (direct + indirect) + emissive;
+            dist = t;
+        }
+    } else {
+        // the sky (the environment map, sharp), or the route's ambient light
+        if (physical) radiance = textureLod(gTextures[nonuniformEXT(uint(env.x))], envOctUv(dir), 0.0).rgb;
+        else radiance = frame.f.routeAmbient.rgb / 3.14159265;
+        dist = maxDist;
+    }
+    if (any(isnan(radiance)) || any(isinf(radiance))) radiance = vec3(0.0);
+    radiance = min(radiance * exposure, vec3(60000.0)); // (as shown: half floats)
+    GIRayRef(c.rays).r[probe * vol.v.dims.w + ray] = uvec2(packHalf2x16(radiance.rg), packHalf2x16(vec2(radiance.b, dist)));
+}

@@ -5,6 +5,7 @@
 #include "ctc/ControlCenter.hpp"
 #include "phx/core/Log.hpp"
 #include "render/SceneStreamer.hpp"
+#include "route/ScreenDoors.hpp"
 #include "sim/World.hpp"
 #include "world/WorldScene.hpp"
 
@@ -50,6 +51,7 @@ void DynamicScene::gather(const Simulation& sim, const Inputs& in) {
     backfaceCulling_ = in.backfaceCulling;
     stats_ = {};
     items_.clear();
+    rayItems_.clear();
     ScriptContext ctx(sim);
     gatherRoute(sim, ctx);
     gatherWorld();
@@ -84,10 +86,18 @@ void DynamicScene::gatherRoute(const Simulation& sim, ScriptContext& ctx) {
 }
 
 void DynamicScene::gatherWorld() {
-    // static placements are the GPU scene's; signal heads change with their aspect
+    // static placements are the GPU scene's; signal heads change with their aspect, screen door
+    // leaves slide with their platform's doors
     if (!world_) return;
     const FrameView& v = in_->view;
     world_->forEach([&](const world::ScenePlacement& p) {
+        if (p.door) {
+            if (glm::length(p.position - v.camera) > v.viewDistance + 50.0) return;
+            const double open = worldDoors_ ? std::clamp(worldDoors_(p.door->platform), 0.0, 1.0) : 0.0;
+            emitStatic(p.object, p.rotation, p.position + p.rotation[2] * (double(p.door->dir) * psd::kTravel * open), {});
+            ++stats_.placementsVisible;
+            return;
+        }
         if (!p.signal || glm::length(p.position - v.camera) > v.viewDistance + 200.0) return;
         emitStatic(world_->signalObject(*p.signal, worldAspect_ ? worldAspect_(*p.signal) : 0), p.rotation, p.position, {});
         ++stats_.placementsVisible;
@@ -95,6 +105,7 @@ void DynamicScene::gatherWorld() {
 }
 
 void DynamicScene::gatherPlayerTrain(const Simulation& sim, ScriptContext& ctx) {
+    if (!sim.playerOnTrack()) return; // a spectator: no train of their own
     const TrainSim& t = *sim.train;
     const TrainDef& def = t.def();
     const FrameView& v = in_->view;
@@ -115,6 +126,7 @@ void DynamicScene::gatherPlayerTrain(const Simulation& sim, ScriptContext& ctx) 
         if ((!eyeInside || in_->cabSunlight) && def.cars[i].exterior != kNoObject) {
             Emit body = e;
             body.mask = eyeInside ? kCaster : u8(kView | kCaster);
+            body.traced = !eyeInside; // (the car around the eye would close the GI probes in)
             emit(def.cars[i].exterior, carRotation(c, def.cars[i].reversed), c.position, carAnim_[i], ctx, body);
         }
         if (!eyeInside) continue;
@@ -144,8 +156,14 @@ void DynamicScene::gatherOtherTrains(const Simulation& sim, ScriptContext& ctx) 
     ctx.trainObject = true;
     ctx.section.reset();
     if (traffic_.size() != sim.traffic.size()) traffic_.resize(sim.traffic.size());
+    const FrameView& v = in_->view;
     for (std::size_t k = 0; k < sim.traffic.size(); ++k) {
-        if (sim.traffic[k].active()) emitTrainCars(sim.traffic[k].train(), traffic_[k], ctx);
+        const TrainSim& t = sim.traffic[k].train();
+        // a whole train beyond the view distance: not looked at car by car (a timetable's many
+        // trains, their animation scripts run every frame, were a third of a debug frame)
+        const bool seen = sim.traffic[k].active() && !t.cars.empty() &&
+                          glm::length(t.cars[t.cars.size() / 2].position - v.camera) < v.viewDistance + 0.5 * t.length() + 100.0;
+        if (seen) emitTrainCars(t, traffic_[k], ctx);
         else traffic_[k].prev.clear();
     }
     // other players' trains (multiplayer)
@@ -166,6 +184,7 @@ void DynamicScene::emitTrainCars(const TrainSim& t, TrainState& ts, ScriptContex
         const CarPose& c = t.cars[i];
         Emit e;
         e.motion = ts.prev.empty() ? glm::dvec3(0.0) : ts.prev[i] - c.position;
+        e.traced = true;
         ctx.car = int(i);
         ctx.trackPosition = 0.5 * (c.frontAxle + c.rearAxle);
         emit(def.cars[i].exterior, carRotation(c, def.cars[i].reversed), c.position, ts.cars[i], ctx, e);
@@ -179,7 +198,12 @@ void DynamicScene::gatherControlCenter() {
     const RigidPose& f = ctc_->frame();
     Emit e;
     e.mask = kView; // lit by its own lamps: the roof casts no sun shadow into the room
+    // the whole room at once: out of view (driving elsewhere) its thousands of board items are not
+    // looked at one by one. The radius only grows (a frame's new spread shows from the next).
+    const FrameView& v = in_->view;
+    if (ctcRadius_ > 0.0 && (glm::length(f.position - v.camera) > v.viewDistance + ctcRadius_ || !v.visible(f.position, f32(ctcRadius_)))) return;
     for (const ctc::Drawable& d : ctc_->drawables()) {
+        ctcRadius_ = std::max(ctcRadius_, glm::length(d.pose.position) + 10.0); // (+ the largest item's size)
         if (d.object == kNoObject) continue;
         e.brightness = d.brightness;
         emitStatic(d.object, f.rotation * d.pose.rotation, f.position + f.rotation * d.pose.position, e);
@@ -196,6 +220,10 @@ void DynamicScene::emitStatic(ObjectId id, const glm::dmat3& rot, const glm::dve
     const FrameView& v = in_->view;
     const GPUMesh* mesh = meshes_.drawable(id, v.frame, v.priority(pos));
     if (!mesh || mesh->draws.empty()) return;
+    if (e.traced && glm::distance(pos, v.camera) < 600.0) {
+        const GPUInstance r = makeInstance(rot, pos - v.camera, {}, 1.0f);
+        rayItems_.push_back({id, r.row0, r.row1, r.row2});
+    }
     u8 flags = 0;
     if ((e.mask & kView) && v.visible(pos, mesh->radius)) flags |= kView;
     if ((e.mask & kCaster) && !cascades_.empty() && casterVisible(pos, mesh->radius + glm::length(mesh->center))) flags |= kCaster;

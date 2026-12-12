@@ -1,3 +1,4 @@
+#include "phx/gpu/MemoryLedger.hpp"
 #include "render/HiZ.hpp"
 
 #include "phx/gpu/VulkanContext.hpp"
@@ -42,7 +43,7 @@ void HiZ::destroy() {
     for (VkImageView& v : mips_)
         if (v) vkDestroyImageView(ctx_.device, v, nullptr), v = VK_NULL_HANDLE;
     if (all_) vkDestroyImageView(ctx_.device, all_, nullptr), all_ = VK_NULL_HANDLE;
-    if (image_) vmaDestroyImage(ctx_.allocator, image_, allocation_), image_ = VK_NULL_HANDLE;
+    if (image_) phx::gpu::untrack(ctx_.allocator, allocation_), vmaDestroyImage(ctx_.allocator, image_, allocation_), image_ = VK_NULL_HANDLE;
     built_ = false;
 }
 
@@ -64,6 +65,7 @@ void HiZ::resize(VkExtent2D render) {
     VmaAllocationCreateInfo ai{};
     ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     VK_CHECK(vmaCreateImage(ctx_.allocator, &ci, &ai, &image_, &allocation_, nullptr));
+    phx::gpu::track(ctx_.allocator, allocation_, phx::gpu::GpuUse::Targets);
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = image_;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;

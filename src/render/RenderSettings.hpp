@@ -62,6 +62,7 @@ struct RenderSettings {
     // horizontal plane by d² (1 − 0.13) / 2R, 7 m at 10 km. Off: a flat world.
     bool earthCurvature = true;
     u32 uploadMBPerFrame = 48;
+    f32 streamBudgetMs = 2.0f; // CPU time a frame spends making uploaded images and meshes resident (0: no limit)
     TextureSettings textures;
     GeometrySettings geometry;
     // sun shadows (cascaded shadow maps)
@@ -74,6 +75,12 @@ struct RenderSettings {
     bool ssao = true;
     f32 ssaoRadius = 1.2f;   // m
     f32 ssaoStrength = 1.0f;
+    // global illumination (render/GlobalIllumination: probe volumes traced with hardware ray
+    // queries; without them the sky's light alone), shadows of lamps (headlights) by ray queries,
+    // the eye's adaptation to the scene (render/Exposure)
+    bool gi = true;
+    bool lampShadows = true;
+    bool autoExposure = true;
     // lighting and output grade (0 = off)
     f32 hemisphere = 1.0f;   // sky / ground ambient
     f32 specular = 0.15f;    // sun highlight
@@ -102,12 +109,17 @@ struct RenderStats {
     std::size_t vertexBytes = 0, indexBytes = 0, vertexCapacity = 0, indexCapacity = 0;
     std::size_t meshesResident = 0, meshesPending = 0;
     std::size_t vramUsage = 0, vramBudget = 0;
-    std::array<f32, 7> gpuMs{}; // smoothed per pass, see kGpuPassNames
+    std::array<f32, 8> gpuMs{}; // smoothed per pass, see kGpuPassNames
     bool gpuTimed = false;      // timestamps supported and read back
     ThreadPool::Load jobs;      // streaming workers
     u32 presentedPerFrame = 1;  // 1 + DLSS-G generated frames
+    // ray tracing and GI (0 without ray queries)
+    bool rayQuery = false, gi = false;
+    u32 rayObjects = 0, rayPending = 0;
+    std::size_t blasBytes = 0;
+    f32 adaptation = 1.0f, sceneLuminance = 0.0f; // the eye's adaptation (render/Exposure)
 };
 
-inline constexpr std::array<std::string_view, 7> kGpuPassNames{"shadow", "scene", "ssao", "aa", "post", "ui", "present"};
+inline constexpr std::array<std::string_view, 8> kGpuPassNames{"gi", "shadow", "scene", "ssao", "aa", "post", "ui", "present"};
 
 } // namespace ots

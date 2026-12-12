@@ -21,7 +21,7 @@ RenderDevice::RenderDevice(Window& window, bool validation, bool vsync, VkDevice
     gpuProfiler_ = std::make_unique<GPUProfiler>(*ctx_, kFrames);
     for (Slot& s : slots_) {
         VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-        pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT; // (reset as a whole each frame: see begin())
         pci.queueFamilyIndex = ctx_->graphics.family;
         VK_CHECK(vkCreateCommandPool(ctx_->device, &pci, nullptr, &s.pool));
         VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -60,10 +60,11 @@ void RenderDevice::ensureSwapchain(u32 extraImages, bool vsync, bool force) {
 void RenderDevice::recreateSwapchain() {
     vkDeviceWaitIdle(ctx_->device);
     swapchain_->recreate(window_.framebufferSize());
+    swapchainStale_ = false;
 }
 
 bool RenderDevice::swapchainMatchesWindow() const {
-    return window_.framebufferSize() == Extent2D{swapchain_->extent.width, swapchain_->extent.height};
+    return !swapchainStale_ && window_.framebufferSize() == Extent2D{swapchain_->extent.width, swapchain_->extent.height};
 }
 
 std::optional<RenderDevice::Frame> RenderDevice::begin(u32 generated, bool vsync) {
@@ -89,7 +90,9 @@ std::optional<RenderDevice::Frame> RenderDevice::begin(u32 generated, bool vsync
     f.waitedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitStart).count();
     steerPace(f.waitedMs, vsync, generated);
 
-    VK_CHECK(vkResetCommandBuffer(f.cmd, 0));
+    // the slot's pool reset as a whole, its memory kept (no RELEASE_RESOURCES): the driver records
+    // the next frame into what the last one used instead of allocating again
+    VK_CHECK(vkResetCommandPool(ctx_->device, s.pool, 0));
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_CHECK(vkBeginCommandBuffer(f.cmd, &bi));
@@ -129,7 +132,7 @@ bool RenderDevice::submit(const Frame& f) {
         const VkResult r = vkQueuePresentKHR(ctx_->graphics.queue, &pi);
         outOfDate |= r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR;
     }
-    if (outOfDate) recreateSwapchain();
+    if (outOfDate) swapchainStale_ = true; // (made again by the window's thread: swapchainMatchesWindow() says no)
     slot_ = (slot_ + 1) % kFrames;
     return !outOfDate;
 }

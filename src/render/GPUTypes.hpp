@@ -83,6 +83,37 @@ struct GPUFrame {
     // clouds (shaders/Clouds.glsl, render/FrameLighting)
     glm::vec4 clouds;              // x: base (m), y: thickness (m), z: coverage 0..1, w: darkness 0..1 (rain clouds)
     glm::vec4 cloudOffset;         // xy: the camera's place in the cloud field (m, wraps every kCloudPeriod), z: camera height (m), w: stratus 0..1
+    // global illumination and ray queries (render/GlobalIllumination, render/RayScene)
+    u64 gi;                        // GPUGIVolume*, 0: no volumes (the sky's light alone)
+    u64 tlas;                      // this frame's TLAS, 0: no ray queries (lamp shadows)
+    u64 exposure;                  // GPUExposure* (render/Exposure): the eye's adaptation to the scene, 0: none
+    u64 rayGeometries;             // RayScene's hit records (with tlas)
+};
+
+// The GI volumes of a frame (shaders/GI.glsl).
+struct GPUGICascade {
+    glm::ivec4 baseRel, baseWrap, prevBaseWrap, baseDelta, camWrap;
+    glm::vec4 camFrac;  // xyz: camera − its cell's corner, w: spacing
+    glm::uvec4 slots;   // sampled irradiance / visibility, storage irradiance / visibility
+    u64 state, rays;
+};
+static_assert(sizeof(GPUGICascade) == 128);
+struct GPUGIVolume {
+    std::array<GPUGICascade, 3> c;
+    glm::uvec4 dims;    // probes per cascade, w: rays per probe
+    glm::vec4 params;   // x: max hysteresis, y: cascades, z: frame, w: energy per bounce
+    glm::mat4 rotation;
+    glm::uvec4 update;  // per cascade: every n-th frame
+    u64 tlas, geometries, vertices, indices;
+    u64 due;            // the due probes, compacted (indirect dispatch + list)
+};
+
+// The eye's adaptation (shaders/Exposure.comp → Tonemap.frag).
+struct GPUExposure {
+    f32 scale;     // × the scene (1: as the sky's exposure says)
+    f32 luminance; // the scene's mean (log average, exposed)
+    f32 target;    // the scale it eases towards
+    f32 pad;
 };
 inline constexpr double kCloudPeriod = 65536.0; // the cloud field repeats (shaders/Clouds.glsl)
 

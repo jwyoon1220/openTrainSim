@@ -3,13 +3,20 @@
 // "셰이딩"): scene-referred light, physically based (GGX / Smith / Schlick, Lambert), from
 //  * the main light (sun, or the moon by night) with its cascaded shadows,
 //  * the sky (its spherical-harmonic irradiance, its prefiltered environment for reflections),
-//  * this frame's lamps (headlights, platform lights; Lights.glsl),
+//    or where the GI volumes cover the point their irradiance (sky and bounced light as it
+//    really reaches it, GI.glsl) with the sky's reflection scaled by how much of it is seen,
+//  * this frame's lamps (headlights, signal lamps; Lights.glsl; shadowed by ray queries in the
+//    opaque pass when the device has them: RAY_QUERY),
 //  * emission,
 // then aerial fog towards the sky's horizon light, all × exposure (Frame.env.z). Content without
 // physical material data (openBVE) gets roughness from the material table and no metal.
 #include "Common.glsl"
+#ifdef RAY_QUERY
+#include "RayScene.glsl" // (lamp shadows: Lights.glsl)
+#endif
 #include "Lights.glsl"
 #include "Clouds.glsl"
+#include "GI.glsl"
 layout(location = 0) in vec2 vUv;
 layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec3 vView;
@@ -163,6 +170,16 @@ void main() {
             mainE = fr.routeSun.rgb;
             skyE = fr.routeAmbient.rgb;
             skySpec = fr.routeAmbient.rgb / kPi;
+        }
+        // global illumination: the light that really reaches here (tunnels, roofs, a lit wall)
+        if (fr.gi != 0ul) {
+            vec4 gi = giIrradiance(fr.gi, vView, n, v, exposure);
+            if (gi.w > 0.0) {
+                const vec3 lum = vec3(0.2126, 0.7152, 0.0722);
+                float seen = clamp(dot(gi.rgb, lum) / max(dot(skyE, lum), 1e-6), 0.0, 1.0);
+                skySpec *= mix(1.0, seen, gi.w);
+                skyE = mix(skyE, gi.rgb, gi.w);
+            }
         }
         float nl = max(dot(n, l), 0.0);
         float shadow = nl > 0.0 ? sunShadow(fr, vView, normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0), nl) : 1.0;

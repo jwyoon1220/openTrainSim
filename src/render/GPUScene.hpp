@@ -88,6 +88,13 @@ public:
     // `pc` gets this scene's addresses.
     void draw(VkCommandBuffer cmd, u32 slot, DrawBucket bucket, PushConstants pc) const;
     [[nodiscard]] bool empty() const { return liveInstances_ == 0; }
+    // This frame's placements for other passes (the ray tracing instances): the instance pool,
+    // the batch table of `slot` (written by prepare()) and their counts.
+    struct Source {
+        VkDeviceAddress instances = 0, batches = 0;
+        u32 batchCount = 0, instanceCount = 0;
+    };
+    [[nodiscard]] Source source(u32 slot) const;
 
     struct Stats {
         u32 batches = 0, instances = 0;          // live

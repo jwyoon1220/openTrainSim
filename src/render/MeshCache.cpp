@@ -1,4 +1,9 @@
+#include <cstdio>
 #include "render/MeshCache.hpp"
+#include <sstream>
+#include "util/Text.hpp"
+#include "util/IOThread.hpp"
+#include "phx/profile/Profiler.hpp"
 
 #include <meshoptimizer.h>
 #include "util/Platform.hpp"
@@ -13,15 +18,33 @@
 #include <algorithm>
 #include <unordered_map>
 
+
 namespace ots {
+
+namespace {
+VkBufferUsageFlags rayInput(const phx::VulkanContext& ctx) { return ctx.caps.rayQuery ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0; }
+// The heaps grow with the GPU: a twelfth of its memory for vertices (512 MB – 1.5 GB), a quarter of
+// that for indices, never below the settings. A heap smaller than what the streamer keeps in view
+// evicts and reloads the same objects every frame (a big world with a long train: ~10 fps).
+GeometrySettings sized(const phx::VulkanContext& ctx, GeometrySettings s) {
+    const u64 vram = ctx.caps.deviceLocalBytes >> 20;
+    const u32 vertexMB = u32(std::clamp<u64>(vram / 12, 512, 1536));
+    s.vertexHeapMB = std::max(s.vertexHeapMB, vertexMB);
+    s.indexHeapMB = std::max(s.indexHeapMB, vertexMB / 4);
+    return s;
+}
+} // namespace
 
 MeshCache::MeshCache(phx::VulkanContext& ctx, phx::UploadQueue& upload, ThreadPool& pool, ObjectLibrary& lib, MaterialTable& materials,
                      GeometrySettings s)
-    : ctx_(ctx), upload_(upload), pool_(pool), lib_(lib), materials_(materials), settings_(s),
-      vertices_(ctx, VkDeviceSize(s.vertexHeapMB) * 1024 * 1024 / sizeof(GPUVertex), sizeof(GPUVertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT),
-      indices_(ctx, VkDeviceSize(s.indexHeapMB) * 1024 * 1024 / sizeof(u16), sizeof(u16), VK_BUFFER_USAGE_INDEX_BUFFER_BIT) {}
+    : ctx_(ctx), upload_(upload), pool_(pool), lib_(lib), materials_(materials), settings_(sized(ctx, s)),
+      // (with ray queries the heaps are also the acceleration structures' triangles, and the
+      // shaders fetch indices of a hit through their address)
+      vertices_(ctx, VkDeviceSize(settings_.vertexHeapMB) * 1024 * 1024 / sizeof(GPUVertex), sizeof(GPUVertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | rayInput(ctx)),
+      indices_(ctx, VkDeviceSize(settings_.indexHeapMB) * 1024 * 1024 / sizeof(u16), sizeof(u16), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | rayInput(ctx)) {}
 
 MeshCache::~MeshCache() {
+    ioThread().cancel(this); // (before the workers: a disk-cache miss hands a build to them)
     for (Entry& e : entries_) pool_.cancel(e.job);
     pool_.waitIdle();
     for (Entry& e : entries_)
@@ -56,14 +79,14 @@ u64 fnv(const void* d, std::size_t n, u64 h = 0xcbf29ce484222325ull) {
     return h;
 }
 template <class T>
-void put(std::ofstream& o, const T& v) { o.write(reinterpret_cast<const char*>(&v), sizeof(T)); }
-void putStr(std::ofstream& o, const std::string& s) {
+void put(std::ostream& o, const T& v) { o.write(reinterpret_cast<const char*>(&v), sizeof(T)); }
+void putStr(std::ostream& o, const std::string& s) {
     put(o, u32(s.size()));
     o.write(s.data(), std::streamsize(s.size()));
 }
 template <class T>
-bool get(std::ifstream& f, T& v) { return bool(f.read(reinterpret_cast<char*>(&v), sizeof(T))); }
-bool getStr(std::ifstream& f, std::string& s) {
+bool get(std::istream& f, T& v) { return bool(f.read(reinterpret_cast<char*>(&v), sizeof(T))); }
+bool getStr(std::istream& f, std::string& s) {
     u32 n = 0;
     if (!get(f, n) || n > (1u << 16)) return false;
     s.resize(n);
@@ -73,7 +96,18 @@ bool getStr(std::ifstream& f, std::string& s) {
 
 std::filesystem::path MeshCache::meshCacheFile(const ObjectRecord& r) {
     const std::string path = r.path.string();
-    if (path.empty() || path.starts_with("<procedural>") || r.path.extension() == ".animated" || r.path.extension() == ".ANIMATED") return {};
+    if (path.empty() || r.path.extension() == ".animated" || r.path.extension() == ".ANIMATED") return {};
+    if (path.starts_with("<procedural>")) {
+        // track blocks: their key names everything they are built from and the builder's version
+        // (route/TrackBuilder BlockSpec::key, kBlockMeshVersion); other procedural objects are
+        // not cached
+        if (!path.starts_with("<procedural>/trk")) return {};
+        u64 h = fnv(path.data(), path.size());
+        const u8 v[4] = {u8(r.variant.mirror), u8(r.variant.deform), 2 /* pack format */, 1 /* procedural */};
+        h = fnv(v, sizeof(v), h);
+        static const std::filesystem::path dir = userCacheDir() / "meshes" / "v1";
+        return dir / std::format("{:02x}", u32(h & 0xFF)) / std::format("{:016x}.mesh", h);
+    }
     std::error_code ec;
     const auto size = std::filesystem::file_size(r.path, ec);
     if (ec) return {};
@@ -110,8 +144,13 @@ bool MeshCache::cook(ObjectLibrary& lib, ObjectId id, std::vector<Material>& mat
 }
 
 bool MeshCache::loadCachedMesh(const std::filesystem::path& file, Packed& p) {
-    std::ifstream f(file, std::ios::binary);
-    if (!f) return false;
+    const auto bytes = readBinaryFile(file);
+    return bytes && parseCachedMesh(*bytes, p);
+}
+
+bool MeshCache::parseCachedMesh(std::string_view bytes, Packed& p) {
+    MemoryStreamBuffer buffer(bytes);
+    std::istream f(&buffer);
     char magic[8];
     if (!f.read(magic, 8) || std::memcmp(magic, kMeshMagic, 8) != 0) return false;
     u32 nv = 0, ni = 0, nd = 0, nm = 0;
@@ -141,31 +180,25 @@ bool MeshCache::loadCachedMesh(const std::filesystem::path& file, Packed& p) {
     return true;
 }
 
-void MeshCache::saveCachedMesh(const std::filesystem::path& file, const Packed& p) {
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    const std::filesystem::path tmp = file.string() + std::format(".{:x}.tmp", std::hash<std::thread::id>{}(std::this_thread::get_id()));
-    {
-        std::ofstream o(tmp, std::ios::binary);
-        if (!o) return;
-        o.write(kMeshMagic, 8);
-        put(o, u32(p.vertices.size())), put(o, u32(p.indices.size())), put(o, u32(p.draws.size())), put(o, u32(p.materials.size()));
-        put(o, p.radius), put(o, p.center);
-        o.write(reinterpret_cast<const char*>(p.vertices.data()), std::streamsize(p.vertices.size() * sizeof(GPUVertex)));
-        o.write(reinterpret_cast<const char*>(p.indices.data()), std::streamsize(p.indices.size() * sizeof(u16)));
-        for (const PackedDraw& d : p.draws) {
-            put(o, d.vertexBase), put(o, d.indexBase), put(o, d.indexCount), put(o, d.material), put(o, u8(d.doubleSided));
-            put(o, d.lodBase), put(o, d.lodCount), put(o, d.lodError);
-        }
-        for (const Material& m : p.materials) {
-            put(o, m.color), put(o, m.emissive), putStr(o, m.texture), put(o, u8(m.colorKey)), put(o, m.keyR), put(o, m.keyG), put(o, m.keyB);
-            put(o, u8(m.blend)), put(o, u8(m.wrap)), put(o, m.glowHalfDistance), putStr(o, m.normalTexture), putStr(o, m.ormTexture);
-            put(o, m.roughness), put(o, m.metallic), put(o, m.normalScale), put(o, m.emissiveStrength);
-        }
-        if (!o) return;
+void MeshCache::saveCachedMesh(const std::filesystem::path& file, const Packed& p) { writeFileAtomic(file, serializeMesh(p)); }
+
+std::string MeshCache::serializeMesh(const Packed& p) {
+    std::ostringstream o(std::ios::binary);
+    o.write(kMeshMagic, 8);
+    put(o, u32(p.vertices.size())), put(o, u32(p.indices.size())), put(o, u32(p.draws.size())), put(o, u32(p.materials.size()));
+    put(o, p.radius), put(o, p.center);
+    o.write(reinterpret_cast<const char*>(p.vertices.data()), std::streamsize(p.vertices.size() * sizeof(GPUVertex)));
+    o.write(reinterpret_cast<const char*>(p.indices.data()), std::streamsize(p.indices.size() * sizeof(u16)));
+    for (const PackedDraw& d : p.draws) {
+        put(o, d.vertexBase), put(o, d.indexBase), put(o, d.indexCount), put(o, d.material), put(o, u8(d.doubleSided));
+        put(o, d.lodBase), put(o, d.lodCount), put(o, d.lodError);
     }
-    std::filesystem::rename(tmp, file, ec);
-    if (ec) std::filesystem::remove(tmp, ec);
+    for (const Material& m : p.materials) {
+        put(o, m.color), put(o, m.emissive), putStr(o, m.texture), put(o, u8(m.colorKey)), put(o, m.keyR), put(o, m.keyG), put(o, m.keyB);
+        put(o, u8(m.blend)), put(o, u8(m.wrap)), put(o, m.glowHalfDistance), putStr(o, m.normalTexture), putStr(o, m.ormTexture);
+        put(o, m.roughness), put(o, m.metallic), put(o, m.normalScale), put(o, m.emissiveStrength);
+    }
+    return std::move(o).str();
 }
 
 void MeshCache::request(ObjectId id, JobPriority priority) {
@@ -180,36 +213,46 @@ void MeshCache::request(ObjectId id, JobPriority priority) {
     e.state = State::Loading;
     e.priority = priority;
     ++inFlight_;
-    e.job = pool_.submit(
-        [this, id] {
-            Packed p;
-            p.id = id;
-            ObjectRecord& r = lib_[id];
-            // the disk cache: parsed, packed, simplified before (asset cooking, earlier runs)
-            const std::filesystem::path cacheFile = settings_.diskCache ? meshCacheFile(r) : std::filesystem::path{};
-            if (!cacheFile.empty() && loadCachedMesh(cacheFile, p)) {
-                p.ok = true;
-                std::lock_guard lock(doneMutex_);
-                done_.push_back(std::move(p));
-                return;
-            }
-            if (lib_.load(id)) {
-                if (r.kind == ObjectKind::Animated) {
+    e.job = {};
+    // the disk cache first, on the I/O thread (parsed, packed, simplified before: asset cooking,
+    // earlier runs); what is not there is built by a worker
+    ioThread().post(this, priority, [this, id, priority] {
+        const std::filesystem::path cacheFile = settings_.diskCache ? meshCacheFile(lib_[id]) : std::filesystem::path{};
+        if (!cacheFile.empty())
+            if (const auto bytes = readBinaryFile(cacheFile)) {
+                Packed p;
+                p.id = id;
+                if (parseCachedMesh(*bytes, p)) {
                     p.ok = true;
-                    p.animated = true;
-                } else if (auto mesh = r.mesh) {
-                    pack(*mesh, p);
-                    p.ok = true;
-                    p.radius = r.radius;
-                    p.center = 0.5f * (r.bmin + r.bmax);
-                    lib_.releaseMesh(id, true); // the GPU copy is the only one kept
-                    if (!cacheFile.empty()) saveCachedMesh(cacheFile, p);
+                    std::lock_guard lock(doneMutex_);
+                    done_.push_back(std::move(p));
+                    return;
                 }
             }
-            std::lock_guard lock(doneMutex_);
-            done_.push_back(std::move(p));
-        },
-        priority);
+        pool_.submit([this, id, cacheFile] { build(id, cacheFile); }, priority);
+    });
+}
+
+// A worker: the object parsed and packed; its pack written to the disk cache by the I/O thread.
+void MeshCache::build(ObjectId id, const std::filesystem::path& cacheFile) {
+    Packed p;
+    p.id = id;
+    ObjectRecord& r = lib_[id];
+    if (lib_.load(id)) {
+        if (r.kind == ObjectKind::Animated) {
+            p.ok = true;
+            p.animated = true;
+        } else if (auto mesh = r.mesh) {
+            pack(*mesh, p);
+            p.ok = true;
+            p.radius = r.radius;
+            p.center = 0.5f * (r.bmin + r.bmax);
+            lib_.releaseMesh(id, true); // the GPU copy is the only one kept
+            if (!cacheFile.empty()) ioThread().write(cacheFile, serializeMesh(p));
+        }
+    }
+    std::lock_guard lock(doneMutex_);
+    done_.push_back(std::move(p));
 }
 
 // Automatic LOD: a big draw (600+ triangles) gets two simplified index lists over its own vertices
@@ -299,26 +342,35 @@ bool MeshCache::upload(Packed& p) {
     if (!upload_.canFit(vbytes + ibytes + 64)) return false;
     GPUMesh m;
     if (!p.vertices.empty()) {
+        if (heapFullFrame_ == frame_) return false; // (full this frame already: the rest waits for the next)
         if (!vertices_.allocate(p.vertices.size(), m.vertices) || !indices_.allocate(p.indices.size(), m.indices)) {
             vertices_.free(m.vertices, 0);
-            // heap full: evict the least recently used unpinned object and retry next frame
-            ObjectId victim = kNoObject;
-            u64 oldest = ~0ull;
-            for (ObjectId i = 0; i < entries_.size(); ++i) {
+            // Heap full: one scan this frame (not one per waiting mesh: that was O(waiting × objects)
+            // every frame), evicting least recently used unpinned objects until this mesh would fit;
+            // their space returns after the heap's retire delay, so the upload is tried again then.
+            PHX_PROFILE_SCOPE("MeshCache::evictForSpace");
+            heapFullFrame_ = frame_;
+            std::vector<std::pair<u64, ObjectId>> lru;
+            for (const ObjectId i : residentIds_) {
                 const Entry& x = entries_[i];
-                if (x.state == State::Resident && !x.pinned && !x.animated && x.lastUsed + 2 < frame_ && x.lastUsed < oldest) {
-                    oldest = x.lastUsed;
-                    victim = i;
-                }
+                if (!x.pinned && x.lastUsed + 2 < frame_) lru.emplace_back(x.lastUsed, i);
             }
-            if (victim == kNoObject) {
+            std::ranges::sort(lru);
+            VkDeviceSize freedV = 0, freedI = 0;
+            const VkDeviceSize needV = p.vertices.size(), needI = p.indices.size(); // (heap ranges count elements)
+            std::size_t evicted = 0;
+            for (const auto& [used, id] : lru) {
+                if (freedV >= needV && freedI >= needI) break;
+                freedV += entries_[id].mesh.vertices.size, freedI += entries_[id].mesh.indices.size;
+                evict(id);
+                ++evicted;
+            }
+            if (!evicted) {
                 if (!heapFullWarned_) // once: it repeats every frame while the scene doesn't fit
                     phx::log::warn("geometry heap full ({} MB vertices / {} MB indices): raise [render] vertexHeapMB / indexHeapMB",
                                    settings_.vertexHeapMB, settings_.indexHeapMB);
                 heapFullWarned_ = true;
-                return false;
             }
-            evict(victim);
             return false;
         }
         upload_.uploadBuffer(vertices_.buffer().buffer, m.vertices.offset * sizeof(GPUVertex), p.vertices.data(), vbytes);
@@ -331,7 +383,8 @@ bool MeshCache::upload(Packed& p) {
         for (int k = 0; k < 2; ++k) g.lodFirst[k] = d.lodCount[k] ? u32(m.indices.offset) + d.lodBase[k] : 0, g.lodCount[k] = d.lodCount[k], g.lodError[k] = d.lodError[k];
         m.draws.push_back(g);
     }
-    m.materials = std::move(mats);
+    m.materials.clear();
+    for (const MaterialId id : mats) m.materials.push_back(materials_.handle(id));
     m.radius = p.radius;
     m.center = p.center;
     e.mesh = std::move(m);
@@ -340,6 +393,8 @@ bool MeshCache::upload(Packed& p) {
     e.animated = false;
     e.announced = false;
     e.job = {};
+    e.residentSlot = u32(residentIds_.size());
+    residentIds_.push_back(p.id);
     ++resident_;
     unannounced_.push_back(p.id);
     announcedVersion_ = ~0ull; // look again
@@ -349,17 +404,24 @@ bool MeshCache::upload(Packed& p) {
 void MeshCache::evict(ObjectId id) {
     Entry& e = entries_[id];
     if (e.state != State::Resident || e.animated) return;
-    if (e.announced && listener_) listener_->objectGone(id);
+    if (e.announced)
+        for (Listener* l : listeners_) l->objectGone(id);
     e.announced = false;
     vertices_.free(e.mesh.vertices);
     indices_.free(e.mesh.indices);
-    for (MaterialId m : e.mesh.materials) materials_.release(m);
+    for (const HMaterial m : e.mesh.materials) materials_.release(m);
     e.mesh = {};
     e.state = State::None;
+    // out of the resident list (the last one takes its place)
+    const ObjectId moved = residentIds_.back();
+    residentIds_[e.residentSlot] = moved;
+    entries_[moved].residentSlot = e.residentSlot;
+    residentIds_.pop_back();
     --resident_;
 }
 
-void MeshCache::update(u64 frame, double frameSeconds) {
+void MeshCache::update(u64 frame, double frameSeconds, std::chrono::steady_clock::time_point deadline) {
+    PHX_PROFILE_SCOPE("MeshCache::update");
     frame_ = frame;
     if (frameSeconds > 0) framesPerSecond_ = 0.95 * framesPerSecond_ + 0.05 * (1.0 / frameSeconds);
     vertices_.retireFrame();
@@ -373,7 +435,13 @@ void MeshCache::update(u64 frame, double frameSeconds) {
     const auto meshPriority = [&](const Packed& p) { return entries_[p.id].priority; };
     if (!std::ranges::is_sorted(waiting_, {}, meshPriority)) std::ranges::stable_sort(waiting_, {}, meshPriority);
     std::size_t keep = 0;
+    bool uploaded = false;
     for (std::size_t i = 0; i < waiting_.size(); ++i) {
+        if (uploaded && std::chrono::steady_clock::now() > deadline) { // out of time: the rest next frame
+            for (; i < waiting_.size(); ++i, ++keep)
+                if (keep != i) waiting_[keep] = std::move(waiting_[i]);
+            break;
+        }
         Packed& p = waiting_[i];
         Entry& e = entry(p.id);
         if (!p.ok) {
@@ -382,7 +450,10 @@ void MeshCache::update(u64 frame, double frameSeconds) {
             --inFlight_;
             continue;
         }
-        if (upload(p)) {
+        bool up;
+        { PHX_PROFILE_SCOPE("MeshCache::upload"); up = upload(p); }
+        if (up) {
+            uploaded = true;
             --inFlight_;
         } else {
             if (keep != i) waiting_[keep] = std::move(p); // self-move would empty the buffers
@@ -393,24 +464,32 @@ void MeshCache::update(u64 frame, double frameSeconds) {
 
     // static objects that became drawable (their textures settled): tell the listener. Readiness
     // only changes with the material table's version.
-    if (listener_ && !unannounced_.empty() && announcedVersion_ != materials_.version()) {
+    if (!listeners_.empty() && !unannounced_.empty() && announcedVersion_ != materials_.version()) {
+        PHX_PROFILE_SCOPE("MeshCache::announce");
         announcedVersion_ = materials_.version();
         std::erase_if(unannounced_, [&](ObjectId id) {
             Entry& e = entries_[id];
             if (e.state != State::Resident || e.animated || e.announced) return true; // gone or done meanwhile
             if (!std::ranges::all_of(e.mesh.draws, [&](const GPUDraw& d) { return materials_.ready(d.material); })) return false;
             e.announced = true;
-            listener_->objectReady(id, e.mesh);
+            for (Listener* l : listeners_) l->objectReady(id, e.mesh);
             return true;
         });
     }
 
-    // LRU eviction of objects not drawn for keepSeconds (time measured in frames)
-    if (frame % 30 == 0) {
+    // LRU eviction of objects not drawn for keepSeconds (time measured in frames): every resident
+    // mesh looked at once in 30 frames, a slice each frame (the whole object table at once was a
+    // hitch, and most of it is never resident)
+    if (!residentIds_.empty()) {
+        PHX_PROFILE_SCOPE("MeshCache::lruEvict");
         const u64 keepFrames = u64(std::max(1.0, settings_.keepSeconds * framesPerSecond_));
-        for (ObjectId id = 0; id < entries_.size(); ++id) {
-            Entry& e = entries_[id];
-            if (e.state == State::Resident && !e.pinned && !e.animated && e.lastUsed + keepFrames < frame) evict(id);
+        const std::size_t slice = residentIds_.size() / 30 + 1;
+        for (std::size_t n = 0; n < slice && !residentIds_.empty(); ++n) {
+            if (evictCursor_ >= residentIds_.size()) evictCursor_ = 0;
+            const ObjectId id = residentIds_[evictCursor_];
+            const Entry& e = entries_[id];
+            if (!e.pinned && e.lastUsed + keepFrames < frame) evict(id); // (the last one moves here: looked at next)
+            else ++evictCursor_;
         }
     }
 }
@@ -430,7 +509,7 @@ const GPUMesh* MeshCache::drawable(ObjectId id, u64 frame, JobPriority priority)
     if (e.state != State::Resident || e.animated) return nullptr;
     if (priority <= JobPriority::Near && !e.nearTextures) { // near now: the textures' full mip chains
         e.nearTextures = true;
-        for (const MaterialId m : e.mesh.materials) materials_.prioritize(m, JobPriority::Near);
+        for (const HMaterial m : e.mesh.materials) materials_.prioritize(materials_.idOf(m), JobPriority::Near);
     }
     // Material readiness only changes with the material table's version: cache it per mesh
     // instead of walking every draw every frame.

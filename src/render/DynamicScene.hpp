@@ -9,6 +9,7 @@
 //   drawInstances  gl_InstanceIndex → (instance, material), as the GPU scene's draws read them
 //   commands       VkDrawIndexedIndirectCommand, grouped into lists (one call per pipeline):
 //                  [opaque one-sided][opaque two-sided][translucent, back to front][shadow 0..3]
+#include "phx/memory/Pool.hpp"
 #include "render/FrameView.hpp"
 #include "render/MeshCache.hpp"
 #include "render/TextureCache.hpp"
@@ -36,6 +37,13 @@ namespace world {
 class WorldScene;
 }
 
+// A moving object the ray queries see (trains: their shade in the GI, on the platform, under
+// the cars): its object and camera-relative transform (GPUInstance rows).
+struct RayItem {
+    ObjectId object;
+    glm::vec4 row0, row1, row2;
+};
+
 struct DynamicDraws {
     static constexpr u32 kCascades = 4;
     enum List : u32 { Opaque, OpaqueTwoSided, Translucent, Shadow0, ListCount = Shadow0 + kCascades };
@@ -54,7 +62,10 @@ public:
 
     void setCab(const Cab* cab);
     void setControlCenter(const ctc::ControlCenter* centre) { ctc_ = centre; }
-    void setWorld(world::WorldScene* world, std::function<int(u32)> aspect) { world_ = world, worldAspect_ = std::move(aspect); }
+    // `doors`: a platform's screen door opening (0 shut … 1 open), for the leaves.
+    void setWorld(world::WorldScene* world, std::function<int(u32)> aspect, std::function<double(u32)> doors = {}) {
+        world_ = world, worldAspect_ = std::move(aspect), worldDoors_ = std::move(doors);
+    }
     void setTrainCars(std::size_t cars) { carAnim_.assign(cars, {}); }
 
     struct Inputs {
@@ -70,6 +81,9 @@ public:
     // … laid out as draws (after gather()).
     const DynamicDraws& layOut();
     [[nodiscard]] const DynamicDraws& draws() const { return draws_; }
+    // This frame's moving objects for the ray tracing scene (trains near the camera, the car the
+    // eye is in left out).
+    [[nodiscard]] std::span<const RayItem> rayItems() const { return rayItems_; }
 
     struct Stats {
         u32 placementsVisible = 0, animatedEvaluated = 0;
@@ -87,6 +101,7 @@ private:
         bool sheltered = false;
         glm::dvec3 motion{0.0};
         f32 brightness = 1.0f;
+        bool traced = false; // also into the ray tracing scene (rayItems)
     };
     struct PartState {
         int state = 0;
@@ -142,14 +157,18 @@ private:
     MaterialTable& materials_;
     const Cab* cab_ = nullptr;
     const ctc::ControlCenter* ctc_ = nullptr;
+    double ctcRadius_ = 0.0; // the control room's drawables around its frame (m), grown as they spread
     world::WorldScene* world_ = nullptr;
     std::function<int(u32)> worldAspect_;
+    std::function<double(u32)> worldDoors_;
     const Inputs* in_ = nullptr;             // during gather()
     std::span<const ShadowCascade> cascades_; // this frame's (layOut())
     bool backfaceCulling_ = true;
 
     // animation state
-    std::unordered_map<u32, AnimState> routeAnim_; // per route placement
+    // per route placement (entries come and go as placements pass in and out of view: their
+    // nodes from the shared pool of their size)
+    std::unordered_map<u32, AnimState, std::hash<u32>, std::equal_to<u32>, phx::mem::PoolAllocator<std::pair<const u32, AnimState>>> routeAnim_;
     std::vector<AnimState> carAnim_, cabBodyAnim_, cabElementAnim_;
     AnimState cabAnim_;
     std::vector<glm::dvec3> prevCarPos_;
@@ -158,6 +177,7 @@ private:
 
     // this frame (reused: steady-state frames allocate nothing)
     std::vector<Item> items_, sorted_;
+    std::vector<RayItem> rayItems_;
     std::vector<std::pair<u32, u32>> objectGroup_; // ObjectId → (stamp, group)
     std::vector<u32> groupStart_, group_;
     u32 groupStamp_ = 0;

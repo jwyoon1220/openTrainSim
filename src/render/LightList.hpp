@@ -18,6 +18,10 @@ struct Lamp {
     glm::vec3 color{1.0f};    // radiant intensity, the sky model's units
     glm::vec3 direction{0.0f, 0.0f, 1.0f};
     f32 cosOuter = -2.0f, cosInner = -2.0f; // a spot light's cones (−2: a point light)
+    bool shadows = false;                   // its light stops at what is between (ray queries)
+    // A cluster of emitters sharing one shadow ray (headlights): two low ones `pairHalf` m to each
+    // side of `position` and, if `top` > 0, one `top` m above it; `color` is their sum.
+    f32 pairHalf = 0.0f, top = 0.0f;
 };
 
 class LightList {

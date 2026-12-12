@@ -1,8 +1,13 @@
+#include <cstdlib>
 #include "render/FrameRecorder.hpp"
+#include "phx/profile/Profiler.hpp"
 
 #include "phx/core/Log.hpp"
 #include "render/GPUScene.hpp"
+#include "render/Exposure.hpp"
+#include "render/GlobalIllumination.hpp"
 #include "render/HiZ.hpp"
+#include "render/RayScene.hpp"
 #include "phx/render/PostSlots.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -26,18 +31,22 @@ FrameRecorder::FrameRecorder(FrameContext& c)
 }
 
 void FrameRecorder::record() {
-    c_.graph.beginFrame();
+    // the pass log only for a frame Renderer prints (OTS_GRAPH_DEBUG, every 600th)
+    static const bool graphDebug = std::getenv("OTS_GRAPH_DEBUG") != nullptr;
+    c_.graph.beginFrame(graphDebug && c_.frame.number % 600 == 30);
     gpuPass(0);
-    shadows();
+    globalIllumination();
     gpuPass(1);
-    scene();
+    shadows();
     gpuPass(2);
-    ambientOcclusion();
+    scene();
     gpuPass(3);
+    ambientOcclusion();
+    gpuPass(4);
     upscale();
-    gpuPass(4); // (post opens "ui" itself, it shares the target)
+    gpuPass(5); // (post opens "ui" itself, it shares the target)
     post();
-    gpuPass(6);
+    gpuPass(7);
     present();
     c_.device.gpuProfiler().end(cmd_, c_.frame.slot);
 }
@@ -62,9 +71,19 @@ void FrameRecorder::drawList(DynamicDraws::List list) {
     c_.drawCalls += r.count;
 }
 
-// ---------------------------------------------------------------- 0. sun shadow atlas
+// ---------------------------------------------------------------- 0. ray tracing scene, GI volumes
+
+void FrameRecorder::globalIllumination() {
+    PHX_PROFILE_SCOPE("record.globalIllumination");
+    if (!c_.rays) return;
+    c_.rays->record(cmd_, c_.frame.slot, c_.scene.source(c_.frame.slot), c_.rayItems); // BLAS builds, this frame's TLAS
+    if (c_.gi) c_.gi->record(cmd_, c_.frame.slot, c_.arena.frame, c_.arena.materials);
+}
+
+// ---------------------------------------------------------------- 1. sun shadow atlas
 
 void FrameRecorder::shadows() {
+    PHX_PROFILE_SCOPE("record.shadows");
     const RenderTargets& t = c_.targets;
     const auto cascades = c_.lighting.cascades();
     if (cascades.empty()) {
@@ -105,9 +124,10 @@ void FrameRecorder::shadows() {
     c_.graph.transition(cmd_, {{ids_.shadow, Use::ShaderRead}});
 }
 
-// ---------------------------------------------------------------- 1. the scene
+// ---------------------------------------------------------------- 2. the scene
 
 void FrameRecorder::scene() {
+    PHX_PROFILE_SCOPE("record.scene");
     const RenderTargets& t = c_.targets;
     const bool msaa = path_.msaa();
     // render resolution: HDR colour (+ MSAA resolve), motion vectors, depth (+ resolve for SSAO)
@@ -210,9 +230,10 @@ void FrameRecorder::scene() {
     vkCmdEndRendering(cmd_);
 }
 
-// ---------------------------------------------------------------- 2. ambient occlusion, depth pyramid
+// ---------------------------------------------------------------- 3. ambient occlusion, depth pyramid
 
 void FrameRecorder::ambientOcclusion() {
+    PHX_PROFILE_SCOPE("record.ambientOcclusion");
     const bool msaa = path_.msaa();
     const RenderGraph::ImageId scene = ids_.scene(msaa);
     if (ssao_) { // multiplied into the scene in place
@@ -236,9 +257,10 @@ void FrameRecorder::ambientOcclusion() {
     else c_.hiz.invalidate();
 }
 
-// ---------------------------------------------------------------- 3. upscaling / temporal AA
+// ---------------------------------------------------------------- 4. upscaling / temporal AA
 
 void FrameRecorder::upscale() {
+    PHX_PROFILE_SCOPE("record.upscale");
     RenderTargets& t = c_.targets;
     if (isDlss(path_.upscale)) {
         c_.graph.pass(cmd_, "upscale (DLSS)", {{ids_.output, Use::GeneralReadWrite, kDiscard}});
@@ -267,7 +289,7 @@ void FrameRecorder::upscale() {
     }
 }
 
-// ---------------------------------------------------------------- 4. output transform and UI
+// ---------------------------------------------------------------- 5. output transform and UI
 
 void FrameRecorder::drawTonemap(VkCommandBuffer cmd) const {
     Bindless& bindless = c_.device.bindless();
@@ -299,9 +321,11 @@ void FrameRecorder::beginDisplayPass(const Image& target, bool clear) const {
 }
 
 void FrameRecorder::post() {
+    PHX_PROFILE_SCOPE("record.post");
     RenderTargets& t = c_.targets;
     const u32 slot = c_.frame.slot;
     const VkExtent2D display = path_.display;
+    if (c_.exposure) c_.exposure->record(cmd_, c_.arena.frame, f32(c_.frameSeconds), c_.view.reset); // the eye's adaptation (reads TEX_HDR)
     if (c_.settings.bloom > 0.0f) t.bloom().record(cmd_); // reads TEX_HDR (output resolution)
     // with frame generation the HUD-less image, the UI-only image and the final image are all needed
     const bool fg = c_.frame.generated() > 0;
@@ -319,7 +343,7 @@ void FrameRecorder::post() {
         drawTonemap(cmd_);
     }
     vkCmdEndRendering(cmd_);
-    gpuPass(5); // the UI: its own scope so its cost shows
+    gpuPass(6); // the UI: its own scope so its cost shows
     if (!fg) {
         beginDisplayPass(sceneOut, false);
         c_.ui.record(cmd_, slot, display);
@@ -344,7 +368,7 @@ void FrameRecorder::post() {
     c_.graph.transition(cmd_, {{ids_.hudless, Use::GeneralRead}, {ids_.ui, Use::GeneralRead}, {ids_.final, Use::GeneralRead}});
 }
 
-// ---------------------------------------------------------------- 5. to the swapchain
+// ---------------------------------------------------------------- 6. to the swapchain
 
 void FrameRecorder::blitToSwapchain(const Image& src, VkImageLayout srcLayout, u32 image) {
     const Swapchain& sc = c_.device.swapchain();
@@ -359,6 +383,7 @@ void FrameRecorder::blitToSwapchain(const Image& src, VkImageLayout srcLayout, u
 }
 
 void FrameRecorder::present() {
+    PHX_PROFILE_SCOPE("record.present");
     RenderTargets& t = c_.targets;
     const RenderDevice::Frame& f = c_.frame;
     const FrameView& v = c_.view;

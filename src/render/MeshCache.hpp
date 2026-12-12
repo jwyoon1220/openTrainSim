@@ -1,4 +1,6 @@
 #pragma once
+
+#include <chrono>
 // GPU residency of objects. Every object is uploaded once and drawn instanced wherever it is
 // placed. Parsing and vertex packing (24-byte vertices, 16-bit indices) happen on worker
 // threads; the main thread only copies into the vertex / index heaps within the frame's
@@ -25,7 +27,7 @@ struct GPUDraw {
 
 struct GPUMesh {
     std::vector<GPUDraw> draws;
-    std::vector<MaterialId> materials; // one reference each (released on eviction)
+    std::vector<HMaterial> materials; // one reference each, as handles (released on eviction)
     phx::GPUHeap::Range vertices, indices;
     f32 radius = 0.0f;
     glm::vec3 center{0.0f};
@@ -47,7 +49,8 @@ public:
         virtual void objectReady(ObjectId id, const GPUMesh& mesh) = 0;
         virtual void objectGone(ObjectId id) = 0;
     };
-    void setListener(Listener* l) { listener_ = l; }
+    void addListener(Listener* l) { listeners_.push_back(l); }
+    void removeListener(Listener* l) { std::erase(listeners_, l); }
     // Asset cooking (openTrainSim --cook): parses, packs and simplifies a static object into the
     // disk cache now (no GPU), and lists the textures its materials use. False: nothing to cook
     // (animated, procedural, unreadable).
@@ -69,7 +72,8 @@ public:
     // Idle: the state on show is raised when drawn).
     const AnimatedDef* animated(ObjectId id, u64 frame, JobPriority priority = JobPriority::View);
     [[nodiscard]] bool failed(ObjectId id) const;
-    void update(u64 frame, double frameSeconds);
+    // Finished meshes uploaded, most urgent first, until `deadline` (see TextureCache::update).
+    void update(u64 frame, double frameSeconds, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
     // Marks all objects referenced by permanent things (train, cab) as never evicted.
     void pin(ObjectId id);
 
@@ -81,7 +85,10 @@ public:
     [[nodiscard]] std::size_t pendingCount(JobPriority upTo) const;
 
 private:
+    std::size_t evictCursor_ = 0;      // update(): where the LRU scan goes on (in residentIds_)
+    std::vector<ObjectId> residentIds_; // the resident static meshes (what eviction looks at)
     bool heapFullWarned_ = false;
+    u64 heapFullFrame_ = ~0ull; // the frame the heap was found full: no more uploads (or eviction scans) in it
     enum class State : u8 { None, Loading, Resident, Failed };
     struct Entry {
         State state = State::None;
@@ -94,6 +101,7 @@ private:
         bool ready = false;
         bool announced = false; // the listener was told it is drawable
         bool nearTextures = false; // its textures were asked for in full (streaming)
+        u32 residentSlot = 0;      // index in residentIds_ while a resident static mesh
         GPUMesh mesh;
     };
     struct PackedDraw {
@@ -119,7 +127,10 @@ private:
     static void simplify(Packed& out, PackedDraw& d);
     static std::filesystem::path meshCacheFile(const ObjectRecord& r);
     static bool loadCachedMesh(const std::filesystem::path& file, Packed& p);
+    static bool parseCachedMesh(std::string_view bytes, Packed& p);
     static void saveCachedMesh(const std::filesystem::path& file, const Packed& p);
+    static std::string serializeMesh(const Packed& p);
+    void build(ObjectId id, const std::filesystem::path& cacheFile); // a worker's: parsed and packed
 
     phx::VulkanContext& ctx_;
     phx::UploadQueue& upload_;
@@ -134,7 +145,7 @@ private:
     std::size_t resident_ = 0, inFlight_ = 0;
     u64 frame_ = 0;
     double framesPerSecond_ = 60.0;
-    Listener* listener_ = nullptr;
+    std::vector<Listener*> listeners_;
     std::vector<ObjectId> unannounced_; // resident static objects not yet drawable
     u64 announcedVersion_ = ~0ull;
 };

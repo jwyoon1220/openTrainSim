@@ -1,0 +1,100 @@
+#version 460
+// Blends the rays GITrace.comp traced into each due probe (src/render/GlobalIllumination.hpp):
+// irradiance (cosine-weighted radiance, 6² octahedral texels) and visibility (the mean and mean
+// square distance, sharply weighted, 14² texels; every other update), each with its octahedral
+// border, a running average over the probe's updates (the first replaces). A probe whose rays mostly hit back faces
+// is inside something and is left out of shading.
+#include "GI.glsl"
+
+layout(push_constant, scalar) uniform Push {
+    uint64_t frame, volume, materials;
+} pc;
+layout(local_size_x = 16, local_size_y = 16) in;
+
+shared vec4 sRay[256];  // rgb radiance, distance
+shared vec3 sDir[256];
+shared vec4 sIrr[GI_IRR * GI_IRR];
+shared vec4 sVis[GI_VIS * GI_VIS];
+shared uint sBack;
+
+// the interior texel a border texel of an n² tile repeats (tile coordinates, border included)
+ivec2 borderSource(ivec2 t, int n) {
+    int e = n + 1;
+    if ((t.x == 0 || t.x == e) && (t.y == 0 || t.y == e)) return ivec2(t.x == 0 ? n : 1, t.y == 0 ? n : 1);
+    if (t.y == 0) return ivec2(e - t.x, 1);
+    if (t.y == e) return ivec2(e - t.x, n);
+    if (t.x == 0) return ivec2(1, e - t.y);
+    if (t.x == e) return ivec2(n, e - t.y);
+    return t;
+}
+
+void main() {
+    GIVolumeRef vol = GIVolumeRef(pc.volume);
+    uint entry = GIDueRef(vol.v.due).e[gl_WorkGroupID.x]; // (a due probe: GIScroll.comp's list)
+    uint cascade = entry >> 16, probe = entry & 0xFFFFu;
+    uint state = GIStateRef(vol.v.c[cascade].state).s[probe];
+    GICascade c = vol.v.c[cascade];
+    ivec3 d = ivec3(vol.v.dims.xyz);
+    uint lane = gl_LocalInvocationIndex, rays = vol.v.dims.w;
+    if (lane == 0u) sBack = 0u;
+    barrier();
+    if (lane < rays) {
+        uvec2 r = GIRayRef(c.rays).r[probe * rays + lane];
+        vec2 a = unpackHalf2x16(r.x), b = unpackHalf2x16(r.y);
+        sRay[lane] = vec4(a, b);
+        sDir[lane] = giRayDirection(mat3(vol.v.rotation), rays, lane);
+        if (b.y < 0.0) atomicAdd(sBack, 1u);
+    }
+    barrier();
+    uint updates = state >> 4;
+    float h = (state & 15u) == GI_NEW ? 0.0 : min(vol.v.params.x, float(updates) / float(updates + 1u));
+    float maxDist = c.camFrac.w * 24.0;
+    ivec2 tile = giTile(giProbeStorage(probe, d), d);
+    ivec2 t = ivec2(gl_LocalInvocationID.xy);
+    // interiors
+    if (t.x < GI_IRR && t.y < GI_IRR) {
+        vec3 n = giOctDecode((vec2(t) + 0.5) / float(GI_IRR) * 2.0 - 1.0);
+        vec3 sum = vec3(0.0);
+        float ws = 0.0;
+        for (uint i = 0u; i < rays; ++i) {
+            float w = dot(n, sDir[i]);
+            if (w <= 0.0) continue;
+            sum += w * sRay[i].rgb, ws += w;
+        }
+        vec3 e = ws > 0.0 ? 3.14159265 * sum / ws : vec3(0.0);
+        vec3 old = imageLoad(gStorage[c.slots.z], tile * (GI_IRR + 2) + t + 1).rgb;
+        sIrr[t.y * GI_IRR + t.x] = vec4(mix(e, old, h), float(sBack) > 0.25 * float(rays) ? 0.0 : 1.0); // (alpha: usable)
+    }
+    // visibility (what is static changes slowly): on every other update, and at once when new
+    bool visibility = (state & 15u) == GI_NEW || (updates & 1u) == 0u;
+    if (visibility && t.x < GI_VIS && t.y < GI_VIS) {
+        vec3 n = giOctDecode((vec2(t) + 0.5) / float(GI_VIS) * 2.0 - 1.0);
+        vec2 sum = vec2(0.0);
+        float ws = 0.0;
+        for (uint i = 0u; i < rays; ++i) {
+            float c1 = dot(n, sDir[i]);
+            if (c1 <= 0.0) continue;
+            float c2 = c1 * c1, c4 = c2 * c2, c8 = c4 * c4, c16 = c8 * c8, c32 = c16 * c16;
+            float w = c32 * c16 * c2; // cos^50
+            float r = min(abs(sRay[i].a), maxDist);
+            sum += w * vec2(r, r * r), ws += w;
+        }
+        vec2 m = ws > 1e-6 ? sum / ws : vec2(maxDist, maxDist * maxDist);
+        vec2 old = imageLoad(gStorage[c.slots.w], tile * (GI_VIS + 2) + t + 1).rg;
+        sVis[t.y * GI_VIS + t.x] = vec4(mix(m, old, h), 0.0, 1.0);
+    }
+    barrier();
+    // whole tiles, borders repeating the interior across the octahedron's folds
+    if (t.x < GI_IRR + 2 && t.y < GI_IRR + 2) {
+        ivec2 src = borderSource(t, GI_IRR) - 1;
+        imageStore(gStorage[c.slots.z], tile * (GI_IRR + 2) + t, sIrr[src.y * GI_IRR + src.x]);
+    }
+    if (visibility) {
+        ivec2 src = borderSource(t, GI_VIS) - 1;
+        imageStore(gStorage[c.slots.w], tile * (GI_VIS + 2) + t, sVis[src.y * GI_VIS + src.x]);
+    }
+    if (lane == 0u) {
+        bool inside = float(sBack) > 0.25 * float(rays);
+        GIStateRef(c.state).s[probe] = (inside ? GI_INSIDE : GI_ACTIVE) | (min(updates + 1u, 1000u) << 4);
+    }
+}

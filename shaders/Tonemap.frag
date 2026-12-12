@@ -1,5 +1,7 @@
 #version 460
 #include "Common.glsl"
+struct ExposureState { float scale; float luminance; float target; float pad; };
+layout(buffer_reference, scalar) readonly buffer ExposureRef { ExposureState e; };
 // Output transform: the scene is scene-referred linear light, already exposed (Frame.env.z).
 // Bloom (the HDR highlights above 1), AgX (a filmic curve that keeps hues from skewing as they
 // brighten), then the grade (contrast, saturation, vignette from Frame.post), then sRGB for the
@@ -31,9 +33,12 @@ vec3 linearToSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)
 void main() {
     Frame fr = FrameRef(pc.frame).f;
     vec3 c = texture(gTextures[TEX_HDR], vUV).rgb;
+    // the eye's adaptation to the scene (Exposure.comp): a tunnel opens it up
+    float adapt = fr.exposure != 0ul ? ExposureRef(fr.exposure).e.scale : 1.0;
+    c *= adapt;
     if (fr.post.x > 0.0) {
         // the bloom chain sums its 6 levels: average, then what is brighter than white glows
-        vec3 b = texture(gTextures[TEX_BLOOM0], vUV).rgb / 6.0;
+        vec3 b = texture(gTextures[TEX_BLOOM0], vUV).rgb / 6.0 * adapt;
         vec3 over = max(b - 1.0, 0.0);
         c += fr.post.x * 0.6 * over / (1.0 + over * 0.125); // softly limited: night lamps glow, they do not flood
     }

@@ -162,8 +162,8 @@ void GPUScene::objectGone(ObjectId id) {
     Published& p = published_[id];
     --stats_.objects, stats_.draws -= u32(p.draws.size);
     draws_.free(p.draws, u32(frames_.size()) + 1);
+    if (!p.pending.empty()) std::erase(pendingDraws_, id); // (only a still-pending one is in the list)
     p.pending.clear();
-    std::erase(pendingDraws_, id);
     objects_[id].drawCount = 0, objects_[id].firstDraw = 0;
     dirtyObjects_.push_back(id);
 }
@@ -293,6 +293,12 @@ void GPUScene::draw(VkCommandBuffer cmd, u32 slot, DrawBucket bucket, PushConsta
     const u32 max = bucket == DrawBucket::BlendSorted ? kBlendCapacity : settings_.bucketCapacity;
     vkCmdDrawIndexedIndirectCount(cmd, f.cmds.buffer, VkDeviceSize(b) * settings_.bucketCapacity * sizeof(VkDrawIndexedIndirectCommand), f.counts.buffer,
                                   VkDeviceSize(b) * sizeof(u32), max, sizeof(VkDrawIndexedIndirectCommand));
+}
+
+GPUScene::Source GPUScene::source(u32 slot) const {
+    const Frame& f = frames_[slot];
+    if (!f.instances) return {};
+    return {instances_.buffer().address, f.host.address + kHeader, f.batches, f.instances};
 }
 
 void GPUScene::reloadPipelines() {

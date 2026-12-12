@@ -16,7 +16,8 @@ struct ScenePipelines {
     VkPipeline tonemap = VK_NULL_HANDLE;    // HDR → display
     VkPipeline shadow = VK_NULL_HANDLE;     // sun shadow atlas
 
-    void create(VulkanContext& ctx, Bindless& bindless, const RenderPath& path);
+    // `rayQuery`: the opaque meshes shadow lamps by ray queries (MeshRT.frag).
+    void create(VulkanContext& ctx, Bindless& bindless, const RenderPath& path, bool rayQuery = false);
     void destroy(VulkanContext& ctx);
 };
 

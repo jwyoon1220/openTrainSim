@@ -5,9 +5,9 @@
 // listing the lamps that reach it; a pixel walks only its cluster's list.
 struct Lamp {
     vec4 position;  // xyz camera-relative, w: range (m; the light ends there smoothly)
-    vec4 color;     // rgb: intensity (radiant intensity, sky units), w: unused
+    vec4 color;     // rgb: intensity (radiant intensity, sky units), w: emitter pair half-spacing (m; 0: one emitter)
     vec4 direction; // xyz: spot axis, w: cos outer cone (−2: a point light)
-    vec4 params;    // x: cos inner cone
+    vec4 params;    // x: cos inner cone, y: 1 = casts shadows (ray queries), z: height of a third emitter above (m; 0: none)
 };
 struct LightHeader {
     uint count, tilesX, tilesY, slices;
@@ -43,17 +43,35 @@ vec3 lampLight(Frame fr, vec3 p, vec3 n, vec3 v, vec3 albedo, vec3 f0, float a, 
         float d2 = dot(d, d);
         float r = L.position.w;
         if (d2 >= r * r) continue;
-        vec3 l = d * inversesqrt(d2);
-        float nl = dot(n, l);
-        if (nl <= 0.0) continue;
-        float fall = 1.0 / max(d2, 0.01);
-        float w = clamp(1.0 - pow(d2 / (r * r), 2.0), 0.0, 1.0);
-        fall *= w * w;
-        if (L.direction.w > -1.5) fall *= smoothstep(L.direction.w, L.params.x, dot(-l, L.direction.xyz));
-        vec3 hv = normalize(l + v);
-        float nh = max(dot(n, hv), 0.0), vh = max(dot(v, hv), 0.0);
-        vec3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-        sum += ((1.0 - F) * albedo / kPiL + dGGXL(nh, a) * vSmithL(nv, nl, a) * F) * L.color.rgb * (fall * nl);
+        // its emitters: one, or a low pair (and one high) around the position, sharing the intensity
+        float pairHalf = L.color.w, top = L.params.z;
+        vec3 side = pairHalf > 0.0 ? normalize(cross(vec3(0.0, 1.0, 0.0), L.direction.xyz)) * pairHalf : vec3(0.0);
+        int count = pairHalf > 0.0 ? (top > 0.0 ? 3 : 2) : 1;
+        vec3 color = L.color.rgb / float(count);
+        vec3 lit = vec3(0.0);
+        for (int e = 0; e < count; ++e) {
+            vec3 pe = L.position.xyz + (count == 1 ? vec3(0.0) : e == 0 ? -side : e == 1 ? side : vec3(0.0, top, 0.0));
+            vec3 de = pe - p;
+            float de2 = dot(de, de);
+            vec3 l = de * inversesqrt(max(de2, 1e-8));
+            float nl = dot(n, l);
+            if (nl <= 0.0) continue;
+            float fall = 1.0 / max(de2, 0.01);
+            float w = clamp(1.0 - pow(de2 / (r * r), 2.0), 0.0, 1.0);
+            fall *= w * w;
+            if (L.direction.w > -1.5) fall *= smoothstep(L.direction.w, L.params.x, dot(-l, L.direction.xyz));
+            if (fall <= 0.0) continue;
+            vec3 hv = normalize(l + v);
+            float nh = max(dot(n, hv), 0.0), vh = max(dot(v, hv), 0.0);
+            vec3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+            lit += ((1.0 - F) * albedo / kPiL + dGGXL(nh, a) * vSmithL(nv, nl, a) * F) * color * (fall * nl);
+        }
+        if (all(equal(lit, vec3(0.0)))) continue;
+#ifdef RAY_QUERY
+        // shadowed lamps: anything between (RayScene.glsl) — one ray to the lamp's centre for all its emitters
+        if (L.params.y > 0.5 && fr.tlas != 0ul && rayOccluded(fr.tlas, p + n * 0.03, d * inversesqrt(d2), 0.0, sqrt(d2) - 0.3)) continue;
+#endif
+        sum += lit;
     }
     return sum;
 }

@@ -2,12 +2,12 @@
 
 namespace ots {
 
-void ScenePipelines::create(VulkanContext& ctx, Bindless& bindless, const RenderPath& path) {
+void ScenePipelines::create(VulkanContext& ctx, Bindless& bindless, const RenderPath& path, bool rayQuery) {
     // meshes: HDR colour (+ motion vectors), reverse-Z depth; openBVE faces are clockwise as
     // seen from the front
     GraphicsPipelineDesc d;
     d.vertex = "Mesh.vert";
-    d.fragment = "Mesh.frag";
+    d.fragment = rayQuery ? "MeshRT.frag" : "Mesh.frag";
     d.colorFormat = RenderTargets::kHdrFormat;
     d.colorFormat2 = path.motion ? RenderTargets::kMotionFormat : VK_FORMAT_UNDEFINED;
     d.depthFormat = RenderTargets::kDepthFormat;

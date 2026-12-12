@@ -1,0 +1,38 @@
+#version 460
+// The GI volumes follow the camera (src/render/GlobalIllumination.hpp): a cascade's first cell
+// moves with it and the storage wraps round, so a probe slot that now holds a different cell
+// starts over (new: traced at once, left out of shading until then). `reset`: all of them (a jump,
+// the first frame). Every probe due this frame goes onto the volume's due list (GIDueRef).
+#include "GI.glsl"
+
+layout(push_constant, scalar) uniform Push {
+    uint64_t frame, volume, materials;
+    uint reset;
+} pc;
+layout(local_size_x = 64) in;
+
+void main() {
+    GIVolumeRef vol = GIVolumeRef(pc.volume);
+    ivec3 d = ivec3(vol.v.dims.xyz);
+    uint probe = gl_GlobalInvocationID.x;
+    if (probe >= uint(d.x * d.y * d.z)) return;
+    GICascade c = vol.v.c[gl_WorkGroupID.y];
+    ivec3 s = giProbeStorage(probe, d);
+    // the cell this slot holds now and held last frame (relative to the volume's first cell then)
+    ivec3 moved = c.baseDelta.xyz + giWrap3(s - c.baseWrap.xyz, d) - giWrap3(s - c.prevBaseWrap.xyz, d);
+    uint cascade = gl_WorkGroupID.y;
+    bool fresh = pc.reset != 0u || any(notEqual(moved, ivec3(0)));
+    // due this frame (new ones at once): onto the list trace and update dispatch over
+    uint state = fresh ? GI_NEW : GIStateRef(c.state).s[probe];
+    if (giDue(state, probe, uint(vol.v.params.z), vol.v.update[cascade])) {
+        GIDueRef due = GIDueRef(vol.v.due);
+        due.e[atomicAdd(due.dispatch.x, 1u)] = probe | (cascade << 16);
+    }
+    if (fresh) {
+        GIStateRef(c.state).s[probe] = GI_NEW;
+        // what the tile holds is another cell's: unusable until traced (shading reads the alpha)
+        ivec2 tile = giTile(s, d) * (GI_IRR + 2);
+        for (int y = 0; y < GI_IRR + 2; ++y)
+            for (int x = 0; x < GI_IRR + 2; ++x) imageStore(gStorage[c.slots.z], tile + ivec2(x, y), vec4(0.0));
+    }
+}

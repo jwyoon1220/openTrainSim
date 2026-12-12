@@ -1,3 +1,4 @@
+#include "phx/gpu/MemoryLedger.hpp"
 #include "render/RenderTargets.hpp"
 
 #include "phx/core/Log.hpp"
@@ -27,6 +28,7 @@ Image createTarget(VulkanContext& ctx, VkExtent2D e, VkFormat fmt, VkSampleCount
     ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
     if (usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT) ai.preferredFlags = VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
     VK_CHECK(vmaCreateImage(ctx.allocator, &ci, &ai, &img.image, &img.allocation, nullptr));
+    phx::gpu::track(ctx.allocator, img.allocation, phx::gpu::GpuUse::Targets);
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = img.image;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;

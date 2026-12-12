@@ -1,4 +1,7 @@
 #include "render/Renderer.hpp"
+#include "render/VideoCapture.hpp"
+#include "util/IOThread.hpp"
+#include "phx/profile/Profiler.hpp"
 
 #include "render/FrameRecorder.hpp"
 #include "world/WorldScene.hpp"
@@ -21,9 +24,16 @@ Renderer::Renderer(phx::Window& window, const RenderSettings& s, ObjectLibrary& 
     materials_ = std::make_unique<MaterialTable>(*textures_);
     meshes_ = std::make_unique<MeshCache>(ctx, device_->upload(), pool, lib, *materials_, s.geometry);
     scene_ = std::make_unique<GPUScene>(ctx, bindless, device_->upload(), *materials_, kFrames, GPUScene::Settings{});
-    meshes_->setListener(scene_.get());
+    meshes_->addListener(scene_.get());
     skyEnv_ = std::make_unique<SkyEnvironment>(ctx, bindless, 0); // game storage slots 0..5
     lights_ = std::make_unique<LightList>(ctx, bindless, kFrames);
+    // hardware ray queries: the scene's acceleration structures and the GI volumes over them
+    if (ctx.caps.rayQuery) {
+        rays_ = std::make_unique<RayScene>(ctx, bindless, device_->upload(), *meshes_, *materials_, kFrames, RayScene::Settings{});
+        meshes_->addListener(rays_.get());
+        gi_ = std::make_unique<GlobalIllumination>(ctx, bindless, kFrames, 6); // game storage slots 6..11
+    }
+    exposure_ = std::make_unique<Exposure>(ctx, bindless);
     hiz_ = std::make_unique<HiZ>(ctx, bindless, 0);               // r32f storage slots 0..11
     ui_ = std::make_unique<phx::UIRenderer>(ctx, bindless, RenderTargets::kFinalFormat, kFrames);
     // the frame's modules
@@ -39,6 +49,11 @@ Renderer::~Renderer() {
     device_->waitIdle();
     finishScreenshots();
     phx::destroyBuffer(device_->ctx(), screenshotBuffer_);
+    video_.reset();
+    // quitting: the caches' disk reads first (a miss would hand the workers a build), then the
+    // queued prefetch is not worth waiting for
+    ioThread().cancel(textures_.get());
+    ioThread().cancel(meshes_.get());
     pool_.cancelQueued(); // quitting: queued prefetch is not worth waiting for
     pool_.waitIdle();
     pipelines_.destroy(device_->ctx());
@@ -48,7 +63,11 @@ Renderer::~Renderer() {
     streamer_.reset();
     targets_.reset();
     ui_.reset();
-    meshes_->setListener(nullptr);
+    meshes_->removeListener(scene_.get());
+    if (rays_) meshes_->removeListener(rays_.get());
+    gi_.reset();
+    rays_.reset();
+    exposure_.reset();
     scene_.reset();
     skyEnv_.reset();
     lights_.reset();
@@ -91,9 +110,9 @@ void Renderer::setControlCenter(const ctc::ControlCenter* centre) {
         for (ObjectId id : centre->objects()) pin(id);
 }
 
-void Renderer::setWorldScene(world::WorldScene* scene, std::function<int(u32)> aspect) {
+void Renderer::setWorldScene(world::WorldScene* scene, std::function<int(u32)> aspect, std::function<double(u32)> doors) {
     streamer_->setWorld(scene);
-    dynamic_->setWorld(scene, aspect);
+    dynamic_->setWorld(scene, aspect, std::move(doors));
     lighting_->setWorld(scene, std::move(aspect));
 }
 
@@ -108,7 +127,7 @@ void Renderer::configure() {
     device_->waitIdle();
     pipelines_.destroy(device_->ctx());
     targets_->configure(settings_, swapchainDirty_);
-    pipelines_.create(device_->ctx(), device_->bindless(), targets_->path());
+    pipelines_.create(device_->ctx(), device_->bindless(), targets_->path(), rays_ && settings_.lampShadows);
     hiz_->resize(targets_->path().render);
     history_.reset = true;
     configDirty_ = swapchainDirty_ = false;
@@ -138,15 +157,27 @@ void Renderer::reloadShaders() {
     skyEnv_->reloadPipelines();
     lights_->reloadPipelines();
     hiz_->reloadPipelines();
+    if (rays_) rays_->reloadPipelines();
+    if (gi_) gi_->reloadPipelines();
+    exposure_->reloadPipelines();
     configDirty_ = true; // the graphics pipelines
     phx::log::info("Shaders reloaded");
 }
 
 // ---------------------------------------------------------------- a frame
 
-void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<const phx::ui::Vertex> hud, double frameSeconds) {
+void Renderer::render(const Simulation& sim, const CameraState& cam, const phx::ui::Composition& hud, double frameSeconds) {
+    if (prepare(sim, cam, hud, frameSeconds)) submit();
+    finishSubmit();
+}
+
+bool Renderer::prepare(const Simulation& sim, const CameraState& cam, const phx::ui::Composition& hud, double frameSeconds, const phx::ui::AtlasRows* atlas) {
+    PHX_PROFILE_SCOPE("Renderer::prepare");
+    pending_.reset();
     const auto t0 = std::chrono::steady_clock::now();
-    if (device_->window().framebufferSize().empty()) return; // minimised
+    if (device_->window().framebufferSize().empty()) return false; // minimised
+    // (the render thread only marks the swapchain out of date: it is made again here, on the
+    // thread that owns the window)
     if (!device_->swapchainMatchesWindow()) device_->recreateSwapchain(), configDirty_ = true;
     reloadShaders();
     if (configDirty_ || swapchainDirty_) configure();
@@ -156,13 +187,17 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
     const auto frame = device_->begin(path.frameGen, settings_.vsync);
     if (!frame) {
         configDirty_ = true; // the swapchain was made again
-        return;
+        return false;
     }
+    materials_->advanceFrame(); // (after this slot's fence: released material slots age by a frame)
     profiler_.lap(CPUStage::Wait);
 
     // 2. streaming: textures first (they gate drawing), then geometry
-    textures_->update();
-    meshes_->update(frame->number, frameSeconds);
+    // (a time budget in play: new images and meshes are spread over frames; the loading screen has none)
+    const auto deadline = streamBudgetMs_ > 0.0f ? std::chrono::steady_clock::now() + std::chrono::microseconds(i64(streamBudgetMs_ * 1000.0f))
+                                                 : std::chrono::steady_clock::time_point::max();
+    textures_->update(deadline);
+    meshes_->update(frame->number, frameSeconds, deadline);
     profiler_.lap(CPUStage::Streaming);
 
     // 3. the view, the light (shadow cascades decide what casts), the GPU scene's batches, the
@@ -171,39 +206,92 @@ void Renderer::render(const Simulation& sim, const CameraState& cam, std::span<c
     lighting_->update(sim, view, settings_, *targets_);
     streamer_->update(sim.route, view);
     scene_->update();
+    if (rays_) rays_->update(); // (hit records uploaded with this frame's copies)
     dynamic_->gather(sim, {view, lighting_->cascades(), *streamer_, frameSeconds, backfaceCulling_, settings_.cabSunlight});
     profiler_.lap(CPUStage::Gather);
 
     // 4. the frame's data: draws laid out, constants, all in this slot's arena
     const DynamicDraws& draws = dynamic_->layOut();
-    const GPUFrame constants = lighting_->constants(sim, view, settings_, *targets_, frame->slot, frameSeconds);
+    GPUFrame constants = lighting_->constants(sim, view, settings_, *targets_, frame->slot, frameSeconds);
+    const bool gi = gi_ && settings_.gi;
+    const bool traced = rays_ && (gi || settings_.lampShadows); // (the TLAS only when something traces it)
+    if (traced) {
+        constants.tlas = rays_->tlas(frame->slot);
+        constants.rayGeometries = rays_->geometries();
+    }
+    if (gi)
+        constants.gi = gi_->prepare(frame->slot, view.camera, rays_->tlas(frame->slot), rays_->geometries(), meshes_->vertexHeap().buffer().address,
+                                    meshes_->indexHeap().buffer().address, view.reset);
+    if (settings_.autoExposure) constants.exposure = exposure_->address();
     const FrameArena::Layout arena = arena_->write(frame->slot, constants, *materials_, draws);
     scene_->prepare(frame->slot, sceneView(view));
-    ui_->upload(frame->slot, hud);
+    ui_->upload(frame->slot, hud, frame->number, frame->number + 1 > RenderDevice::kFrames ? frame->number + 1 - RenderDevice::kFrames : 0, atlas); // (begin() waited on the fence of frame number − kFrames)
     profiler_.lap(CPUStage::Build);
+    pending_.emplace(Pending{*frame, view, arena, frameSeconds, traced, gi, t0, settings_});
+    return true;
+}
+
+// On the render thread (game/TaskThread): nothing here reads the simulation, the game's state or
+// anything the game thread changes meanwhile (the settings are this frame's copy). What it
+// leaves for the game thread is taken by finishSubmit().
+void Renderer::submit() {
+    if (!pending_) return;
+    PHX_PROFILE_SCOPE("Renderer::submit");
+    Pending p = *std::exchange(pending_, std::nullopt);
+    const RenderSettings& settings = p.settings;
+    Submitted& out = submitted_.emplace();
+    out.recordStart = std::chrono::steady_clock::now();
+    out.view = p.view, out.t0 = p.t0;
+    RenderDevice::Frame* frame = &p.frame;
+    const FrameView& view = p.view;
+    const bool traced = p.traced, gi = p.gi;
+    const DynamicDraws& draws = dynamic_->draws();
 
     // 5. record: uploads and the compute work before any pass, then the passes
     const VkCommandBuffer cmd = frame->cmd;
+    device_->gpuProfiler().beginSide(cmd, frame->slot, "upload"); // (the timeline's "GPU uploads" lane)
     device_->upload().record(cmd);
-    ui_->prepare(cmd, frame->slot);         // font atlas rows rasterised since the last frame
+    device_->gpuProfiler().end(cmd, frame->slot);
+    if (ui_->surfaceWork(frame->slot)) { // the DWM's surfaces whose content changed (timeline-only GPU scope)
+        device_->gpuProfiler().beginSide(cmd, frame->slot, "ui.surfaces");
+        ui_->prepare(cmd, frame->slot);
+        device_->gpuProfiler().end(cmd, frame->slot);
+    } else {
+        ui_->prepare(cmd, frame->slot); // font atlas rows rasterised since the last frame
+    }
     scene_->recordCull(cmd, frame->slot);   // the GPU scene's draws for this frame (indirect)
-    lighting_->recordSky(cmd, settings_);   // the sky's light, when it moved
+    lighting_->recordSky(cmd, settings);    // the sky's light, when it moved
     lights_->record(cmd, frame->slot, glm::vec3(view.X), glm::vec3(view.Y), glm::vec3(view.Z), glm::vec2(view.proj[0][0], view.proj[1][1]));
-    FrameContext ctx{*frame, view, settings_, *device_, *targets_, pipelines_, graph_, *scene_, *meshes_, *ui_, *hiz_, *lighting_, draws, arena, frameSeconds};
+    FrameContext ctx{*frame, view, settings, *device_, *targets_, pipelines_, graph_, *scene_, *meshes_, *ui_, *hiz_, *lighting_, draws, p.arena, p.frameSeconds,
+                     traced ? rays_.get() : nullptr, dynamic_->rayItems(), gi ? gi_.get() : nullptr, settings.autoExposure ? exposure_.get() : nullptr};
     FrameRecorder(ctx).record();
-    if (ctx.reconfigure) configDirty_ = true;
+    out.reconfigure = ctx.reconfigure;
+    out.drawCalls = ctx.drawCalls;
     captureScreenshot(*frame);
     if (static const bool debug = std::getenv("OTS_GRAPH_DEBUG") != nullptr; debug && frame->number % 600 == 30)
         phx::log::info("Render graph (frame {}):\n{}", frame->number, graph_.describe());
-    profiler_.lap(CPUStage::Record);
+    out.submitStart = std::chrono::steady_clock::now();
 
-    // 6. submit and present
-    if (!device_->submit(*frame)) configDirty_ = true;
-    profiler_.lap(CPUStage::Submit);
+    // 6. submit and present (out of date: made again by the next prepare())
+    out.presented = device_->submit(*frame);
     finishScreenshots();
-    advance(history_, view);
-    updateStats(view, ctx.drawCalls);
-    stats_.cpuMs = std::chrono::duration<f32, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    out.paceStart = std::chrono::steady_clock::now();
+    device_->pace(); // vsync: idle here, before the next frame's input is read
+    out.end = std::chrono::steady_clock::now();
+}
+
+// On the game thread, once the render thread is done with the frame: its stage times, the view
+// history, the statistics.
+void Renderer::finishSubmit() {
+    if (!submitted_) return;
+    const Submitted s = *std::exchange(submitted_, std::nullopt);
+    profiler_.charge(CPUStage::Record, s.recordStart, s.submitStart);
+    profiler_.charge(CPUStage::Submit, s.submitStart, s.paceStart);
+    profiler_.charge(CPUStage::Pace, s.paceStart, s.end);
+    if (s.reconfigure || !s.presented) configDirty_ = true;
+    advance(history_, s.view);
+    updateStats(s.view, s.drawCalls);
+    stats_.cpuMs = std::chrono::duration<f32, std::milli>(s.paceStart - s.t0).count();
 }
 
 // The GPU scene's view of this frame (camera-relative), with occlusion against the last frame's
@@ -241,13 +329,24 @@ GPUScene::View Renderer::sceneView(const FrameView& v) const {
 
 // The final image (a transfer source after the frame) into a host buffer; written as a PNG
 // once the frame's fence signals (finishScreenshots).
+void Renderer::startVideo(const std::filesystem::path& path, unsigned fps) {
+    const auto e = targets_->path().display;
+    video_ = std::make_unique<VideoCapture>(path, e.width, e.height, fps);
+}
+
 void Renderer::captureScreenshot(const RenderDevice::Frame& f) {
+    if (video_ && screenshotPath_.empty() && screenshotPending_.empty() && video_->due()) {
+        const auto e = targets_->path().display;
+        if (e.width == video_->width() && e.height == video_->height()) screenshotPath_ = "#video";
+    }
     if (frameCheck_ && screenshotPath_.empty() && screenshotPending_.empty()) screenshotPath_ = "#check";
     if (screenshotPath_.empty() || !screenshotPending_.empty()) return;
     const VkExtent2D e = targets_->path().display;
-    phx::destroyBuffer(device_->ctx(), screenshotBuffer_);
-    screenshotExtent_ = e;
-    screenshotBuffer_ = phx::createBuffer(device_->ctx(), VkDeviceSize(e.width) * e.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, phx::MemoryUsage::HostReadback);
+    if (!screenshotBuffer_.buffer || screenshotExtent_.width != e.width || screenshotExtent_.height != e.height) {
+        phx::destroyBuffer(device_->ctx(), screenshotBuffer_);
+        screenshotExtent_ = e;
+        screenshotBuffer_ = phx::createBuffer(device_->ctx(), VkDeviceSize(e.width) * e.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, phx::MemoryUsage::HostReadback);
+    }
     VkBufferImageCopy region{};
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {e.width, e.height, 1};
@@ -260,8 +359,13 @@ void Renderer::finishScreenshots() {
     if (screenshotPending_.empty() || vkGetFenceStatus(device_->ctx().device, screenshotFence_) != VK_SUCCESS) return;
     vmaInvalidateAllocation(device_->ctx().allocator, screenshotBuffer_.allocation, 0, VK_WHOLE_SIZE);
     const u32 w = screenshotExtent_.width, h = screenshotExtent_.height;
-    std::vector<u8> rgb(std::size_t(w) * h * 3);
     const u8* src = static_cast<const u8*>(screenshotBuffer_.mapped); // final image: RGBA8
+    if (screenshotPending_ == "#video") {
+        if (video_) video_->submit(src);
+        screenshotPending_.clear();
+        return;
+    }
+    std::vector<u8> rgb(std::size_t(w) * h * 3);
     for (std::size_t i = 0; i < std::size_t(w) * h; ++i) rgb[i * 3] = src[i * 4], rgb[i * 3 + 1] = src[i * 4 + 1], rgb[i * 3 + 2] = src[i * 4 + 2];
     if (screenshotPending_ == "#check") {
         // diagnostic: the frame's mean brightness, sudden drops reported
@@ -278,12 +382,12 @@ void Renderer::finishScreenshots() {
         phx::log::info("Screenshot: {}", screenshotPending_);
     }
     screenshotPending_.clear();
-    phx::destroyBuffer(device_->ctx(), screenshotBuffer_);
 }
 
 // ---------------------------------------------------------------- statistics
 
 void Renderer::updateStats(const FrameView& v, u32 cpuDrawCalls) {
+    PHX_PROFILE_SCOPE("Renderer::updateStats");
     // the GPU scene's draws are counted on the GPU (a frame or two late)
     const GPUScene::Stats& ss = scene_->stats();
     u32 gpuDraws = 0;
@@ -306,6 +410,21 @@ void Renderer::updateStats(const FrameView& v, u32 cpuDrawCalls) {
     stats_.meshesPending = meshes_->pendingCount();
     stats_.jobs = pool_.load();
     stats_.presentedPerFrame = targets_->path().frameGen + 1;
+    stats_.rayQuery = rays_ != nullptr, stats_.gi = gi_ && settings_.gi;
+    if (rays_) {
+        const RayScene::Stats& rs = rays_->stats();
+        stats_.rayObjects = rs.objects, stats_.rayPending = rs.pending, stats_.blasBytes = rs.blasBytes;
+    }
+    if (settings_.autoExposure && v.frame % 10 == 0) {
+        const glm::vec2 e = exposure_->read();
+        stats_.adaptation = e.x, stats_.sceneLuminance = e.y;
+    } else if (!settings_.autoExposure) {
+        stats_.adaptation = 1.0f;
+    }
+    if (static const bool debug = std::getenv("OTS_GI_DEBUG") != nullptr; debug && v.frame % 120 == 0)
+        phx::log::info("gi: {} ray objects ({} waiting, {:.0f} MB BLAS), adaptation x{:.2f} (scene {:.3f}, sky exposure 2^{:.1f}), gpu gi {:.2f} ms", stats_.rayObjects,
+                       stats_.rayPending, f64(stats_.blasBytes) / 1048576.0, stats_.adaptation, stats_.sceneLuminance,
+                       std::log2(std::max(skyEnv_->readLight()[9].w, 1e-9f)), stats_.gpuMs[0]);
     const auto& gpu = device_->gpuProfiler().smoothed();
     stats_.gpuTimed = gpu.size() == kGpuPassNames.size();
     for (std::size_t i = 0; i < stats_.gpuMs.size(); ++i) stats_.gpuMs[i] = i < gpu.size() ? f32(gpu[i].second) : 0.0f;

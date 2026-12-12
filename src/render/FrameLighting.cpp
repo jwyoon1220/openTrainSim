@@ -229,7 +229,11 @@ void FrameLighting::gatherLamps(const Simulation& sim, const FrameView& view) {
     std::vector<Lamp>& lamps = lamps_.lamps;
     lamps.clear();
     // headlights: two spots low on the leading end of every train, aimed along the track (their
-    // light only shows once the day is dim: radiant intensity in the sky's units)
+    // light only shows once the day is dim: radiant intensity in the sky's units). Their shadow
+    // rays (one per lit pixel and lamp: ~14 ms at 3440×1382) only once it is dim enough for the
+    // light to show — the same fade the platform lamps use.
+    const bool dimForLamps = !physical_ || skyPos_.sun.y < 0.10;
+    constexpr double kLampShadowNear = 40.0; // m: lamps nearer the eye cast no ray-traced shadow
     auto headlights = [&](const TrainSim& t) {
         if (t.cars.empty()) return;
         const int lead = t.heading >= 0 ? 0 : int(t.cars.size()) - 1;
@@ -238,15 +242,19 @@ void FrameLighting::gatherLamps(const Simulation& sim, const FrameView& view) {
         const glm::dvec3 fwd = c.Z * double(t.heading >= 0 ? 1 : -1);
         const glm::dvec3 nose = c.position + fwd * (half + 0.2) + c.Y * 1.1;
         if (glm::length(nose - view.camera) > view.viewDistance + 400.0) return;
-        for (const double side : {-0.75, 0.75}) {
-            Lamp l;
-            l.position = glm::vec3(nose + c.X * side - view.camera);
-            l.direction = glm::normalize(glm::vec3(fwd - c.Y * 0.015));
-            l.color = glm::vec3(0.55f, 0.52f, 0.46f);
-            l.range = 320.0f;
-            l.cosOuter = 0.968f, l.cosInner = 0.995f; // 14.5° and 5.7°
-            lamps.push_back(l);
-        }
+        // one lamp, three emitters (two low, one high on the nose): one shadow ray for all three
+        Lamp l;
+        l.position = glm::vec3(nose - view.camera);
+        l.direction = glm::normalize(glm::vec3(fwd - c.Y * 0.015));
+        l.color = glm::vec3(0.55f, 0.52f, 0.46f) * 2.0f; // (as bright as the two lamps it replaced)
+        l.range = 320.0f;
+        l.cosOuter = 0.968f, l.cosInner = 0.995f; // 14.5° and 5.7°
+        // (ray queries: what stands in the beam shades the track behind it). Not for lamps beside the
+        // eye (the cab's own headlights): a shadow cast from where one looks falls behind what casts
+        // it, out of sight, and those rays were most of the night's lamp cost (~2.6 ms at 1600×900).
+        l.shadows = dimForLamps && glm::length(nose - view.camera) > kLampShadowNear;
+        l.pairHalf = 0.75f, l.top = 1.6f;
+        lamps.push_back(l);
     };
     if (sim.playerOnTrack()) headlights(*sim.train); // (the driven train's lamps stay on, as running lights)
     for (const TrafficTrain& t : sim.traffic)
@@ -255,7 +263,20 @@ void FrameLighting::gatherLamps(const Simulation& sim, const FrameView& view) {
         if (p.present) headlights(*p.train);
     // the world's signal heads: a small lamp of their aspect's colour in front of the lens
     if (world_ && worldAspect_) {
+        // platform lamps after dusk (fading in as the sun sets): warm white, down from under the heads
+        const f32 dusk = physical_ ? f32(glm::smoothstep(0.10, -0.02, skyPos_.sun.y)) : 1.0f;
         world_->forEach([&](const world::ScenePlacement& p) {
+            if (p.lamp) {
+                if (dusk <= 0.0f || glm::length(p.position - view.camera) > 400.0) return;
+                Lamp l;
+                l.position = glm::vec3(p.position + p.rotation * *p.lamp - view.camera);
+                l.color = glm::vec3(1.0f, 0.86f, 0.68f) * (0.0013f * dusk);
+                l.range = 16.0f;
+                l.direction = glm::vec3(-p.rotation[1]); // down, a wide cone (the housing hides the rest)
+                l.cosOuter = 0.2f, l.cosInner = 0.55f;
+                lamps.push_back(l);
+                return;
+            }
             if (!p.signal || glm::length(p.position - view.camera) > 600.0) return;
             const int a = worldAspect_(*p.signal);
             Lamp l;

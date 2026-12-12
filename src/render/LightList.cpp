@@ -68,7 +68,8 @@ VkDeviceAddress LightList::prepare(u32 slot, VkExtent2D render) {
     auto* out = reinterpret_cast<GPULamp*>(base + kHeaderBytes);
     for (u32 i = 0; i < n; ++i) {
         const Lamp& l = lamps[i];
-        out[i] = {glm::vec4(l.position, l.range), glm::vec4(l.color, 0.0f), glm::vec4(l.direction, l.cosOuter), glm::vec4(l.cosInner, 0.0f, 0.0f, 0.0f)};
+        out[i] = {glm::vec4(l.position, l.range), glm::vec4(l.color, l.pairHalf), glm::vec4(l.direction, l.cosOuter),
+                  glm::vec4(l.cosInner, l.shadows ? 1.0f : 0.0f, l.top, 0.0f)};
     }
     vmaFlushAllocation(ctx_.allocator, f.host.allocation, 0, kHeaderBytes + n * sizeof(GPULamp));
     return f.host.address;

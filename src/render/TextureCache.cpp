@@ -1,4 +1,9 @@
 #include "render/TextureCache.hpp"
+#include "util/Text.hpp"
+#include "util/IOThread.hpp"
+#include "phx/profile/Profiler.hpp"
+
+#include "phx/executive/ObjectManager.hpp"
 
 #include "phx/core/Log.hpp"
 #include "util/Platform.hpp"
@@ -58,9 +63,9 @@ struct TexHeader {
     u8 hasAlpha, translucent, pad[6];
 };
 
-bool loadCachedTexture(const std::filesystem::path& file, phx::tex::PreparedTexture& tex, std::size_t& raw) {
-    std::ifstream f(file, std::ios::binary);
-    if (!f) return false;
+bool parseCachedTexture(std::string_view bytes, phx::tex::PreparedTexture& tex, std::size_t& raw) {
+    MemoryStreamBuffer buffer(bytes);
+    std::istream f(&buffer);
     TexHeader h{};
     if (!f.read(reinterpret_cast<char*>(&h), sizeof(h)) || std::memcmp(h.magic, kTexMagic, 8) != 0) return false;
     if (h.levels > 32 || h.dataBytes > (u64(1) << 31)) return false;
@@ -79,35 +84,23 @@ bool loadCachedTexture(const std::filesystem::path& file, phx::tex::PreparedText
     return true;
 }
 
-void storeCachedTexture(const std::filesystem::path& file, const phx::tex::PreparedTexture& tex, std::size_t raw) {
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    // write to a private temporary, then rename: readers never see a partial file
-    const std::filesystem::path tmp = file.string() + std::format(".{:x}.tmp", std::hash<std::thread::id>{}(std::this_thread::get_id()));
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return;
-        TexHeader h{};
-        std::memcpy(h.magic, kTexMagic, 8);
-        h.format = u32(tex.format);
-        h.width = tex.width;
-        h.height = tex.height;
-        h.levels = u32(tex.levels.size());
-        h.dataBytes = tex.data.size();
-        h.raw = raw;
-        h.hasAlpha = tex.hasAlpha;
-        h.translucent = tex.translucent;
-        f.write(reinterpret_cast<const char*>(&h), sizeof(h));
-        f.write(reinterpret_cast<const char*>(tex.levels.data()), std::streamsize(tex.levels.size() * sizeof(phx::tex::MipLevel)));
-        f.write(reinterpret_cast<const char*>(tex.data.data()), std::streamsize(tex.data.size()));
-        if (!f) {
-            f.close();
-            std::filesystem::remove(tmp, ec);
-            return;
-        }
-    }
-    std::filesystem::rename(tmp, file, ec);
-    if (ec) std::filesystem::remove(tmp, ec);
+std::string serializeTexture(const phx::tex::PreparedTexture& tex, std::size_t raw) {
+    TexHeader h{};
+    std::memcpy(h.magic, kTexMagic, 8);
+    h.format = u32(tex.format);
+    h.width = tex.width;
+    h.height = tex.height;
+    h.levels = u32(tex.levels.size());
+    h.dataBytes = tex.data.size();
+    h.raw = raw;
+    h.hasAlpha = tex.hasAlpha;
+    h.translucent = tex.translucent;
+    std::string out;
+    out.reserve(sizeof h + tex.levels.size() * sizeof(phx::tex::MipLevel) + tex.data.size());
+    out.append(reinterpret_cast<const char*>(&h), sizeof h);
+    out.append(reinterpret_cast<const char*>(tex.levels.data()), tex.levels.size() * sizeof(phx::tex::MipLevel));
+    out.append(reinterpret_cast<const char*>(tex.data.data()), tex.data.size());
+    return out;
 }
 
 } // namespace
@@ -116,6 +109,7 @@ TextureCache::TextureCache(phx::VulkanContext& ctx, phx::Bindless& bindless, phx
     : ctx_(ctx), bindless_(bindless), upload_(upload), pool_(pool), settings_(s) {}
 
 TextureCache::~TextureCache() {
+    ioThread().cancel(this); // (its decodes: the renderer waits for the workers)
     for (Entry& e : entries_) destroy(e);
 }
 
@@ -148,13 +142,12 @@ TextureId TextureCache::acquireRaw(const std::string& path, u32 maxSize, f32 hdr
 
 // Decodes a texture (or reads it from the disk cache), writing the cache when it was decoded.
 bool TextureCache::decodeTexture(const std::string& path, bool colorKey, u8 r, u8 g, u8 b, const TextureSettings& s, bool raw, f32 hdrScale,
-                                 phx::tex::PreparedTexture& out, std::size_t& raw_) {
+                                 phx::tex::PreparedTexture& out, std::size_t& raw_, bool tryCache) {
     bool ok = false;
         const std::filesystem::path cacheFile =
             s.diskCache ? textureCacheFile(path, colorKey, r, g, b, s, raw ? hdrScale : 0.0f) : std::filesystem::path{};
-        if (!cacheFile.empty() && loadCachedTexture(cacheFile, out, raw_)) {
-            return true;
-        }
+        if (tryCache && !cacheFile.empty())
+            if (const auto bytes = readBinaryFile(cacheFile); bytes && parseCachedTexture(*bytes, out, raw_)) return true;
         int w = 0, h = 0, n = 0;
         if (raw && path.size() > 4 && (path.ends_with(".exr") || path.ends_with(".EXR"))) {
             float* hdr = nullptr;
@@ -178,7 +171,7 @@ bool TextureCache::decodeTexture(const std::string& path, bool colorKey, u8 r, u
                 raw_ = count * 4 * 4 / 3;
                 out = phx::tex::prepare(rgba, u32(w), u32(h), opt);
                 ok = true;
-                if (!cacheFile.empty()) storeCachedTexture(cacheFile, out, raw_);
+                if (!cacheFile.empty()) ioThread().write(cacheFile, serializeTexture(out, raw_));
             } else if (err) {
                 phx::log::warn("EXR {}: {}", path, err);
                 FreeEXRErrorMessage(err);
@@ -203,7 +196,7 @@ bool TextureCache::decodeTexture(const std::string& path, bool colorKey, u8 r, u
             raw_ = std::size_t(w) * std::size_t(h) * 4 * 4 / 3;
             out = phx::tex::prepare(rgba, u32(w), u32(h), opt);
             ok = true;
-            if (!cacheFile.empty()) storeCachedTexture(cacheFile, out, raw_);
+            if (!cacheFile.empty()) ioThread().write(cacheFile, serializeTexture(out, raw_));
         } else if (px) {
             stbi_image_free(px);
         }
@@ -237,12 +230,26 @@ void TextureCache::submitDecode(TextureId id, JobPriority priority) {
         s.mipmaps = true;
     }
     const u32 gen = e.generation;
-    e.job = pool_.submit([this, id, gen, path = e.path, colorKey = e.colorKey, r = e.r, g = e.g, b = e.b, s, raw, hdrScale] {
-        Done d{id, gen, false, {}, 0};
-        d.ok = decodeTexture(path, colorKey, r, g, b, s, raw, hdrScale, d.tex, d.raw);
-        std::lock_guard lock(doneMutex_);
-        done_.push_back(std::move(d));
-    }, priority);
+    e.job = {};
+    // the disk cache on the I/O thread; a miss is decoded (and compressed) by a worker
+    ioThread().post(this, priority, [this, id, gen, path = e.path, colorKey = e.colorKey, r = e.r, g = e.g, b = e.b, s, raw, hdrScale, priority] {
+        if (s.diskCache)
+            if (const auto bytes = readBinaryFile(textureCacheFile(path, colorKey, r, g, b, s, raw ? hdrScale : 0.0f))) {
+                Done d{id, gen, false, {}, 0};
+                if (parseCachedTexture(*bytes, d.tex, d.raw)) {
+                    d.ok = true;
+                    std::lock_guard lock(doneMutex_);
+                    done_.push_back(std::move(d));
+                    return;
+                }
+            }
+        pool_.submit([this, id, gen, path, colorKey, r, g, b, s, raw, hdrScale] {
+            Done d{id, gen, false, {}, 0};
+            d.ok = decodeTexture(path, colorKey, r, g, b, s, raw, hdrScale, d.tex, d.raw, false);
+            std::lock_guard lock(doneMutex_);
+            done_.push_back(std::move(d));
+        }, priority);
+    });
 }
 
 // The texture without its first `levels` mip levels (the data of a level follows the one before).
@@ -313,7 +320,8 @@ void TextureCache::release(TextureId id) {
     if (--e.refs == 0) zeroRef_.push_back(id);
 }
 
-void TextureCache::update() {
+void TextureCache::update(std::chrono::steady_clock::time_point deadline) {
+    PHX_PROFILE_SCOPE("TextureCache::update");
     {
         std::lock_guard lock(doneMutex_);
         for (Done& d : done_) waiting_.push_back(std::move(d));
@@ -323,7 +331,13 @@ void TextureCache::update() {
     const auto texPriority = [&](const Done& d) { return entries_[d.id].priority; };
     if (!std::ranges::is_sorted(waiting_, {}, texPriority)) std::ranges::stable_sort(waiting_, {}, texPriority);
     std::size_t keep = 0;
+    bool uploaded = false;
     for (std::size_t i = 0; i < waiting_.size(); ++i) {
+        if (uploaded && std::chrono::steady_clock::now() > deadline) { // out of time: the rest next frame
+            for (; i < waiting_.size(); ++i, ++keep)
+                if (keep != i) waiting_[keep] = std::move(waiting_[i]);
+            break;
+        }
         Done& d = waiting_[i];
         Entry& e = entries_[d.id];
         const bool upgrade = e.state == State::Resident && e.upgrading;
@@ -362,6 +376,7 @@ void TextureCache::update() {
             std::max(d.tex.width, d.tex.height) >= 512)
             skip = settings_.streamSkip;
         if (skip) dropTopLevels(d.tex, skip);
+        PHX_PROFILE_SCOPE("TextureCache::upload");
         phx::Image image = phx::createTextureImage(ctx_, d.tex);
         if (!upload_.uploadImage(image.image, d.tex)) {
             phx::destroyImage(ctx_, image);
@@ -378,6 +393,7 @@ void TextureCache::update() {
             --partialCount_, ++upgrades_;
             ++pendingCount_; // (balanced below)
         }
+        uploaded = true;
         e.image = image;
         e.skipped = skip;
         if (skip) ++partialCount_;
@@ -397,6 +413,7 @@ void TextureCache::update() {
 
     // Unreferenced textures: slots go back to Bindless (which delays their reuse) and the
     // image is destroyed once the frames in flight can no longer sample it.
+    PHX_PROFILE_SCOPE("TextureCache::release");
     for (TextureId id : zeroRef_) {
         Entry& e = entries_[id];
         if (e.refs != 0 || e.state == State::Free) continue; // re-acquired meanwhile
@@ -492,6 +509,7 @@ MaterialId MaterialTable::acquire(const Material& m, JobPriority priority) {
     }
     Entry& e = entries_[id];
     ++version_;
+    counters_.created.fetch_add(1, std::memory_order_relaxed);
     e.m = m;
     e.refs = 1;
     e.texture = m.texture.empty() ? kNone : textures_.acquire(m.texture, m.colorKey, m.keyR, m.keyG, m.keyB, priority);
@@ -501,10 +519,47 @@ MaterialId MaterialTable::acquire(const Material& m, JobPriority priority) {
     return id;
 }
 
-void MaterialTable::release(MaterialId id) {
-    if (id == kNone || id >= entries_.size()) return;
+MaterialTable::MaterialTable(TextureCache& textures) : textures_(textures), counters_(phx::executive::ObjectManager::get().counters(PHX_KIND_MATERIAL)) {
+    phx::executive::ObjectManager::get().registerType(PHX_KIND_MATERIAL, "Material", "graphics");
+}
+
+HMaterial MaterialTable::handle(MaterialId id) const {
+    if (id == kNone || id >= entries_.size() || entries_[id].refs == 0) return HMaterial{PHX_HANDLE_INVALID};
+    // index + 1: handle index 0 is reserved
+    return HMaterial{phxHandleMake(id + 1, entries_[id].generation, PHX_KIND_MATERIAL)};
+}
+
+MaterialId MaterialTable::idOf(HMaterial material) const {
+    const PhxHandle h = material.value;
+    const u32 index = phxHandleIndex(h);
+    if (!phxHandleIsWellFormed(h) || phxHandleKind(h) != PHX_KIND_MATERIAL || index == 0 || index - 1 >= entries_.size() ||
+        entries_[index - 1].generation != phxHandleGeneration(h) || entries_[index - 1].refs == 0)
+        return kNone;
+    return index - 1;
+}
+
+void MaterialTable::advanceFrame() {
+    ++frame_;
+    std::erase_if(retired_, [&](const auto& r) {
+        if (frame_ - r.second < kRetireFrames) return false;
+        free_.push_back(r.first);
+        return true;
+    });
+}
+
+bool MaterialTable::release(HMaterial material) {
+    const PhxHandle h = material.value;
+    const u32 index = phxHandleIndex(h);
+    if (!phxHandleIsWellFormed(h) || phxHandleKind(h) != PHX_KIND_MATERIAL || index == 0 || index - 1 >= entries_.size() ||
+        entries_[index - 1].generation != phxHandleGeneration(h) || entries_[index - 1].refs == 0) {
+        counters_.staleAccesses.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    const MaterialId id = index - 1;
     Entry& e = entries_[id];
-    if (e.refs == 0 || --e.refs != 0) return;
+    if (--e.refs != 0) return true;
+    counters_.destroyed.fetch_add(1, std::memory_order_relaxed);
+    if (++e.generation > PHX_HANDLE_GENERATION_MAX) e.generation = PHX_HANDLE_GENERATION_MAX; // (retire below)
     ++version_;
     textures_.release(e.texture);
     textures_.release(e.normal);
@@ -512,7 +567,10 @@ void MaterialTable::release(MaterialId id) {
     e.texture = e.normal = e.orm = kNone;
     const Material& m = e.m;
     index_.erase(materialKey(m));
-    free_.push_back(id);
+    // reused only when no frame in flight can still read this slot of the GPU table; a slot whose
+    // generation is used up is never reused
+    if (e.generation < PHX_HANDLE_GENERATION_MAX) retired_.emplace_back(id, frame_);
+    return true;
 }
 
 bool MaterialTable::ready(MaterialId id) const {

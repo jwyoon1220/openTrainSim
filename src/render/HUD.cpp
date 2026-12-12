@@ -43,7 +43,7 @@ f32 drawProfiler(std::vector<phx::ui::Vertex>& out, const phx::ui::Theme& baseTh
     constexpr std::array<u32, kCpuStages> cpuColors{rgba(255, 170, 90), rgba(250, 120, 110), rgba(230, 120, 200), rgba(200, 160, 255),
                                                     rgba(70, 74, 82), rgba(110, 115, 125), rgba(120, 200, 255), rgba(90, 220, 190), rgba(150, 230, 110),
                                                     rgba(240, 220, 100), rgba(120, 150, 255)};
-    constexpr std::array<u32, kGpuPassNames.size()> gpuColors{rgba(140, 140, 220), rgba(90, 200, 255), rgba(120, 220, 160), rgba(240, 210, 100),
+    constexpr std::array<u32, kGpuPassNames.size()> gpuColors{rgba(255, 190, 120), rgba(140, 140, 220), rgba(90, 200, 255), rgba(120, 220, 160), rgba(240, 210, 100),
                                                                rgba(250, 150, 90), rgba(220, 130, 220), rgba(170, 175, 185)};
     const f32 boxW = std::clamp(w * 0.3f, 360.0f, 560.0f);
     const f32 x0 = w - boxW - 8.0f, y0 = 8.0f, left = x0 + pad, right = x0 + boxW - pad, inner = right - left;
@@ -136,26 +136,21 @@ u32 codeColour(std::string_view code) {
 // Driver–machine interface of the built-in train protection, bottom left: circular
 // speedometer with the permitted-speed band, the received code, target speed and distance,
 // alarms and the acknowledge prompt. Vector-drawn (Painter arcs / sectors).
-void drawDmi(std::vector<phx::ui::Vertex>& out, const Simulation& sim, f32 w, f32 h, const phx::ui::Theme& baseTheme) {
+void drawDmi(std::vector<phx::ui::Vertex>& out, const HudModel::Dmi& m, f32 w, f32 h, const phx::ui::Theme& baseTheme) {
     using phx::ui::rgba;
     using phx::ui::Point;
-    const safety::Onboard& ob = *sim.onboard;
-    const safety::Display& d = ob.display();
+    const safety::Display& d = m.display;
     phx::ui::Theme theme = baseTheme;
     theme.textScale = std::max(1.0f, baseTheme.textScale * 0.75f);
     phx::ui::Painter p(out, theme, {0, 0, w, h});
     const f32 lh = p.lineHeight();
     const f32 size = std::clamp(h * 0.30f, 220.0f, 340.0f), x0 = 12.0f, y0 = h - size - lh - 40.0f;
-    const bool blink = std::fmod(sim.time, 0.8) < 0.4;
+    const bool blink = std::fmod(m.time, 0.8) < 0.4;
     const u32 bg = rgba(14, 16, 20, 215), dim = rgba(150, 158, 170), white = rgba(235, 238, 242);
     const u32 red = rgba(240, 60, 55), amber = rgba(250, 190, 50);
     p.fillRoundedRect({x0, y0, size, size + lh + 8}, 10.0f, bg);
 
-    // scale: the route's top speed rounded up (120 / 200 / 350 km/h)
-    double top = 0.0;
-    for (const SpeedLimit& l : sim.route.limits)
-        if (std::isfinite(l.speed)) top = std::max(top, l.speed * 3.6);
-    const f32 vmax = top <= 120.0 ? 120.0f : top <= 200.0 ? 200.0f : 350.0f;
+    const f32 vmax = m.vmax;
     const Point c{x0 + size * 0.5f, y0 + size * 0.52f};
     const f32 r = size * 0.40f;
     constexpr f32 pi = std::numbers::pi_v<f32>;
@@ -173,7 +168,7 @@ void drawDmi(std::vector<phx::ui::Vertex>& out, const Simulation& sim, f32 w, f3
         }
     }
     // permitted speed: grey band up to it, red beyond; intervention (ATP) in orange
-    const f32 kmh = f32(std::abs(sim.train->speed) * 3.6);
+    const f32 kmh = m.kmh;
     if (d.permitted) {
         const f32 perm = f32(*d.permitted * 3.6);
         p.fillSector(c, r + 3.0f, r + 11.0f, a0, angle(perm), rgba(190, 195, 205));
@@ -197,7 +192,7 @@ void drawDmi(std::vector<phx::ui::Vertex>& out, const Simulation& sim, f32 w, f3
     p.drawText(c.x - p.textWidth(speed) * 0.5f, c.y - lh * 0.5f, speed, white);
 
     // system + code (top left), permitted / target (top right)
-    if (const auto sys = ob.active()) p.drawText(x0 + 10, y0 + 8, std::string(safety::label(*sys)), dim);
+    if (!m.system.empty()) p.drawText(x0 + 10, y0 + 8, m.system, dim);
     if (!d.code.empty()) {
         const f32 cw = std::max(p.textWidth(d.code) + 16.0f, lh * 1.6f);
         const phx::ui::Rect chip{x0 + 10, y0 + 10 + lh, cw, lh + 6};
@@ -247,30 +242,34 @@ std::string displayName(const std::string& name) {
     return a.empty() ? name : a;
 }
 
-void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const RenderStats& st, const HUDOptions& opt, f32 w, f32 h,
-              const phx::ui::Theme& theme) {
+// The runtime monitor (docs/engine-kernel.md 6.9): its own window ("System Monitor"), bottom right
+// (the DMI is bottom left), drawn again only when its lines change.
+void buildRuntimeMonitor(std::vector<phx::ui::Vertex>& out, const std::vector<std::string>& lines, f32 w, f32 h, const phx::ui::Theme& theme) {
+    if (lines.empty()) return;
     using phx::ui::rgba;
     phx::ui::Painter p(out, theme, {0, 0, w, h});
     const f32 lh = p.lineHeight() + 6.0f;
+    f32 rw = 0;
+    for (const std::string& l : lines) rw = std::max(rw, p.textWidth(l));
+    const f32 rh = lh * f32(lines.size()) + 10, top = h - rh - lh - 24;
+    p.fillRoundedRect({w - rw - 28, top, rw + 20, rh}, 8.0f, rgba(10, 12, 16, 150));
+    f32 yy = top + 6;
+    for (const std::string& l : lines) p.drawText(w - rw - 18, yy, l, rgba(170, 178, 190)), yy += lh;
+}
+
+HudModel makeHudModel(const Simulation& sim, const RenderStats& st, const HUDOptions& opt) {
+    using phx::ui::rgba;
     const u32 white = rgba(240, 242, 245), dim = rgba(170, 178, 190), warn = rgba(255, 90, 70), ok = rgba(120, 230, 140);
-    const u32 panel = rgba(10, 12, 16, 150);
-    if (!opt.visible) {
-        if (!opt.message.empty()) {
-            const f32 tw = p.textWidth(opt.message);
-            p.fillRoundedRect({0.5f * (w - tw) - 12, 0.4f * h - 8, tw + 24, lh + 10}, 8.0f, panel);
-            p.drawText(0.5f * (w - tw), 0.4f * h, opt.message, white);
-        }
-        return;
-    }
-    // top-right column: profiler box, then the statistics panel below it
-    const f32 rightTop = opt.profiler && opt.frames ? drawProfiler(out, theme, *opt.frames, st, opt.fps, w) + 8.0f : 8.0f;
-    if (!opt.driving) {
-        const std::string c = std::format("{}   x{:g}{}", clock(sim.time), sim.timeFactor, sim.paused ? "   PAUSED" : "");
-        p.fillRoundedRect({8, 8, p.textWidth(c) + 20, lh + 8}, 8.0f, panel);
-        p.drawText(18, 12, c, white);
-    }
+    HudModel m;
+    m.opt = opt;
+    m.opt.frames = nullptr;
+    m.stats = st;
+    if (opt.frames) m.frames = *opt.frames, m.haveFrames = true;
+    m.messages = sim.messages;
+    if (!opt.visible) return m;
+    m.clockLine = std::format("{}   x{:g}{}", clock(sim.time), sim.timeFactor, sim.paused ? "   PAUSED" : "");
     const TrainSim& t = *sim.train;
-    std::vector<std::pair<std::string, u32>> lines;
+    std::vector<std::pair<std::string, u32>>& lines = m.lines;
     if (opt.driving) {
     lines.push_back({std::format("{}   x{:g}{}", clock(sim.time), sim.timeFactor, sim.paused ? "   PAUSED" : ""), white});
     const double kmh = std::abs(t.speed) * 3.6;
@@ -350,6 +349,47 @@ void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const Re
         lines.push_back({"plugin: " + sim.pluginStatus, warn});
     }
 
+    }
+    if (opt.driving && sim.onboard) {
+        HudModel::Dmi d;
+        d.display = sim.onboard->display();
+        if (const auto sys = sim.onboard->active()) d.system = std::string(safety::label(*sys));
+        double top = 0.0; // the scale: the route's top speed rounded up (120 / 200 / 350 km/h)
+        for (const SpeedLimit& l : sim.route.limits)
+            if (std::isfinite(l.speed)) top = std::max(top, l.speed * 3.6);
+        d.vmax = top <= 120.0 ? 120.0f : top <= 200.0 ? 200.0f : 350.0f;
+        d.kmh = f32(std::abs(sim.train->speed) * 3.6);
+        d.time = sim.time;
+        m.dmi = std::move(d);
+    }
+    return m;
+}
+
+void paintHud(std::vector<phx::ui::Vertex>& out, const HudModel& m, f32 w, f32 h, const phx::ui::Theme& theme) {
+    const HUDOptions& opt = m.opt;
+    const RenderStats& st = m.stats;
+    const auto& lines = m.lines;
+    using phx::ui::rgba;
+    phx::ui::Painter p(out, theme, {0, 0, w, h});
+    const f32 lh = p.lineHeight() + 6.0f;
+    const u32 white = rgba(240, 242, 245), dim = rgba(170, 178, 190), warn = rgba(255, 90, 70), ok = rgba(120, 230, 140);
+    const u32 panel = rgba(10, 12, 16, 150);
+    if (!opt.visible) {
+        if (!opt.message.empty()) {
+            const f32 tw = p.textWidth(opt.message);
+            p.fillRoundedRect({0.5f * (w - tw) - 12, 0.4f * h - 8, tw + 24, lh + 10}, 8.0f, panel);
+            p.drawText(0.5f * (w - tw), 0.4f * h, opt.message, white);
+        }
+        return;
+    }
+    // top-right column: profiler box, then the statistics panel below it
+    const f32 rightTop = opt.profiler && m.haveFrames ? drawProfiler(out, theme, m.frames, st, opt.fps, w) + 8.0f : 8.0f;
+    if (!opt.driving) {
+        const std::string& c = m.clockLine;
+        p.fillRoundedRect({8, 8, p.textWidth(c) + 20, lh + 8}, 8.0f, panel);
+        p.drawText(18, 12, c, white);
+    }
+    if (opt.driving) {
     f32 maxW = 0;
     for (auto& l : lines) maxW = std::max(maxW, p.textWidth(l.first));
     p.fillRoundedRect({8, 8, maxW + 20, lh * f32(lines.size()) + 10}, 8.0f, panel);
@@ -381,7 +421,7 @@ void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const Re
             yy += lh;
         }
     }
-    if (sim.onboard) drawDmi(out, sim, w, h, theme);
+    if (m.dmi) drawDmi(out, *m.dmi, w, h, theme);
     } // driving
     if (opt.help) {
         const std::string help = !opt.helpText.empty() ? opt.helpText : "Z/A power  ,/. brake  / EB  F/V reverser  F5/F6 doors  F1-F4 camera  Esc settings  F10 HUD  Ctrl+X profiler";
@@ -401,17 +441,21 @@ void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const Re
         p.drawText(tx, ty, opt.tooltip, white);
     }
     // plugin interface messages (openBVE MessageColor), newest at the bottom
-    if (!sim.messages.empty()) {
+    if (!m.messages.empty()) {
         const std::array<u32, 9> colors{white, rgba(0, 0, 0), rgba(160, 160, 160), white, rgba(255, 90, 80), rgba(255, 170, 60),
                                         rgba(110, 230, 110), rgba(110, 170, 255), rgba(240, 110, 240)};
         f32 my = 0.25f * h;
-        for (const PluginMessage& m : sim.messages) {
-            const f32 tw = p.textWidth(m.text);
+        for (const PluginMessage& pm : m.messages) {
+            const f32 tw = p.textWidth(pm.text);
             p.fillRoundedRect({0.5f * (w - tw) - 10, my - 4, tw + 20, lh + 6}, 8.0f, panel);
-            p.drawText(0.5f * (w - tw), my, m.text, colors[m.color >= 0 && std::size_t(m.color) < colors.size() ? std::size_t(m.color) : 0]);
+            p.drawText(0.5f * (w - tw), my, pm.text, colors[pm.color >= 0 && std::size_t(pm.color) < colors.size() ? std::size_t(pm.color) : 0]);
             my += lh + 8;
         }
     }
+}
+
+void buildHud(std::vector<phx::ui::Vertex>& out, const Simulation& sim, const RenderStats& stats, const HUDOptions& opt, f32 w, f32 h, const phx::ui::Theme& theme) {
+    paintHud(out, makeHudModel(sim, stats, opt), w, h, theme);
 }
 
 } // namespace ots

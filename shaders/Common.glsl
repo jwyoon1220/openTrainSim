@@ -40,6 +40,10 @@ struct Frame {
     uint64_t lights;
     vec4 clouds;               // x: base (m), y: thickness, z: coverage, w: darkness
     vec4 cloudOffset;          // xy: camera in the cloud field (m, wrapped), z: camera height, w: stratus
+    uint64_t gi;               // GIVolume* (GI.glsl), 0: none
+    uint64_t tlas;             // this frame's TLAS (RayScene.glsl), 0: no ray queries
+    uint64_t exposure;         // Exposure* (the eye's adaptation), 0: none
+    uint64_t rayGeometries;    // the TLAS's hit records
 };
 // the GPU-driven scene (src/render/GPUTypes.hpp)
 struct SceneInstance { vec4 row0; vec4 row1; vec4 row2; uint object; uint lod; float lodDistance; float maxDistance; uint flags; float brightness; uint pad0; uint pad1; };
@@ -54,6 +58,7 @@ layout(buffer_reference, scalar) readonly buffer SceneInstanceRef { SceneInstanc
 layout(buffer_reference, scalar) readonly buffer SceneBatchRef { SceneBatch b[]; };
 layout(buffer_reference, scalar) readonly buffer DrawInstanceRef { DrawInstance d[]; };
 
+#ifndef OTS_OWN_PUSH
 layout(push_constant, scalar) uniform Push {
     uint64_t frame;
     uint64_t vertices;
@@ -85,6 +90,8 @@ DrawnInstance drawnInstance(uint index, Frame fr) {
     }
     return o;
 }
+
+#endif
 
 const uint MAT_TEXTURED = 1u;
 const uint MAT_ALPHATEST = 2u;
