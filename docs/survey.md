@@ -74,7 +74,7 @@ DEM 타일은 처음 실행할 때 `curl`로 받아 캐시합니다(`docs/terrai
 | `output` | 만들 파일의 이름(`<output>.route.json`, `<output>.terrain.json`) |
 | `lineSpeed` | 선로 속도(km/h): 캔트·완화곡선 계산과 `designSpeed` |
 | `reference.ways` | 기준선(레일 0)을 이루는 OSM way ID. 순서와 방향은 상관없고 하나로 이어져야 합니다 |
-| `tracks[]` | 옆 선로: `name`, `ways` |
+| `tracks[]` | 옆 선로: `name`, `ways`, `screenDoors`(`true`면 `ots_world_export`가 이 선로 옆 승강장에 스크린도어를 붙임. `reference`에도 쓸 수 있음) |
 | `stations[]` | `name`, `platforms`(기준선에 붙은 승강장 way ID), `terminal`, `stop`(`false`: 승강장은 그리되 통과). `platforms`가 비면 OSM 역 노드 위치의 통과역이 됩니다. `"at": {"lat", "lon"}`이면 그 지도 위치의 승강장 없는 정차 지점입니다(조차장·기지처럼 열차가 출발·도착하는 곳, 노선에는 `"platform": "none"`) |
 | `buildings` | `osm`(OSM 건물 파일 하나 또는 목록), `width`(기준선에서 m, 기본 400). `<output>.buildings.json`을 쓰고 지형 설정에 `"buildings"`를 넣습니다. 종류는 OSM `building=*`에서 주택·아파트·상업·공업·공공·농업·기타로 나누고, 지붕·역사·차고처럼 선로를 덮는 종류는 뺍니다. 높이는 `height`, 없으면 `building:levels` × 3 m + 1, 없으면 종류별 값(아파트 45 m 등) |
 | `crossovers` | `false`면 건넘선을 넣지 않습니다(기본 `true`) |

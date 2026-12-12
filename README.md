@@ -8,6 +8,16 @@ cmake -S . -B build -G Ninja && cmake --build build
 ./build/openTrainSim route.csv --train /path/to/Train/KTX --station 0
 ```
 
+릴리스(최적화, 디버그 정보 없음)로 하려면 프리셋 `linux-release`를 씁니다. CLion에서는 CMake 프로필 목록에 "Linux x64 (Release, Ninja)"로 나옵니다.
+
+```
+cmake --preset linux-release && cmake --build --preset linux-release
+./build-release/openTrainSim examples/world/GyeongbuDaejeonSeoul.world.json
+```
+
+- **런타임:** `openTrainSim`은 PHX 런타임의 부트로더입니다. OSAL(`libphxosal`)과 커널(`libphxkernel`)을 동적으로 적재하고, 커널이 게임 모듈 `libOpenTrainSim`을 실행합니다. 전용 서버 `ots_server`도 헤드리스 모듈로 돕니다. 실행 중인 런타임은 `./build/phxctl ps|top|threads|modules|memory|gc|shutdown`으로 들여다볼 수 있고, 게임 안에서는 통계 키 순환의 "런타임 모니터"로 봅니다. 통합 프로파일러는 `PHX_PROFILE=counters|trace`로 켜고, `phxctl profile capture --frames 300` → `phxctl profile export trace.json`으로 Perfetto(Chrome Trace 형식) 트레이스를 뽑습니다. 게임 안에서는 통계 키 순환의 마지막 단계인 "PHX 프로파일러 패널"(스레드별 타임라인, 함수 통계)로 봅니다. HUD, 런타임 모니터, 프로파일러 패널, 설정 창은 모두 엔진 창 시스템(`createWindow`, `HWindow`)의 창이고, DWM이 바뀐 창만 다시 만들어 장면 위에 합성합니다. `-DOTS_RUNTIME=OFF`면 예전 단일 실행 파일로 빌드합니다. 구조와 계약은 [docs/engine-kernel.md](docs/engine-kernel.md)에 있습니다.
+- **시험:** `ctest --test-dir build`로 단위 시험을, `tools/Baseline.sh`로 모든 검사와 벤치마크를 돌립니다.
+
 ### Windows
 
 Visual Studio 2022(C++ 데스크톱 개발)와 [Vulkan SDK](https://vulkan.lunarg.com/)(`glslc`)가 필요합니다. GLFW, glm, Vulkan 헤더, OpenAL Soft는 configure 때 받아서 함께 빌드합니다(OpenAL은 정적 링크). "x64 Native Tools" 명령 프롬프트에서:
@@ -55,7 +65,8 @@ Visual Studio의 "폴더 열기"나 CLion(MSVC 툴체인)에서는 `windows-msvc
 | 키패드 2·4·6·8·9·3 | 카메라 이동, 키패드 5 리셋 |
 | Esc | 설정 창: 그래픽(AA·DLSS·FSR·프레임 생성·VSync·시야 거리·FOV), 시뮬레이션, 조작 |
 | F10 / F11 | HUD 숨김 / 후면 컬링 토글 |
-| Ctrl+X / Ctrl+J / Pause / Ctrl+Q | 프로파일러 → 프로파일러+통계 → 끔 / 배속 / 일시정지 / 종료 |
+| Ctrl+X / Ctrl+J / Pause / Ctrl+Q | 프로파일러 → 프로파일러+통계 → 런타임 모니터 → PHX 프로파일러 패널 → 끔 / 배속 / 일시정지 / 종료 |
+| Alt+Space / Alt+←→ / Alt+↑↓ / Alt+[ ] / Alt+T / Alt+S / Alt+D / Alt+F / Alt+C / Alt+E / Alt+O | (PHX 작업 관리자 상세 보기) 일시정지 / 프레임 선택 / 확대·축소 / 이동 / 스레드 거르기 / 정렬(포함·자체 시간) / 중첩 깊이 / 이름 거르기(입력 후 Enter) / 300프레임 캡처 / 내보내기 / 내보낸 트레이스 다시 열기. 창의 Performance·Details를 눌러 요약과 상세를 전환합니다. |
 | G (누르고 말하기) | 무전 PTT: 말한 내용을 인식해 교신 절차를 진행합니다(멀티플레이에서는 음성도 송신) |
 | K | 앞쪽 전철기 정위 ↔ 반위 전환 (자체 노선의 분기기, 열차가 올라서 있으면 쇄정) |
 | Y / U / I | 관제 호출(출발 허가 요청) / 첫째·둘째 응답 고르기(마이크 없을 때). 관제사: Y 콘솔 열기, U 인식된 지시 송신, I 취소 |
@@ -70,10 +81,19 @@ Visual Studio의 "폴더 열기"나 CLion(MSVC 툴체인)에서는 `windows-msvc
 
 - **태양 그림자:** 노선의 광원 방향으로 4단 캐스케이드 섀도맵을 그립니다. 캐노피, 고가, 열차 그림자가 생기고, 운전실에서는 숨겨진 차체가 그림자를 드리워 창으로만 햇빛이 들어옵니다(`cabSunlight`). 설정은 `shadows`, `shadowResolution`, `shadowDistance`, `shadowStrength`입니다.
 - **앰비언트 오클루전(SSAO):** 깊이 버퍼만으로 모서리, 틈, 물체 아래를 어둡게 합니다(`ssao`, `ssaoRadius`, `ssaoStrength`).
-- **조명(자체 셰이딩):** 장면 기준 선형 HDR에 물리 기반 셰이딩(GGX)을 씁니다. 해·달·하늘빛이 모두 물리 하늘 모델에서 나오고, GPU가 하늘 환경 맵(반사)과 구면조화(확산광), 눈의 적응 노출을 만듭니다. 밤에는 별·은하수 아래 어둡고 색이 빠지며(야간시), 열차 전조등과 신호등이 클러스터 램프로 주변을 비춥니다. openBVE 재질은 거칠기를 엔진이 정하고, glTF 재질은 금속성·거칠기·노멀 맵을 씁니다. 노출 보정은 `[render] exposure`(1 = 그대로).
+- **전역 조명(레이 트레이싱):** Lumen의 하드웨어 레이 트레이싱 방식처럼 장면을 매 프레임 레이 쿼리로 추적하는 동적 GI입니다(언리얼의 Lumen 자체가 아닌 자체 구현). 카메라를 따르는 3단 조도 프로브 볼륨(2 m·6 m·18 m 간격)이 해·달빛, 하늘, 다른 면에서 튄 빛(다중 반사), 발광을 모읍니다. 그래서 터널 안이 하늘빛 없이 어둡고 갱구 쪽만 밝으며, 지붕 밑 승강장, 깎기, 열차 아래가 그늘지고, 햇빛 받은 벽이 선로를 비춥니다. 열차도 추적 장면에 들어갑니다. 하드웨어 레이 쿼리(RTX, RDNA2 이후)가 필요하고, 없으면 예전처럼 하늘빛만 씁니다. `gi`(RTX 5070, 1600×900에서 약 2.3 ms).
+- **전조등 그림자:** 레이 쿼리로 전조등 빛을 가리는 것을 찾아, 레일과 전주가 자갈 위에 긴 그림자를 드리웁니다(`lampShadows`). 운전실 바로 앞 내 열차 전조등은 그림자가 보이지 않으므로 광선을 쏘지 않습니다.
+- **눈의 적응:** 보이는 장면의 밝기를 재서 노출을 천천히 맞춥니다. 터널에 들어가면 1–2초에 걸쳐 눈이 열리고, 나오면 바깥이 잠시 눈부시다가 다시 맞춰집니다. 밤에는 거의 보정하지 않아 어둡게 남습니다(`autoExposure`).
+- **조명(자체 셰이딩):** 장면 기준 선형 HDR에 물리 기반 셰이딩(GGX)을 씁니다. 해·달·하늘빛이 모두 물리 하늘 모델에서 나오고, GPU가 하늘 환경 맵(반사)과 구면조화(확산광), 눈의 적응 노출을 만듭니다. 밤에는 별·은하수 아래 어둡고 색이 빠지며(야간시), 열차 전조등, 신호등, 세계 모드 승강장 조명이 클러스터 램프로 주변을 비춥니다. openBVE 재질은 거칠기를 엔진이 정하고, glTF 재질은 금속성·거칠기·노멀 맵을 씁니다. 노출 보정은 `[render] exposure`(1 = 그대로).
 - **내장 선로:** `builtinTrack = true`이면 openBVE 노선의 `Track.RailType` 객체를 모두 내장 선로(KS 60kg 레일, 콘크리트 침목과 체결구, 자갈 도상)로 바꿉니다. 지면, 벽, 교량 같은 다른 객체는 그대로 두고, 레일 객체가 없는 레일에는 선로를 놓지 않습니다. 노선을 다시 불러와야 적용되며 기본값은 꺼짐입니다.
 - **날씨:** 구름(구름 덮임에 따라 하늘이 흐려지고 절차 구름층, 햇빛·그림자 약해짐), 비(GPU가 만드는 빗줄기, 위를 향한 면이 젖어 어둡고 반사됨: 1분에 젖고 10분에 마름), 눈(떨어지는 눈송이, 위를 향한 면에 쌓임), 안개(지평선 빛 쪽으로 짙어짐). 운전실 안에는 비·눈이 들지 않습니다. `--weather clear|fair|cloudy|overcast|rain|storm|snow|fog` 또는 `[weather] preset = rain`, 값은 `cloudCover`, `rain`, `snow`, `fog`(0–1), `wind`(m/s), `windDirection`(도). 구름은 광선 행진한 부피 구름층(적운 → 흐리면 층운, 비구름은 낮고 어둡게)이고, 세계에 고정되어 바람에 흐르며 땅에 그림자를 드리웁니다.
 - **출력:** 1 넘는 빛에 블룸, AgX 필름 곡선, 약한 대비·채도·비네트, sRGB(`bloom`, `contrast`, `saturation`, `vignette`, 0이면 끔).
+
+## 영상 녹화
+
+Linux에서 `--record <파일.mp4>`를 지정하면 실제 렌더링된 창의 최종 화면을 기본 60 fps H.264로 저장합니다. `--record-fps 1..120`으로 프레임 수를 바꿀 수 있습니다. PATH의 FFmpeg와 NVIDIA NVENC가 필요합니다. 예를 들어 `./build/openTrainSim 노선.route.json --train 열차폴더 --record 운행.mp4`로 실행하고 정상 종료하면 파일이 마무리됩니다. `[display]`의 창 크기가 녹화 해상도입니다. 오디오는 포함하지 않으며 DLSS 프레임 생성으로 만든 중간 프레임은 녹화하지 않습니다. 녹화 중 창 크기가 바뀌면 원래 크기로 돌아올 때까지 프레임을 받지 않습니다.
+
+GPU 읽기 후 별도의 PHX 등록 서비스 스레드가 FFmpeg에 프레임을 전달합니다. 대기열이 차면 프레임을 버리고 이전 화면을 반복해 실시간 길이를 유지합니다. GPU에서 CPU로 프레임을 복사하므로 성능 비용이 있으며, 인코더나 FFmpeg가 없으면 로그에 오류가 출력됩니다. Windows 녹화는 아직 지원하지 않습니다.
 
 ## VVVF 구동음 합성 (vvvf.json)
 
@@ -98,6 +118,10 @@ Visual Studio의 "폴더 열기"나 CLion(MSVC 툴체인)에서는 `windows-msvc
 ./build/openTrainSim examples/routes/safety-test.route.json
 ./build/ots_check --safety examples/routes/safety-test.route.json examples/trains/test-emu obey examples/routes/safety-test.traffic.json
 ```
+
+- **선로 설비:** 도상은 어깨가 둥글고 비탈 끝이 지면으로 퍼지는 자연스러운 단면입니다. 세 선로 이상에 걸치는 전차선 문형은 수원·병점 구내처럼 트러스 철골(격자 기둥과 상자형 트러스 보)입니다.
+- **스크린도어:** 역이나 승강장에 `"screenDoors": true`를 적으면 코레일 지상역 같은 전면형 스크린도어가 섭니다. 열차가 옆에 있는 동안 그쪽 출입문을 따라 열리고 닫히며, 구동음과 닫힘 경고 차임이 납니다. 경부선 세계는 완행·경인 승강장에 있습니다([docs/route-format.md](docs/route-format.md) "스크린도어").
+- **사진 텍스처와 녹음:** `tools/FetchAssets.sh`로 `data/assets/`에 받습니다(ambientCG CC0 쇄석·보도블록·콘크리트 텍스처, 공개 도메인 자동문 구동음; curl, unzip, ffmpeg 필요). 재배포하지 않으므로 저장소에는 없고, 없으면 생성한 텍스처와 합성한 소리를 씁니다.
 
 ### 실제 노선: 경부선 세마 ~ 화서
 
@@ -157,7 +181,7 @@ OpenStreetMap 선로 중심선과 DEM 표고를 측량해서 만든 실제 노�
 
 ## 다른 열차 (traffic.json)
 
-노선에 여러 열차가 함께 달립니다. 모든 열차가 같은 폐색 구간을 쓰므로, 앞 열차가 있는 구간은 정지 현시가 되고 뒤 구간 신호가 차례로 바뀝니다. 노선의 `Route.RunInterval`(openBVE와 같은 선행 열차)을 읽습니다. 노선 옆 `<노선명>.traffic.json`에는 선행·후속 열차, 다른 차종, 출발 시각, 통과 운행을 적을 수 있습니다. AI 열차는 속도 제한, 신호, 시간표를 지키고 역에 정차합니다. 자세한 내용은 [docs/traffic.md](docs/traffic.md)를 보세요. 예제는 `examples/traffic/`에 있습니다. 대피선이 있는 역에서는 완행이 대피선에 들어가 급행을 먼저 보내고(`"sidings"`, 또는 빠른 열차가 뒤에 오면 스스로), 단선에서는 반대 방향 열차(`"direction": "down"`)와 교행역에서 엇갈립니다(예제 `examples/world/Overtake`).
+노선에 여러 열차가 함께 달립니다. 모든 열차가 같은 폐색 구간을 쓰므로, 앞 열차가 있는 구간은 정지 현시가 되고 뒤 구간 신호가 차례로 바뀝니다. 노선의 `Route.RunInterval`(openBVE와 같은 선행 열차)을 읽습니다. 노선 옆 `<노선명>.traffic.json`에는 선행·후속 열차, 다른 차종, 출발 시각, 통과 운행을 적을 수 있습니다. AI 열차는 속도 제한, 신호, 시간표를 지키고 역에 정차합니다. 자세한 내용은 [docs/traffic.md](docs/traffic.md)를 보세요. 예제는 `examples/traffic/`에 있습니다. **운행시간표**: 차종(`vehicles`)과 운행(`services`: 열차번호, 차종, 정차역과 시각, `repeat` 반복)을 적으면 운행마다 AI 열차가 생겨 그 시각대로 서고 떠납니다(경부선 세계 예제: 실제 열차번호·시각의 무궁화호·ITX-새마을과 1호선·화물). 대피선이 있는 역에서는 완행이 대피선에 들어가 급행을 먼저 보내고(`"sidings"`, 또는 빠른 열차가 뒤에 오면 스스로), 단선에서는 반대 방향 열차(`"direction": "down"`)와 교행역에서 엇갈립니다(예제 `examples/world/Overtake`).
 
 ## 관제센터 (CTC)
 
@@ -213,11 +237,12 @@ OpenStreetMap 선로 중심선과 DEM 표고를 측량해서 만든 실제 노�
 | GPU 구동 장면: 정적 배치는 GPU 인스턴스 풀에 상주, 컴퓨트가 컬링·LOD·그림자 판정·반투명 정렬 후 간접 그리기. CPU는 움직이는 것만 다루고 그것도 다중 간접 그리기 | KTX123에서 수집 2.53 → 0.85 ms, 빌드 0.71 → 0.26 ms, 기록 2.46 → 0.36 ms(TAA, DLSS 자체 비용 제외) |
 | 플러그인(호스트 프로세스) 왕복을 한 스텝 파이프라인으로(`OTS_PLUGIN_SYNC=1`이면 이전처럼 기다림) | 시뮬레이션 단계 왕복 대기 ≈ 1 ms/스텝 → 렌더링과 겹침 |
 | 글꼴 커닝 쌍 캐시(stb_truetype가 GPOS 표를 매번 훑던 것) | HUD 0.85 → 0.51 ms |
+| 레이 트레이싱 GI: 메시 힙을 그대로 BLAS 입력으로, TLAS는 GPU 장면 인스턴스 풀에서 컴퓨트가 씀(배치당 CPU 일 없음), 프로브는 차례가 된 것만(4·8·16프레임마다, 차례 목록으로 간접 디스패치), 프로브 값은 노출을 곱해 반정밀도에 | BLAS 12 MB(경부선 세계 ≈ 200 MB), GI 패스 ≈ 1.4 ms + 셰이딩 ≈ 0.4 ms (RTX 5070, 1600×900 DLSS 품질) |
 | 엔진 후처리 파이프라인(README 순서): 렌더 해상도 HDR + 깊이 + 모션벡터 → DLSS SR/DLAA 또는 TAA/FSR 1/SSAA → 출력 변환(+FXAA) → UI → DLSS 프레임 생성 | 설정창에서 즉시 전환, DLSS 불가 GPU는 FSR/TAA로 대체 |
 
 ## 멀티플레이와 무전
 
-시뮬레이션은 60 Hz 고정 스텝으로 돌고, 화면은 두 스텝 사이를 보간해서 그립니다. 같은 입력이면 결과가 같습니다(`ots_check --determinism`).
+시뮬레이션은 전용 스레드에서 60 Hz 고정 스텝으로 돌고(렌더링의 기록·제출과 겹침), 화면은 두 스텝 사이를 보간해서 그립니다. 같은 입력이면 결과가 같습니다(`ots_check --determinism`).
 
 **서버:** `ots_server --route <노선.csv> [--port 9300] [--name 서버이름] [--identity 폴더]`
 - 전송은 QUIC(ngtcp2) 위의 TLS 1.3(BoringSSL)입니다.
@@ -240,7 +265,7 @@ OpenStreetMap 선로 중심선과 DEM 표고를 측량해서 만든 실제 노�
   - 관제 음성은 sherpa-onnx와 Supertonic-3 한국어 모델로 합성합니다. 열차 번호는 무전처럼 한 자리씩("일공일") 읽습니다.
   - 합성한 음성에는 무전기 필터를 씌웁니다: 300–3400 Hz 대역, 포화, 송신음, 로저 비프, 스켈치 꼬리.
   - 합성 결과는 디스크에 캐시합니다. `data/voice/clips/<문장>.wav`가 있으면 합성 대신 그 녹음을 씁니다.
-  - 기관사가 G를 누르고 말하면 whisper.cpp(large-v3-turbo, GPU)가 받아 적습니다. 지금 절차가 기대하는 문형을 초기 프롬프트로 넘깁니다.
+  - 기관사가 G를 누르고 말하면 whisper.cpp(large-v3-turbo, GPU)가 받아 적습니다. 지금 절차가 기대하는 문형을 초기 프롬프트로 넘깁니다. 음성 인식은 기본으로 꺼져 있습니다(GPU 메모리 약 1.5 GB): `[radio] speechRecognition = 1`로 켭니다. 꺼져 있으면 무전은 키와 글자로 응답합니다.
   - 받아 적은 문장은 아래 NLP로 이해합니다.
   - 음성 구성요소는 `tools/FetchVoice.sh`로 `data/voice/`에 받습니다. 없으면 무전은 글자와 키 응답으로만 동작합니다.
 - 멀티플레이 음성 채팅: PTT 음성을 Opus(16 kbit/s, 20 ms)로 QUIC 데이터그램에 실어 보냅니다.
@@ -270,6 +295,13 @@ OpenStreetMap 선로 중심선과 DEM 표고를 측량해서 만든 실제 노�
 
 ```
 engine/                phx 엔진 (수정됨)
+  phx/abi                [추가] 런타임 C ABI 헤더(OSAL, 부팅, 커널, 모듈, 핸들, 스케줄러, IPC, 진단, 메모리·GC, 서비스)
+  phx/boot               [추가] 부트로더 phxboot
+  phx/osal               [추가] OSAL 백엔드(Linux 검증, Windows 작성, Darwin 뼈대): 동적 phxosal과 정적 phx_osal_static, 가상 메모리·보안 난수(phx_osal_vm, 힙도 씀)
+  phx/kernel             [추가] 커널: 스케줄러(JobSystem 위), 스레드 관리, IPC, 진단, 메모리, 관리 힙·GC
+  phx/memory             [추가] 범용 힙(jemalloc 설계 직접 구현, 하드닝, 메모리 디버거), 객체 풀, 선형·이중 버퍼 할당자, ECS 청크
+  phx/executive          [추가] 객체·핸들, 모듈, 서비스, 자원 관리
+  phx/host               [추가] 엔진·앱이 OS에 닿는 유일한 길(커널의 OSAL 또는 정적 백엔드)
   phx/gpu/BlockCompress  [추가] 밉맵 + BC1/BC3 압축
   phx/gpu/Upload         [추가] 프레임 단위 스테이징 업로드 큐, 원소 단위 GPU 힙
   phx/gpu/RenderGraph    [추가] 패스·이미지 상태 추적, 자동 배리어
@@ -277,7 +309,7 @@ engine/                phx 엔진 (수정됨)
   phx/gpu/Resources      [수정] 바인드리스 16384 슬롯 + 슬롯 할당기(지연 재사용), MSAA/A2C/전면 방향/블렌드 모드
   phx/gpu/VulkanContext  [수정] descriptorBindingUpdateUnusedWhilePending
   phx/gpu/Textures       [수정] BMP/GIF/TGA 디코드
-src/util     인코딩, 경로 해석, 설정, 스레드풀
+src/util     인코딩, 경로 해석, 설정, 스레드풀(커널 스케줄러 어댑터)
 src/bve      노선/오브젝트/열차/컨트롤 파서, 함수 스크립트
 src/sim      열차 물리, 시뮬레이션(시각·신호·역), AI 열차(traffic.json)
 src/safety   내장 열차방호장치: Safety(지상설비 뷰·차상 묶음·설정), Ats, Tvm430, Atp
@@ -286,7 +318,7 @@ src/content  콘텐츠 패키지: 주소, 원본(디렉터리·ZIP·메모리), 
 src/i18n     표시 이름 카탈로그(lang/<언어>.json)
 src/rail     선로 모델: 위상, 좌표·선형, 세계 컴파일러, 캐시·해시·저장, LRS, 경로 탐색, 연동, 배선도
 src/terrain  DEM 지형: Geo(지도 맞춤·DEM 타일), Track(선로 공간 색인), Model(노반·높이·터널/교량 판정), Mesh(타일·라이닝·갱구), Terrain(설정·조립)
-src/render   렌더러(겉: Renderer, 안: RenderDevice·RenderTargets·ScenePipelines·SceneStreamer·DynamicScene·FrameLighting·FrameArena·FrameRecorder·FrameView), 텍스처(밉 스트리밍)/재질/메시 캐시(자동 LOD·디스크 캐시), GPU 장면(컬링·Hi-Z), 하늘빛(IBL), 광원 목록, HUD
+src/render   렌더러(겉: Renderer, 안: RenderDevice·RenderTargets·ScenePipelines·SceneStreamer·DynamicScene·FrameLighting·FrameArena·FrameRecorder·FrameView), 텍스처(밉 스트리밍)/재질/메시 캐시(자동 LOD·디스크 캐시), GPU 장면(컬링·Hi-Z), 레이 트레이싱 장면(BLAS·TLAS)과 전역 조명(프로브 볼륨), 눈의 적응, 하늘빛(IBL), 광원 목록, HUD
 src/sky      물리 기반 하늘: 천체 위치(Astronomy), 대기 산란(Atmosphere), 별·은하 지도(OpenEXR)
 src/cab      3D 운전실 (cab.json: glTF 노드 → 레버/버튼/계기/램프, 마우스 조작, 열차 바인딩)
 src/audio    소리: 열차음(sound.cfg), 공간 음향 지도(터널·역 잔향), VVVF 합성, 마이크 입력
@@ -296,7 +328,7 @@ src/radio    관제 무전 절차(JSON 상태 기계)
 src/voice    음성: STT(whisper.cpp), TTS(문형 조합 + 신경망 합성), 규칙 기반 한국어 NLP
 src/platform Windows 리소스(앱 매니페스트, 아이콘)
 src/game     게임 루프, 카메라, 입력(키보드·마우스·게임패드), 메뉴, 설정 화면, 관제 콘솔
-shaders/     자체 셰이딩: PBR 메시(불투명/블렌드), GPU 컬링·정렬(Cull/BlendSort), Hi-Z, 하늘·IBL(EnvSky/EnvFilter/EnvSH), 광원 컬링, 강수, 톤매핑(AgX)
+shaders/     자체 셰이딩: PBR 메시(불투명/블렌드, 레이 쿼리 램프 그림자 MeshRT), GPU 컬링·정렬(Cull/BlendSort), Hi-Z, 하늘·IBL(EnvSky/EnvFilter/EnvSH), 광원 컬링, 레이 트레이싱 인스턴스(RayInstances), GI 프로브(GIScroll/GITrace/GIUpdate), 눈의 적응(Exposure), 강수, 톤매핑(AgX)
 tools/Check.cpp       ots_check: 헤드리스 검사(노선·오브젝트 파싱, 주행·보안장치·AI 열차 시험, 자가 시험, 화면 비교 --image-diff, 세계 컴파일은 CheckWorld.cpp)
 tools/Editor.cpp      ots_editor: 브라우저 노선 편집기
 tools/visual-regression.sh  화면 회귀(tests/visual 기준 이미지와 SSIM 비교)
@@ -307,7 +339,7 @@ tools/PluginHost/     C# 플러그인 호스트(openBVE ATS 플러그인)
 tools/Fetch*.sh       음성 모델·하늘 지도 내려받기(data/)
 ```
 
-노선 편집: `ots_editor <노선.route.json>`(브라우저 편집기, `docs/route-format.md` "브라우저 편집기"). 개발용 옵션: `--cook`(노선·열차의 메시·텍스처 디스크 캐시를 미리 채우고 끝냄), `tools/visual-regression.sh`(화면 회귀), `--trace out.json`(프레임 단계·GPU 패스 기록, chrome://tracing), `--weather <날씨>`, `[render] shaderReload = 1`(셰이더 핫 리로드), `--aa dlss-quality`, `--fg 1`, `--frames N --screenshot out.png`(N프레임 후 종료하며 저장), `--camera exterior:거리,yaw,pitch | cab:yaw,pitch | track`, `--autopilot`, `--timefactor N`, `--cab <cab.json|none>`, `--cab-click u,v,프레임`(운전실 요소 클릭 시험, u·v는 -1~1). `ots_check route.csv [--objects]`, `ots_check --dump file.csv`, `ots_check --selftest`, `ots_check --sounds <열차 폴더>`, `ots_check --traffic <노선> <열차 폴더> <traffic.json> [분] [stay|drive]`, `ots_check --terrain <노선> <terrain.json> [타일 수]`(지형을 화면 없이 만들고 메시 생성 시간과 체크섬 출력). `ots_check --safety <노선> <열차 폴더> <obey|ack|ignore|redpass> [traffic.json|none] [분]`(내장 보안장치 시나리오). `--traffic <파일|none>`, `--terrain <파일|none>`, `--ctc-web <포트>`(웹 관제반, `docs/ctc.md`), `--time HH:MM[:SS]`(시작 시각), `--lang <ko_kr|en_us…>`(패키지 역 이름의 언어). 환경변수: `OTS_TRAFFIC_TRACE=1`(AI 열차 정지 이유), `OTS_TERRAIN_DEBUG=1`(터널 목록·높이 계산), `OTS_START_TRACK=<m>`(그 거리정에서 시작), `OTS_PLUGIN_TRACE=1`(비콘·pluginState 변화 로그), `OTS_AUTOPILOT_OVER=<km/h>`(자동운전 과속 테스트), `OTS_SOUND=1`(스크립트 실행에서도 소리).
+노선 편집: `ots_editor <노선.route.json>`(브라우저 편집기, `docs/route-format.md` "브라우저 편집기"). 개발용 옵션: `--cook`(노선·열차의 메시·텍스처 디스크 캐시를 미리 채우고 끝냄), `tools/visual-regression.sh`(화면 회귀), `--trace out.json`(프레임 단계·GPU 패스 기록, chrome://tracing), `--weather <날씨>`, `[render] shaderReload = 1`(셰이더 핫 리로드), `--aa dlss-quality`, `--fg 1`, `--frames N --screenshot out.png`(N프레임 후 종료하며 저장), `--camera exterior:거리,yaw,pitch | cab:yaw,pitch | track | fly | fly:옆,높이`(`fly`: 내 열차 없이 자유 시점으로 날아다님. WASD, 위·아래 이동 키, Shift 빠르게. `fly:12,1.6`은 시작 지점 선로 오른쪽 12 m, 높이 1.6 m에 서서 선로를 봄: 지나가는 열차 관전. `fly:20,2.5,track`은 그 자리에서 가장 가까운 AI 열차의 첫 량을 줌으로 당겨 따라가다가, 첫 량이 지나간 곳에서 멈춤: openBVE F3 같은 선로변 카메라), `--autopilot`, `--timefactor N`, `--cab <cab.json|none>`, `--cab-click u,v,프레임`(운전실 요소 클릭 시험, u·v는 -1~1). `ots_check route.csv [--objects]`, `ots_check --dump file.csv`, `ots_check --selftest`, `ots_check --sounds <열차 폴더>`, `ots_check --traffic <노선> <열차 폴더> <traffic.json> [분] [stay|drive|absent]`, `ots_check --world-traffic <세계> <열차 폴더> <traffic.json> [분] [시작 시설]`, `ots_check --terrain <노선> <terrain.json> [타일 수]`(지형을 화면 없이 만들고 메시 생성 시간과 체크섬 출력). `ots_check --safety <노선> <열차 폴더> <obey|ack|ignore|redpass> [traffic.json|none] [분]`(내장 보안장치 시나리오). `--traffic <파일|none>`, `--terrain <파일|none>`, `--ctc-web <포트>`(웹 관제반, `docs/ctc.md`), `--time HH:MM[:SS]`(시작 시각), `--lang <ko_kr|en_us…>`(패키지 역 이름의 언어). 환경변수: `OTS_TRAFFIC_TRACE=1`(AI 열차 정지 이유), `OTS_TERRAIN_DEBUG=1`(터널 목록·높이 계산), `OTS_START_TRACK=<m>`(그 거리정에서 시작), `OTS_DOORS=<left|right|both>`(시작하자마자 그쪽 출입문 열기, 스크린도어 스크린샷), `OTS_NO_EXTERNAL_ASSETS=1`(`data/assets` 안 씀, 화면 회귀), `OTS_PLUGIN_TRACE=1`(비콘·pluginState 변화 로그), `OTS_AUTOPILOT_OVER=<km/h>`(자동운전 과속 테스트), `OTS_SOUND=1`(스크립트 실행에서도 소리), `OTS_GI_DEBUG=1`(BLAS·눈 적응·GI 시간), `PHX_NO_RAY_QUERY=1`(레이 쿼리 없는 GPU처럼).
 
 ## 아직 없는 것
 

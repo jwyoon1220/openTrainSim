@@ -18,7 +18,11 @@ data/         노선·열차 애드온 (재배포 금지, 커밋하지 않음)
 
 ## 1. 엔진 `engine/phx/`
 
-엔진은 7,700줄쯤 됩니다. 아래 계층이 위 계층에 의존하지 않도록 나눴습니다.
+엔진은 런타임 계층(OS를 본뜬 부트로더·OSAL·커널·Executive, [engine-kernel.md](engine-kernel.md))과 그 위의 서브시스템 라이브러리로 나뉩니다. 서브시스템 쪽은 아래 계층이 위 계층에 의존하지 않도록 나눴습니다.
+
+- **실행 경로:** `phxboot`(게임에서는 `openTrainSim`) → `phxosal` → `phxkernel` → 앱 모듈(`libOpenTrainSim`)
+- **OS 접근:** 엔진과 앱은 OS에 `phx::host::osal()`로만 닿습니다.
+- **런타임 밖의 도구:** 정적 OSAL 백엔드(`phx_osal_static`)를 씁니다.
 
 ```
 core → platform → gpu → render / ui → (게임)
@@ -50,6 +54,7 @@ core → platform → gpu → render / ui → (게임)
   - buffer device address
 - 그래픽스, 비동기 컴퓨트, 전송 큐를 찾습니다. 전용 큐가 없으면 그래픽스 큐를 함께 씁니다.
 - `GpuCaps`에 VRAM 크기, mesh shader 지원, 메모리 예산 조회, NVIDIA Reflex 지원 여부를 기록합니다.
+- 하드웨어 레이 쿼리(`VK_KHR_acceleration_structure` + `VK_KHR_ray_query`)가 있으면 켜고 `GpuCaps::rayQuery`에 적습니다(가속 구조 스크래치 정렬도 함께). `PHX_NO_RAY_QUERY=1`이면 있어도 끕니다(대체 경로 시험).
 
 **`Swapchain`**
 - `PresentPolicy`는 Vsync(FIFO), LowLatency(MAILBOX), Uncapped(IMMEDIATE) 세 가지입니다.
@@ -76,7 +81,7 @@ core → platform → gpu → render / ui → (게임)
 - **`UploadQueue`**
   - 진행 중인 프레임마다 영구 매핑된 staging 영역을 하나씩 둡니다.
   - 그 프레임의 fence를 기다린 뒤(`beginFrame`) 영역을 다시 씁니다.
-  - 프레임당 업로드 예산(`uploadMBPerFrame`)이 있습니다. 큰 노선도 여러 프레임에 나눠 올립니다.
+  - 프레임당 업로드 예산(`uploadMBPerFrame`)과 시간 예산(`streamBudgetMs`, 기본 2 ms: 새 이미지·메시를 상주시키는 CPU 시간)이 있습니다. 큰 노선도 여러 프레임에 나눠 올립니다. 로딩 화면은 시간 예산 없이 올립니다.
   - 예산이 차면 `false`를 돌려주고, 호출한 쪽이 다음 프레임에 다시 시도합니다.
 - **`GpuHeap`**
   - 큰 VRAM 버퍼 하나를 VMA virtual block으로 나눠 씁니다.
@@ -90,6 +95,7 @@ core → platform → gpu → render / ui → (게임)
 
 **`GPUProfiler`**
 - 타임스탬프 쿼리로 패스별 GPU 시간을 잽니다. 결과는 Ctrl+X 프로파일러에 나옵니다.
+- 통합 프로파일러가 trace 모드일 때는 패스 구간을 CPU 시계 위로 옮겨 타임라인의 "GPU queue" 줄에 넣습니다. 업로드는 HUD가 순서로 읽는 패스 목록 밖의 보조 구간(`beginSide`)으로 재서 "GPU uploads" 줄에 넣습니다. `VK_KHR/EXT_calibrated_timestamps`가 있으면 보정 쌍으로 옮기고, 없으면 읽어 들인 시각으로 추정합니다(`calibrated()`). 결과는 프레임 슬롯의 펜스가 지난 뒤에 읽으므로 렌더링 경로에 대기를 넣지 않습니다([engine-kernel.md](engine-kernel.md) "프로파일러").
 
 ### 1.4 render
 엔진에는 장면 렌더러가 없습니다. 장면 렌더러는 게임 쪽 `src/render/`에 있고, 엔진은 그 장면에 붙이는 부품을 제공합니다.
@@ -106,17 +112,20 @@ core → platform → gpu → render / ui → (게임)
   - 태양 그림자용 캐스케이드 섀도맵입니다.
   - 카메라 가까이는 촘촘하게, 멀리는 성기게 구간을 나눕니다.
   - 텍셀 단위로 정렬해서 카메라가 움직여도 그림자 가장자리가 떨리지 않습니다.
-- **`UIRenderer`:** UI 삼각형을 그립니다.
-  - `upload`: UI가 바뀐 프레임에만 정점을 교체합니다.
-  - `prepare`: 폰트 아틀라스에서 새로 그려진 줄만 GPU로 복사합니다.
-  - `record`: 실제로 그립니다.
-  - 정점마다 클립 사각형과 텍스처 번호가 들어 있어서, UI 전체가 그리기 호출 하나로 끝납니다.
+- **`UIRenderer`:** DWM의 합성 결과(`ui::Composition`)를 그립니다.
+  - `upload`: 슬롯이 아직 갖지 않은 합성 리비전일 때만 정점을 복사합니다. 표면 창의 GPU 이미지를 만들고, 합성에서 빠진 표면은 마지막으로 쓴 프레임의 펜스가 지난 뒤 해제합니다.
+  - `prepare`: 폰트 아틀라스에서 새로 그려진 줄만 GPU로 복사하고, 내용이 바뀐 표면만 다시 그립니다.
+  - `record`: 아래에서 위로 그립니다. 정점마다 클립 사각형과 텍스처 번호가 들어 있어서, 직접 경로의 창은 모두 그리기 호출 하나로 끝납니다. 표면 사각형은 미리 곱한 알파 파이프라인으로 그립니다.
 
 - **`UIPresenter`:** UI만 있는 화면(메인 화면, 도구, 데모)을 띄웁니다. 스왑체인, 커맨드 버퍼, 동기화, 창 크기 변경 처리를 맡고, 게임의 메인 화면과 `UIDemo`가 함께 씁니다.
 
 ### 1.5 ui
 자바 Swing 방식의 retained-mode UI입니다. 메인 화면, 설정 창, 관제 콘솔을 이걸로 만들었습니다.
-- **구조:** `Ui` → `Window` → `Container`/`Component` 트리입니다.
+- **창 시스템과 DWM**(`docs/engine-kernel.md` "창 시스템과 DWM"):
+  - `UI`가 창 관리자입니다. 창은 `HWindow` 핸들이고 `createWindow(WindowDesc)`로 만듭니다(역할: 위젯 창, 팝업, 콜백으로 그리는 Overlay, 네이티브 창). 수명, 쌓기 순서(레이어), 포커스, 캡처, 모달, 팝업, 입력 라우팅을 맡고 GPU는 만지지 않습니다.
+  - `Compositor`가 DWM입니다. 창마다 합성 노드와 도형 캐시를 두고, 무효화된 창만 다시 만들고, 옮기기만 한 창은 캐시를 옮겨 쓰고, 바뀐 것이 있을 때만 합성합니다. 기본은 직접 경로이고, `WindowFlags::Surface` 창은 자기 GPU 이미지에 그립니다.
+  - `addWindow`와 `UI::build`는 이전 API를 위한 어댑터입니다.
+- **구조:** `UI`(창 관리자) → `Window` → `Container`/`Component` 트리입니다.
   - 배치는 `LayoutManager`가 맡습니다: Border, Flow, Grid, Box, Form.
 - **위젯:** Label, Button, CheckBox, RadioButton, Slider, ComboBox, TextField, ScrollPane, TabbedPane, Separator.
 - **이벤트**
@@ -124,8 +133,8 @@ core → platform → gpu → render / ui → (게임)
   - 포커스, Tab 순환, 모달 창, 창 드래그를 처리합니다.
   - 입력 함수가 `true`를 돌려주면 UI가 그 입력을 썼다는 뜻입니다. 게임은 그 입력을 조작으로 처리하지 않습니다.
 - **그리기**
-  - `Ui::build`는 무언가 바뀌었을 때만 정점을 다시 만듭니다.
-  - `repaint()`는 "다시 그려야 함", `revalidate()`는 "배치를 다시 계산해야 함" 표시입니다.
+  - DWM(`Compositor::update`)은 바뀐 창만 정점을 다시 만듭니다.
+  - `repaint()`는 "그 창을 다시 그려야 함", `revalidate()`는 "그 창의 배치를 다시 계산해야 함" 표시입니다. 다른 창은 건드리지 않습니다.
 - **`Painter`**
   - 사각형, 그라디언트, 이미지, 둥근 사각형, 원, 호, 부채꼴, 선, 다각형, 텍스트를 그립니다.
   - 벡터 도형은 가장자리에 1픽셀 커버리지 띠를 붙여, MSAA 없이도 매끄럽습니다.
@@ -146,11 +155,24 @@ core → platform → gpu → render / ui → (게임)
 - **`Counter`:** 기다리는 작업은 카운터에 매달아 두고, 스레드를 막지 않습니다.
 - **감독 스레드:** `kSupervisorSafe` 표시가 있고 예상 비용이 이번 틱에 남은 시간 안에 드는 작업만 돕습니다.
 
+### 1.6.1 memory
+할당자 층입니다. 자세한 내용은 [engine-kernel.md](engine-kernel.md) 6.8 "메모리와 GC"에 있습니다.
+- **`Heap`(`phxheap` 공유 라이브러리):** 범용 힙. jemalloc 설계(크기 등급, 아레나·빈·슬랩, 스레드 캐시, decay purge)를 직접 구현했고 Linux에서는 프로세스의 `malloc`·`new`입니다. OS 메모리는 OSAL 가상 메모리에서 받습니다. 하드닝(카나리·슬랙, 대역 밖 생존 비트, safe-linking, 가드 페이지, 무작위 순서, 단계 2의 격리·독)과 메모리 디버거(태그, 카운터, 호출 스택 추적, 핫스팟)가 들어 있습니다.
+
+노선·지형·열차 데이터 준비 중에는 메인 스레드가 임시 로딩 창의 이벤트를 처리하고 별도 스레드가 콘텐츠를 읽습니다. 임시 창은 OpenGL 2.1 컨텍스트를 사용하며 생성에 실패하면 콘텐츠를 동기로 읽습니다. 창 닫기는 안전한 취소를 지원하지 않아 준비가 끝날 때까지 기다립니다. 준비 뒤 게임 창을 만들고 초기 스트리밍 화면을 표시합니다. 게임 생성자의 열차 워밍업 등은 두 화면 사이에서 실행되므로 그동안 진행 화면이 보장되지는 않습니다. `--cook`과 `--frames` 실행은 임시 창을 만들지 않습니다.
+- **`Pool`:** 종류별 64 KiB 슬랩의 객체 풀(스레드 캐시, 생존 비트). `Pool<T>`, `PoolAllocator<T>`.
+- **`LinearAllocator`:** 프레임·스텝·잡 임시값(`std::pmr`), `BufferedAllocator<N>`, 스레드별 `scratch()`.
+- **`Archetype<C...>`:** ECS 청크(16 KiB, SoA), 세대 핸들.
+- **`Tag.hpp`:** `PHX_MEM_TAG("이름")`: 그 범위의 할당을 태그로 셉니다.
+- GPU 메모리는 `gpu/MemoryLedger`가 VMA 할당을 용도별로 셉니다.
+
 ### 1.7 audio
 - OpenAL 위에서 openBVE와 같은 감쇠 공식을 씁니다.
+- 출력 스트림은 애플리케이션 이름(`AudioSystem::applicationName`, "openTrainSim")을 달고 엽니다(리눅스: `PIPEWIRE_PROPS`·`PULSE_PROP`, 이미 있으면 그대로). 이름이 없으면 PipeWire가 이름 없는 스트림 모두가 함께 쓰는 "Playback Stream"으로 볼륨·음소거를 기억해서, 다른 프로그램 때문에 음소거된 채로 시작할 수 있습니다.
   - d < 2r일 때: 1 − d²(4r − d)/(16r³)
   - 그 밖: r/d
 - 듣는 사람이 다른 차량 안에 있으면 반경을 절반으로 줄입니다.
+- **오디오 스레드:** `init()`이 만듭니다(역할 Audio). 약 200 Hz로 가상 재생 위치, 게인, 보이스 배정, 도플러, 잔향, 스트림 합성(VVVF, 경보, 무전 음성의 fill 콜백)을 합니다. 게임 스레드의 `update()`는 청취자와 차량 자세만 넘깁니다. 모든 호출이 시스템을 잠그고, fill이 읽는 것(합성기 매개변수, 무전 큐)은 `lock()` 아래서 씁니다(`SoundManager::update`·`playRadio`). 무전 수신 믹서(`net::VoiceMixer`)는 자체 잠금이 있습니다.
 - 실제 OpenAL 소스는 가장 큰 소리 N개(기본 64)에만 줍니다. 나머지는 재생 위치만 흘려보내다가, 다시 들릴 만큼 커지면 그 자리부터 이어서 재생합니다.
 - **공간 음향(OpenAL Soft EFX):** 장치에 EFX가 있으면 모든 음원이 잔향 하나로 보냅니다. `setEnvironment(AcousticSpace)`(열린 곳, 터널, 역, 절토)에 따라 EAX 잔향 매개변수가 약 1초에 걸쳐 바뀝니다. 듣는 사람이 운전실 안에 있으면 바깥 소리는 고역을 줄이고(`cabMuffle`), 운전실 자체 소리는 바깥 잔향으로 조금만 보냅니다.
 - **도플러:** 음원과 듣는 사람 사이 거리가 바뀌는 빠르기로 피치를 c/(c + dr/dt) 바꿉니다(부드럽게, 카메라 전환 같은 순간 이동은 무시). 듣는 사람이 있는 차량의 소리에는 적용하지 않습니다.
@@ -199,24 +221,29 @@ core → platform → gpu → render / ui → (게임)
 | `SettingsWindow` | 설정 창(그래픽, 시뮬레이션, 조작) |
 | `Autopilot` | 시험용 자동운전(`--autopilot`) |
 | `FrameBenchmark` | 스크립트 실행(`--frames`)의 진행 로그와 벤치마크 요약 |
-| `TestHooks` | 시험용 환경변수(`OTS_START`, `OTS_CTC_EYE`, `OTS_CTC_CLICK`)와 스크립트 클릭, 스크린샷 |
+| `PlatformDoors` | 내 열차 옆 스크린도어: 세계 모드 승강장마다 열림(0–1, 렌더러가 문짝을 밈), 출입문을 열고 닫을 때 스크린도어 구동음·닫힘 경고 차임(`docs/route-format.md` "스크린도어") |
+| `TestHooks` | 시험용 환경변수(`OTS_START`, `OTS_START_TRACK`, `OTS_DOORS`, `OTS_CTC_EYE`, `OTS_CTC_CLICK`)와 스크립트 클릭, 스크린샷 |
 
 ### 2.2 메인 루프 (한 프레임)
-1. `renderer.pace()`: vsync 대기를 입력을 받기 전에 둡니다. 입력에서 화면까지의 지연을 줄이기 위해서입니다.
+게임 스레드(Supervisor, `main`)가 프레임을 이끌고, 렌더 스레드(`render`)와 시뮬레이션 스레드(`simulation`)가 지난 프레임에 맡은 일을 동시에 합니다(`game/TaskThread`).
+1. 지난 프레임에 맡긴 시뮬레이션 스텝을 기다립니다. 이제 게임 스레드만 시뮬레이션을 만집니다.
 2. 입력을 처리합니다(`Game::events`, `Game::command`). UI가 먼저 받고, 운전실·관제 제어반 마우스 다음, 남은 키는 openBVE 명령(`Command`)으로 바꿉니다. 열차 밖에서는 운전 명령을 받지 않습니다.
 3. 누르고 있는 키와 마우스(`Game::continuous`): 기적, 시점, 걷기.
-4. 시뮬레이션(`Game::simulate`): **60 Hz 고정 스텝**을 accumulator로 돌립니다(한 프레임 최대 8스텝).
-   - 렌더링은 두 스텝 사이를 보간합니다(`TrainSim::showAt`).
-   - 화면 주사율과 상관없이 결과가 같습니다. `stateHash`로 결정성을 검사합니다.
-   - 이어서 네트워크, 무전(`RadioLink`), 관제 지시(`ControlDesk`)를 처리합니다.
+4. `Game::simulate`: 끝난 스텝 사이를 보간하고(`TrainSim::showAt`, meso 열차는 화면 밖이라 자세를 만들지 않음), 네트워크(받은 것 적용), 무전(`RadioLink`), 관제 지시(`ControlDesk`)를 처리합니다.
 5. 카메라: 열차 안이면 `CameraRig`, 밖이면 `Player`의 몸이 시점을 줍니다.
-6. HUD와 UI 정점을 만듭니다. 열차 밖에서는 운전 HUD를 숨깁니다.
-7. 사운드를 갱신하고 `renderer.render()`를 부릅니다.
+6. UI(`Game::hud`): HUD의 모델을 만들어(`makeHudModel`, 30 Hz) UI에 넘기고 창 상태를 갱신합니다. HUD(GameUI 레이어), 런타임 모니터, PHX 프로파일러 패널(Window 레이어), 설정 창 같은 위젯 창이 모두 창 관리자의 창이고, 바뀐 창만 다시 만듭니다. 열차 밖에서는 운전 HUD를 숨깁니다. 창 관리자와 DWM은 `phx::UIHost`가 가지고, 이 스레드에서 바로 돌리거나(기본) UI 스레드에서 돌립니다(`[ui] thread`, `docs/engine-kernel.md` "UI 스레드"). 위젯 리스너가 넘긴 명령은 프레임 앞에서 `drainSupervisor()`로 실행합니다.
+7. 스크린도어 열림과 소리(`PlatformDoors`), 사운드에 이번 프레임의 상태를 넘깁니다(믹싱·합성은 오디오 스레드).
+   - 1–7 동안 렌더 스레드는 지난 프레임을 기록·제출·present합니다. 게임 스레드는 그동안 렌더러의 설정 setter(다음 `prepare`가 복사해 감)와 읽기 전용 조회 말고는 렌더러를 건드리지 않습니다.
+8. 렌더 스레드를 기다리고 `Renderer::finishSubmit`(그 프레임의 단계 시간, 뷰 기록, 통계)을 부른 뒤, `Renderer::prepare`로 시뮬레이션을 읽어 이번 프레임을 준비합니다(스트리밍 업로드, 장면 모으기, 상수·UI 업로드). UI 스레드 모드면 UI의 최신 스냅숏(합성 결과와 아직 받지 않은 글꼴 아틀라스 행)을 넘깁니다.
+9. `Game::kickSimulation`: 이번 프레임 시간만큼 **60 Hz 고정 스텝**(한 프레임 최대 8스텝, 넘치면 버림)을 시뮬레이션 스레드에 맡깁니다.
+   - 화면은 한 프레임 늦은 스텝을 그립니다. 스텝 수는 게임 스레드가 정하므로 화면 주사율과 상관없이 결과가 같습니다. `stateHash`로 결정성을 검사합니다.
+10. `Renderer::submit`(기록, 제출, present, vsync pace)을 렌더 스레드에 맡깁니다. `submit`은 시뮬레이션도 게임 상태도 읽지 않습니다(설정은 `prepare` 때의 복사본). 스왑체인이 낡았으면 표시만 하고, 다시 만드는 것은 창을 가진 게임 스레드의 다음 `prepare`입니다(GLFW는 메인 스레드 전용).
 
 ### 2.3 콘텐츠 해석 `bve/`, `route/`
 - **`RouteParser`**
   - openBVE 노선 CSV/RW를 `Route`로 만듭니다: 선로 기하, 역, 신호, 속도 제한, 오브젝트 배치, 조명, 안개, 시작 시각.
   - CP949 같은 레거시 코드 페이지는 UTF-8로 바꿉니다.
+  - 선로 자세(`poseInBlocks`)의 캔트는 블록(25 m) 안에서 그 블록 값에서 다음 블록 값으로 선형으로 바뀝니다(완화). 블록마다 고정이면 차축이 경계를 지날 때 차체 기울기가 한 프레임에 최대 5° 뛰었습니다. `ots_check --roll-probe <노선> <열차> [초]`가 보간된 프레임마다 차량 기울기 변화를 재 계단을 찾습니다.
 - **오브젝트 파서:** `CsvB3dParser`, `XParser`, `AnimatedParser`, `GLTF`의 결과를 `ObjectLibrary`에 모읍니다.
 - **`FunctionScript`:** openBVE 애니메이션 수식 언어 해석기입니다.
 - **`TrainParser`:** `train.dat`(성능, 편성), `panel.animated`, `sound.cfg`를 읽어 `TrainDef`를 만듭니다.
@@ -226,10 +253,23 @@ core → platform → gpu → render / ui → (게임)
 - **`terrain/Buildings`:** OSM 건물 파일을 읽어 지도 역변환으로 노선 평면에 놓고, 200 m 칸마다 각기둥 메시(창문 무늬 벽, 귀 자르기 평지붕)로 합칩니다(`docs/terrain.md` "건물").
 - **절연구간:** `TrackFollower::powered(rear, front)`가 거짓이면(세계 모드 `WorldFollower`: 열차가 `RailSnapshot::neutralSections`에 걸침) `TrainSim`은 역행 견인력을 0으로 두고 `lineDead`를 세웁니다(HUD 표시).
 - **`world/WorldTurnouts`:** 세계 모드 분기기 부속(텅레일, 전철기, 크로싱 노스, 가드레일). 위상의 대향 천이에서 분기기와 두 갈래를 찾아, 첨단 기준 틀에서 크로싱 위치를 구합니다. HUD의 `switch ahead`는 세계 모드에서 `Simulation::switchInfoHook`(`WorldSignals::switchAhead`)로 채웁니다.
-- **`world/WorldCatenary`:** 세계 모드 전차선. 파티션마다 나란한 선로가 함께 쓰는 전주 위치를 정하고, 전주·문형(`buildMast`)과 경간 메시(전차선 편위, 조가선 처짐, 드로퍼)를 놓습니다(`docs/world-compile.md` "세계 모드"). 전주는 다른 선로를 2.6 m 비켜 섭니다.
-- **`route/BallastTexture`:** 도상 쇄석 텍스처(1 m 타일, 알베도·법선·ORM)를 사용자 캐시에 한 번 만듭니다. `TrackBuilder`의 도상 면이 씁니다. 그 위 90 m 안에는 각진 돌 메시를 더 놓습니다(`docs/route-format.md` "LOD").
+- **`world/WorldCatenary`:** 세계 모드 전차선. 파티션마다 나란한 선로가 함께 쓰는 전주 위치를 정하고, 전주·트러스 철골 문형(`buildMast`)과 경간 메시(전차선 편위, 조가선 처짐, 드로퍼)를 놓습니다(`docs/world-compile.md` "세계 모드"). 전주는 다른 선로를 2.6 m 비켜 섭니다.
+- **`route/BallastTexture`:** 도상 쇄석 텍스처(1 m 타일, 알베도·법선·ORM)를 사용자 캐시에 한 번 만듭니다. `TrackBuilder`의 도상 면이 받은 사진 텍스처가 없을 때 씁니다. 도상 단면은 어깨가 둥글고 비탈 끝이 지면으로 퍼지는 곡선입니다(`TrackBuilder::bedY`).
+- **`route/ExternalAssets`:** `tools/FetchAssets.sh`가 `data/assets/`에 받은 사진 텍스처(ambientCG, CC0)와 녹음(공개 도메인)을 찾습니다. ambientCG의 AO·거칠기 맵으로 렌더러용 ORM PNG를 사용자 캐시(`assets/<id>/orm-<최소 거칠기>.png`)에 한 번 만들고, 거칠기를 용도별 최솟값 이상으로 올립니다(가까이 찍은 사진이라 멀리서 젖은 듯 번들거림). 없으면 null(텍스처)이나 합성한 소리(`sounds/v1/*.wav`)를 돌려주므로 모든 메시가 받지 않아도 그려집니다. `OTS_NO_EXTERNAL_ASSETS=1`이면 받은 것을 쓰지 않습니다(화면 회귀). 로더 스레드에서 불러도 안전합니다.
+- **`route/ScreenDoors`:** 스크린도어 메시. 10 m 조각의 고정부(문턱, 기둥, 고정 유리판, 상부 박스)와 문짝, 자체 노선용 애니메이션 객체(문짝 넷, `distance`·`leftdoors`/`rightdoors` 함수)를 만듭니다. 그 위 90 m 안에는 각진 돌 메시를 더 놓습니다(`docs/route-format.md` "LOD").
 - **`route/AssetLibrary`:** 절차 구조물 라이브러리. 교량 상판·교각, 방음벽, 터널 갱문, 역사, 건널목을 몇 가지 수치로 만들어 `<procedural>asset/…` 객체로 등록합니다(같은 수치는 한 번만). 자체 노선의 `structures[]`가 씁니다.
 - **`route/WorldRoute`:** `drive`가 있는 세계 파일(`*.world.json`)을 컴파일하고(캐시 사용), `PathFinder`로 찾은 경로를 자체 노선 JSON으로 옮겨 `buildNativeRoute`로 만듭니다. edge 선형 요소 → `curves`/`grades`, 속성 → 속도 제한·보안장치, 승강장 → 역, 진행 방향 신호 → `signals.at`, 옆 선로 → `tracks[].profile`(하행 전용이면 `direction: down`) + `turnouts`(편개·건넘선·시저스), 갈라지는 나머지 → `lines`(지선, 지선 역). 경로를 지도 위 점(`trace`)으로도 돌려주고, `Route::mapAnchors`(지형 기준점)를 채웁니다. 멀티플레이 일치 값(`hash`, `worldRouteHash`)은 `infraHash`와 `drive`에서 만듭니다(`world-compile.md` "세계 달리기").
+
+### 2.3.1 외부 에셋
+절차 생성 메시는 사진 텍스처와 녹음이 있으면 쓰고, 없으면 자체 생성한 것을 씁니다. 받는 방법은 `tools/FetchAssets.sh`이고(재배포하지 않는 `data/assets/`), 찾는 코드는 `route/ExternalAssets`입니다.
+
+| 에셋 | 출처, 라이선스 | 쓰는 곳 | 없을 때 |
+|---|---|---|---|
+| `textures/Rocks006` | ambientCG, CC0 | 도상 면(2.5 m 타일, 거칠기 0.8 이상) | `route/BallastTexture` 생성 텍스처 |
+| `textures/Tiles038` | ambientCG, CC0 | 승강장 윗면(1.8 m 타일) | 단색 |
+| `textures/Concrete034` | ambientCG, CC0 | 승강장 선로 쪽 벽(2 m 타일) | 단색 |
+| `sounds/psd-open.wav`, `psd-close.wav` | Wikimedia Commons "Train automatic inner door opening closing 02"(ezwa), 공개 도메인 | 스크린도어 구동음 | 합성(모터 음 + 끝의 둔탁한 소리) |
+| (합성) `psd-chime` | — | 스크린도어 닫힘 경고 | — |
 
 ### 2.4 시뮬레이션 `sim/`
 - **`World`(`Simulation`):** 시각, 플레이어 열차, 신호 구간 점유, 역 진행, 애니메이션 변수를 관리합니다. 역 진행은 rail 0 노선의 역(`Route::stations`)과, 열차가 다른 선로에 있을 때 그 선로의 역(`Route::branchStations`, `nextBranchStation`, `distanceToBranchStop`)을 따로 판정합니다.
@@ -238,7 +278,10 @@ core → platform → gpu → render / ui → (게임)
     - 관제 지시(`DispatchOrder`: 보류, 진행, 정지, 구간 속도 제한)가 신호와 속도 제한에 반영됩니다.
   - `separateTrains()`가 열차끼리 겹치지 않게 막습니다. 원격 열차는 위치를 고치지 않습니다.
 - **`Train`(`TrainSim`):** 견인력, 제동, 저항, 구배, 도어, 핸들 같은 열차 물리를 계산합니다.
-- **`Traffic`:** AI 열차입니다. 신호, 속도 제한, 시각표를 지키고 역에 정차합니다(`traffic.md`). 앞 열차는 같은 선로 계통(`Simulation::occupiesLine`)에 있을 때만 막는 것으로 봅니다. `direction: down`이면 반대쪽 운전실로 역을 거꾸로 거칩니다. 교행역(양쪽 대피선 전철기)이 단선을 구간으로 나누고, `Simulation::grantStretches`가 구간을 한 방향에만 허가합니다(`stretchHold`로 대기, `lockStretchSignals`로 신호 정지, 나타나는 것도 기다림). `routeSidings`가 대향 전철기를 바꿔 대피선으로 들이고(정한 역, 반대 방향 대기, 본선 점유, 뒤의 빠른 열차), `mayLeaveSiding`이 다가오는 열차가 없을 때까지 출발을 붙잡습니다. 교행역 수용량(`placeLoad`, 2)을 넘는 허가·출현은 없습니다. 복선 하행선이 있으면 하행 AI는 그 선로로 달립니다. `mesoDistance` 밖의 AI는 운동학으로만 움직입니다(메소).
+- **`Traffic`:** AI 열차입니다. 신호, 속도 제한, 시각표를 지키고 역에 정차합니다(`traffic.md`). 앞 열차는 같은 선로 계통(`Simulation::occupiesLine`)에 있을 때만 막는 것으로 봅니다. `direction: down`이면 반대쪽 운전실로 역을 거꾸로 거칩니다. 교행역(양쪽 대피선 전철기)이 단선을 구간으로 나누고, `Simulation::grantStretches`가 구간을 한 방향에만 허가합니다(`stretchHold`로 대기, `lockStretchSignals`로 신호 정지, 나타나는 것도 기다림). `routeSidings`가 대향 전철기를 바꿔 대피선으로 들이고(정한 역, 반대 방향 대기, 본선 점유, 뒤의 빠른 열차), `mayLeaveSiding`이 다가오는 열차가 없을 때까지 출발을 붙잡습니다. 교행역 수용량(`placeLoad`, 2)을 넘는 허가·출현은 없습니다. 복선 하행선이 있으면 하행 AI는 그 선로로 달립니다. `mesoDistance` 밖의 AI는 운동학으로만 움직입니다(메소). 스텝마다 드는 비용은 열차 수에 비례하게 둡니다:
+  - 출현을 기다리는 열차의 검사가 함께 쓰는 값(`SpawnCache`: 본선 점유 구간을 시작 위치 순으로 정렬하고 끝의 누적 최댓값을 둔 표, `heldStretches`, `placeLoad`)은 스텝마다 한 번, 출현이 있으면 다시 만듭니다. 대기 열차마다 모든 열차를 훑던 O(열차²)를 없앴습니다.
+  - 세계의 `EdgeOccupancy`는 edge마다 스탬프를 둬 스텝마다 모든 edge를 지우지 않습니다.
+  - `updateSections`는 선로별 열차 목록을 각 열차의 edge 사슬에서 한 번 모으고(세계는 선로가 200개 넘음), 열차가 없고 지난번에도 비어 있던 선로는 부르지 않습니다. rail 0은 열차를 1 km 단위 칸에 넣어 폐색마다 닿는 열차만 봅니다(결과는 순서와 무관해 같음).
 - **`Plugin`:** openBVE .NET 안전장치 플러그인을 별도 프로세스(`tools/PluginHost`, 리눅스는 Mono)에서 돌립니다. 파이프로 프레임마다 요청 하나와 응답 하나를 주고받습니다.
 
 ### 2.4.1 철도 모델 `rail/` (이전 중)
@@ -296,15 +339,18 @@ core → platform → gpu → render / ui → (게임)
 | `ScenePipelines` | 그 경로의 그래픽 파이프라인 | 파이프라인 |
 | `FrameView` | 한 프레임의 카메라(행렬, 지터, 절두체, 곡률)와 이전 프레임(`ViewHistory`). 값 타입 | 없음 |
 | `SceneStreamer` | 카메라 주변 정적 배치를 GPU 장면 배치로(노선 블록, 세계 파티션), 우선순위 유지, 미리 읽기 | 배치 표 |
-| `DynamicScene` | 움직이는 것(열차, 애니메이션 객체, 운전실, 관제센터, 세계 신호) → 항목 → 객체별 묶음(계수 정렬) → 평탄한 배열 `DynamicDraws`(인스턴스, 그리기 인스턴스, 간접 명령, 파이프라인별 목록) | 애니메이션 상태 |
-| `FrameLighting` | 해·달(물리 하늘) 또는 노선 빛, 그림자 캐스케이드, 안개, 배경, 날씨(젖음), 램프 → `GPUFrame` | 하늘·젖음 |
+| `DynamicScene` | 움직이는 것(열차, 애니메이션 객체, 운전실, 관제센터, 세계 신호, 세계 스크린도어 문짝) → 항목 → 객체별 묶음(계수 정렬) → 평탄한 배열 `DynamicDraws`(인스턴스, 그리기 인스턴스, 간접 명령, 파이프라인별 목록) | 애니메이션 상태 |
+| `FrameLighting` | 해·달(물리 하늘) 또는 노선 빛, 그림자 캐스케이드, 안개, 배경, 날씨(젖음), 램프(전조등, 세계 신호등, 해 진 뒤 세계 승강장 조명) → `GPUFrame` | 하늘·젖음 |
+| `RayScene` | 레이 쿼리가 보는 장면: 정적 객체마다 BLAS, 프레임마다 카메라 근처 배치와 열차의 TLAS (레이 쿼리가 있을 때만) | BLAS, TLAS |
+| `GlobalIllumination` | 동적 전역 조명: 카메라를 따르는 3단 조도 프로브 볼륨을 레이 쿼리로 갱신 (레이 쿼리가 있을 때만) | 프로브 아틀라스 |
+| `Exposure` | 눈의 적응: 보이는 장면의 평균 휘도로 노출 보정을 천천히 맞춤 | 적응 값 |
 | `FrameArena` | 프레임 슬롯마다 호스트 버퍼 한 덩어리: [`GPUFrame`][재질][인스턴스][그리기 인스턴스][간접 명령], 바뀐 것만 쓰고 flush | 슬롯 버퍼 |
-| `FrameRecorder` | 패스 기록: 그림자 → 장면 → SSAO·Hi-Z → 업스케일 → 후처리·UI → 표시. 이미지 접근은 렌더 그래프에 선언 | 없음(프레임마다 만듦) |
+| `FrameRecorder` | 패스 기록: GI(BLAS·TLAS·프로브) → 그림자 → 장면 → SSAO·Hi-Z → 업스케일 → 후처리(눈 적응·블룸·톤 매핑)·UI → 표시. 이미지 접근은 렌더 그래프에 선언 | 없음(프레임마다 만듦) |
 
-한 프레임(`Renderer::render`): 슬롯·이미지 획득(`RenderDevice::begin`) → 스트리밍(텍스처, 메시) → `FrameView::make` → `FrameLighting::update`(그림자 캐스케이드가 무엇이 그림자를 드리울지 정하므로 먼저) → `SceneStreamer::update` → `DynamicScene::gather` → `layOut` → `FrameLighting::constants` → `FrameArena::write` → `GPUScene::prepare` → 컴퓨트(업로드, 컬링, 하늘빛, 램프) → `FrameRecorder::record` → `RenderDevice::submit` → `advance(ViewHistory)`. CPU 단계 시간(`Gather`, `Build`, `Record`, `Submit`)은 이 경계에서 잽니다.
+한 프레임(`Renderer::render` = `prepare` + `submit` + `finishSubmit`; 게임은 `prepare`·`finishSubmit`을 게임 스레드에서, `submit`을 렌더 스레드에서 부름. `prepare`는 `FrameArena::write`·UI 업로드까지): 슬롯·이미지 획득(`RenderDevice::begin`) → 스트리밍(텍스처, 메시) → `FrameView::make` → `FrameLighting::update`(그림자 캐스케이드가 무엇이 그림자를 드리울지 정하므로 먼저) → `SceneStreamer::update` → `DynamicScene::gather` → `layOut` → `FrameLighting::constants` → `FrameArena::write` → `GPUScene::prepare` → 컴퓨트(업로드, 컬링, 하늘빛, 램프) → `FrameRecorder::record`(GI 패스가 맨 앞) → `RenderDevice::submit` → `advance(ViewHistory)`. CPU 단계 시간(`Gather`, `Build`, `Record`, `Submit`)은 이 경계에서 잽니다.
 
 - **`Renderer`:** 장면 렌더러입니다.
-  - 흐름: [GPU 컬링·정렬, 하늘빛, 램프 클러스터(컴퓨트)] → 장면(장면 기준 선형 HDR, 역Z, 모션 벡터) → SSAO → DLSS/AA → 블룸·AgX 톤 매핑·야간시·sRGB(+FXAA) → UI → DLSS 프레임 생성 → 스왑체인.
+  - 흐름: [GPU 컬링·정렬, 하늘빛, 램프 클러스터(컴퓨트)] → GI(새 객체 BLAS, 이 프레임 TLAS, 프로브 광선·갱신) → 장면(장면 기준 선형 HDR, 역Z, 모션 벡터) → SSAO → DLSS/AA → 눈 적응 → 블룸·AgX 톤 매핑·야간시·sRGB(+FXAA) → UI → DLSS 프레임 생성 → 스왑체인.
   - CPU는 움직이는 것만 다룹니다(열차, 애니메이션 오브젝트, 운전실, 관제센터, 세계 신호). 정적인 배치는 `GPUScene`이 GPU에서 고릅니다.
   - 움직이는 것도 그리기 명령을 CPU가 배열로 쓰고 파이프라인마다 `vkCmdDrawIndexedIndirect` 한 번으로 그립니다(그림자 캐스케이드마다 하나, 반투명은 정렬해 하나).
   - 좌표는 double로 계산하다가 GPU에는 배치(노선 블록, 세계 파티션) 원점 기준 float으로 둡니다. 매 프레임 CPU는 배치마다 원점 − 카메라만 씁니다.
@@ -313,20 +359,29 @@ core → platform → gpu → render / ui → (게임)
   - `Cull.comp`: 인스턴스마다 LOD·디테일 거리, 지구 곡률을 넣은 프러스텀·시야 거리, 그림자 캐스케이드 판정을 하고 버킷(불투명 단면/양면, 반투명, 캐스케이드 4)에 간접 그리기 명령을 씁니다. `BlendSort.comp`가 반투명을 뒤에서 앞으로 비토닉 정렬합니다. 그린 수는 몇 프레임 늦게 통계로 돌아옵니다.
   - 반투명은 하나의 premultiplied 파이프라인: 덧셈 재질은 알파 0, 단면 재질은 재질 번호 31번 비트로 뒷면을 버립니다.
 - **`SkyEnvironment`:** 물리 하늘(`Sky.glsl`)에서 GPU가 만드는 하늘빛. 팔면체 환경 맵(128², GGX 거칠기별 5단 사전 필터 `EnvFilter.comp`), 9계수 구면조화 복사휘도(`EnvSH.comp`), 대기를 지난 해·달 조도, 눈의 적응 노출(수평 18 % 회색이 중간 회색; 어두울수록 덜 적응). 해·달이 0.5° 움직이면 다시 만듭니다.
-- **`LightList`:** 이 프레임의 램프(전조등, 세계 신호등). 64 px 타일 × 24 깊이 조각 클러스터마다 닿는 램프를 `LightCull.comp`가 적고, 픽셀은 제 클러스터 목록만 돕니다.
-- **셰이딩(`MeshBody.glsl`):** openBVE 식을 버린 자체 셰이딩. 장면 기준 빛 × 노출: GGX/Smith/Schlick + Lambert, 주광(해, 밤엔 달)과 캐스케이드 그림자, 하늘 SH 확산광과 사전 필터 반사(분할 합, 해석적 환경 BRDF, 반사 차폐), 램프, 발광(화면에 보이는 밝기로 고정: 화면용으로 만든 콘텐츠), 하늘빛 쪽으로 가는 대기 안개. 재질에 거칠기·금속성·노멀·ORM 맵이 있으면 쓰고(노멀은 화면 미분 접선틀), 없는 openBVE 재질은 유리 0.08, 나머지 0.8 거칠기. 색 텍스처는 sRGB 형식(선형으로 읽힘), 데이터 텍스처는 그대로.
+- **`LightList`:** 이 프레임의 램프(전조등, 세계 신호등, 세계 승강장 조명). 64 px 타일 × 24 깊이 조각 클러스터마다 닿는 램프를 `LightCull.comp`가 적고, 픽셀은 제 클러스터 목록만 돕니다. 그림자를 드리우는 램프(`Lamp::shadows`: 전조등)는 레이 쿼리가 있으면 불투명 패스(`MeshRT.frag`)가 램프까지 그림자 광선을 쏴 가린 것이 있으면 빛을 빼므로, 레일과 전주가 자갈 위에 긴 그림자를 드리웁니다(`[render] lampShadows`). 눈에서 40 m 안의 램프(운전실에서 본 내 열차 전조등)는 그림자 광선을 쏘지 않습니다: 보는 자리에서 비춘 빛의 그림자는 가린 것 뒤로 떨어져 보이지 않습니다.
+- **전역 조명(`RayScene`, `GlobalIllumination`, `GI.glsl`):** Lumen의 하드웨어 레이 트레이싱 방식처럼, 장면을 레이 쿼리로 추적해 매 프레임 갱신하는 동적 GI입니다. Lumen 자체(언리얼 전용)가 아니라 같은 일을 하는 자체 구현으로, 확산 간접광은 DDGI 식 조도 프로브 볼륨입니다.
+  - **가속 구조(`RayScene`):** `MeshCache`가 객체를 그릴 수 있다고 알리면(`Listener`, GPU 장면과 같은 때) 그 메시 힙 삼각형으로 BLAS를 만듭니다(덧셈 빛이 아닌 그리기마다 기하 하나, 불투명은 opaque, 알파 시험·반투명은 아니게 해서 추적 때 텍스처 알파 0.5로 시험; 프레임당 60만 삼각형 예산). 그리기마다 적중 기록(첫 인덱스, 정점 오프셋, 재질, 양면·알파 비트)을 GPU 힙에 둡니다. 프레임마다 `RayInstances.comp`가 GPU 장면 인스턴스 풀에서 카메라 640 m 안의 배치를 TLAS 인스턴스로 쓰고(카메라 기준 변환, 사용자 인덱스 = 객체의 첫 적중 기록, 거울 배치는 면 방향 뒤집기), 열차(`DynamicScene::rayItems`: 내 열차는 눈이 있는 차를 빼고)는 CPU가 마지막 칸들에 씁니다. 빈 칸은 0(비활성)이고 TLAS는 프레임 슬롯마다 다시 짓습니다.
+  - **프로브 볼륨(`GlobalIllumination`):** 32 × 12 × 32 프로브 3단, 간격 2 m·6 m·18 m(가로 64 m·192 m·576 m, 아래 ⅓ 위 ⅔). 카메라를 칸 단위로 따라가며 저장이 감기고(토러스 주소), 칸이 바뀐 프로브는 새로 시작합니다(`GIScroll.comp`: 알파 0, 그늘 계산에서 빠짐). 프로브마다 조도(팔면체 6² + 테두리)와 가시성(맞은 거리의 평균·제곱 평균 14² + 테두리), 상태(새 것·활성·지형 속)를 둡니다.
+  - **차례 목록:** `GIScroll.comp`(프로브마다 한 스레드)가 이 프레임 차례인 프로브를 목록(`GIDueRef`: 간접 디스패치 + `프로브 | 단계 << 16`)에 모으고, 광선과 갱신은 그 목록만큼만 작업 그룹을 띄웁니다(`vkCmdDispatchIndirect`). 전에는 프로브 수 × 3단(약 11만) 작업 그룹을 띄워 대부분이 바로 끝났습니다.
+  - **광선(`GITrace.comp`):** 차례가 된 프로브(새 것은 바로, 나머지는 단계별 4·8·16프레임마다, 지형 속은 8배 드물게)가 64개(프레임마다 무작위 회전한 구면 피보나치) 광선을 TLAS로 쏩니다. 맞은 면은 그 재질 알베도로 해·달(그림자 광선 하나), 지난 프레임 볼륨이 그 자리에 가진 빛(그래서 빛이 프레임마다 한 번 더 튑니다: 다중 반사), 발광(openBVE의 발광은 대개 "켜진 것처럼 보이기"라 그 15 %만 빛으로)으로 칠하고, 빗나간 광선은 하늘 환경 맵을 봅니다. 한쪽 면이 뒤에서 맞으면 검게, 거리는 음수로 줄여 둡니다. 값은 노출을 곱한 "보이는 밝기"로 반정밀도에 둡니다(낮과 달빛 모두 정밀도 안).
+  - **갱신(`GIUpdate.comp`):** 프로브마다 광선을 조도(코사인 가중)와 가시성(cos⁵⁰ 가중, 갱신 두 번에 한 번)으로 모아 갱신 횟수 기반 이동 평균(첫 갱신은 교체, 최대 0.94: 갱신이 드물어도 빛 변화를 예전만큼 빨리 따라가게)으로 섞고 팔면체 테두리를 채웁니다. 광선 ¼ 넘게 뒷면을 맞은 프로브는 지형·물체 속이라 빼고(조도 알파 0), 계속 드물게 다시 봅니다.
+  - **셰이딩:** 표면은 둘러싼 8 프로브를 3선형 × 면 방향 × 체비쇼프 가시성(벽 너머 빛이 새지 않게)으로 섞고, 덮는 가장 촘촘한 단계부터 가장자리 2칸에서 다음 단계로 넘어갑니다. 덮인 곳은 하늘 SH 확산광 대신 이 조도(그 자리에 실제로 오는 하늘빛과 반사광)를 쓰고, 하늘 반사는 조도 비(실제로 보이는 하늘 몫)로 줄입니다: 터널, 지붕 밑 승강장, 깎기, 햇빛 받은 벽이 선로에 비추는 빛.
+  - 비용(RTX 5070, 1600×900 DLSS 품질, 경부선 세계): GI 패스 약 1.4 ms(TLAS 0.2 ms 포함), 셰이딩 +0.4 ms. 프로브 광선 비용은 프레임당 차례인 프로브 수에 비례합니다. BLAS: KTX123 12 MB, 경부선 세계 약 200 MB. 레이 쿼리가 없거나 `[render] gi = 0`이면 예전처럼 하늘빛만 씁니다(설정 창 "Global illumination"). `OTS_GI_DEBUG=1`이면 2초마다 BLAS 수·크기, 눈 적응, GI 시간을 남깁니다.
+- **눈의 적응(`Exposure`, `Exposure.comp`):** 하늘의 노출은 바깥 빛(낮·해질녘·밤)에 맞춥니다. 그 위에, 보이는 장면(톤 매핑 전 HDR)의 휘도 로그 평균(64 × 36 표본, 가운데 가중)을 재서 기준(바깥 낮 장면 0.11)으로 가는 보정을 천천히 따라갑니다(목표 배율 = (기준 / 평균)^0.6의 부분 보정, 어두운 쪽으로 열리는 데 1.6 s, 밝은 쪽으로 닫히는 데 0.5 s). 터널에 들어가면 눈이 열리고 나오면 다시 닫힙니다. 최대 4배, 밤에는 하늘 노출이 이미 어둠에 적응했으므로 1.25배까지만(밤은 어둡게). 톤 매핑이 장면과 블룸에 곱합니다(`[render] autoExposure`, 설정 창 "Eye adaptation").
+- **셰이딩(`MeshBody.glsl`):** openBVE 식을 버린 자체 셰이딩. 장면 기준 빛 × 노출: GGX/Smith/Schlick + Lambert, 주광(해, 밤엔 달)과 캐스케이드 그림자, 하늘 SH 확산광(GI 볼륨이 덮는 곳은 그 조도)과 사전 필터 반사(분할 합, 해석적 환경 BRDF, 반사 차폐, GI가 보는 하늘 몫), 램프(레이 쿼리 그림자), 발광(화면에 보이는 밝기로 고정: 화면용으로 만든 콘텐츠), 하늘빛 쪽으로 가는 대기 안개. 재질에 거칠기·금속성·노멀·ORM 맵이 있으면 쓰고(노멀은 화면 미분 접선틀), 없는 openBVE 재질은 유리 0.08, 나머지 0.8 거칠기. 색 텍스처는 sRGB 형식(선형으로 읽힘), 데이터 텍스처는 그대로.
 - **구름(`Clouds.glsl`, `FrameLighting::cloudConstants`):** 지구 곡률을 넣은 구름층 하나를 하늘 패스가 광선 행진합니다(층을 지나는 길이에 따라 16~32단계, 해 쪽 2단계, 첫 위치는 화소마다 엇갈리고 프레임마다 바뀌어 TAA/DLSS가 평균). 밀도는 미리 구운 주기 잡음 텍스처(256², 캐시)에서: 32 km 덮임 지도 × 두 적운 무늬(8 km·4 km 반복, 높이에 따라 서로 미끄러짐) × 높이에 따라 오르는 문턱(평평한 바닥, 둥근 꼭대기), 세부로 가장자리 침식, 덮임이 크면 층운. 빛: 구름 위 해(또는 달)의 Beer-Lambert와 powder, 두 갈래 위상(은빛 가장자리), 하늘 SH 주변광, 먼 구름은 지평선 연무로. 운저·두께·어둠은 날씨에서(비: 낮고 두껍고 어둡게), 구름장은 세계에 고정되어(카메라 좌표를 65,536 m 주기로 감음) `Weather::wind`/`windDirection`으로 시뮬레이션 시간에 따라 흐릅니다. 표면은 해 방향으로 구름층을 세 번 표본해 구름 그림자를 받습니다(해 조도는 구름 위 값, 평균 투과율은 노출 적응에만). 하늘은 불투명 물체 뒤에 깊이 시험(역Z의 0)으로 그려 보이는 하늘 화소만 계산합니다(1600×900 TAA에서 구름 약 0.3 ms).
 - **날씨(`Weather`, `Renderer::setWeather`):** 구름 덮임은 GPU 하늘 환경(`EnvSky.comp`: 흐린 하늘 쪽으로)과 위의 구름층, 비는 젖음(위를 향한 면: 어둡게, 거칠기 0.07 쪽으로, 1분에 젖고 10분에 마름)과 `Precip.vert`(정점 번호에서 만드는 40 m 상자 입자, 세계에 고정, 빗줄기·눈송이), 눈은 위를 향한 면에 쌓임, 안개는 지수 감쇠. 운전실 인스턴스(`params.w` + 2)는 날씨를 받지 않습니다. 하늘 패스는 이제 화소마다 대기 적분을 하지 않고 GPU 환경 맵을 읽습니다.
-- **톤 매핑(`Tonemap.frag`):** 1 넘는 빛의 블룸(부드럽게 제한), 야간시(적응할수록 색이 빠지고 푸르게), AgX, 대비·채도·비네트, sRGB.
+- **톤 매핑(`Tonemap.frag`):** 눈의 적응 보정(`Exposure`), 1 넘는 빛의 블룸(부드럽게 제한), 야간시(적응할수록 색이 빠지고 푸르게), AgX, 대비·채도·비네트, sRGB. GPU 시간 막대는 gi·shadow·scene·ssao·aa·post·ui·present 순입니다.
   - 지구 곡률: 정점 셰이더(`Common.glsl`의 `curved`)가 카메라 기준 위치를 수평 거리 d에 대해 d²(1 − 0.13)/2R만큼 내립니다(굴절 포함, 10 km에서 7 m). 그림자 패스와 컬링(`visible`)도 같은 값을 씁니다. `[render] earthCurvature`, 설정 창에서 끌 수 있습니다.
   - 하늘의 위치: 노선이 지도 위치를 알면(`Route::mapAnchors`, 컴파일된 세계) `withRoutePlace`가 위도·경도·진행 방위(`northAzimuth`)를 노선에서, 시간대를 `drive.utcOffset`에서 가져옵니다.
 - **렌더 그래프(`phx::RenderGraph`, engine/phx/gpu):** 프레임의 패스를 실행 순서대로 선언하고, 패스마다 어떤 이미지를 어떻게 쓰는지(컬러/깊이 첨부, 셰이더 읽기, GENERAL 읽기·쓰기, 저장 이미지, 전송, 표시)와 이전 내용이 필요 없는지(discard)를 적습니다. 그래프는 이미지마다 마지막 레이아웃·단계·접근을 프레임을 넘어 기억하고, 각 사용에 필요한 배리어만 넣습니다(둘 다 읽기이고 레이아웃이 같으면 없음). 재정렬이나 컬링은 없는 즉시 실행형이라 렌더러의 분기(MSAA·SSAO·DLSS·FSR·TAA·FXAA·프레임 생성)는 그대로 두고 손으로 쓴 배리어 34개만 없앴습니다. 다른 라이브러리가 내부에서 바꾼 상태는 `assume()`으로 알립니다. `OTS_GRAPH_DEBUG=1`이면 600프레임마다 패스와 배리어 목록을 로그로 남깁니다(MSAA 14개, DLSS+프레임 생성 26개).
 - **`HiZ`:** 지난 프레임 깊이의 계층 피라미드(가장 먼 깊이, `DepthPyramid.comp`). 다음 프레임 `Cull.comp`가 인스턴스 경계 구를 그 프레임의 행렬로 투영해 피라미드가 모든 곳에서 더 가까우면 그리지 않습니다(그림자는 제외, 카메라가 튀거나 설정이 바뀐 프레임은 시험하지 않음, `OTS_NO_OCCLUSION=1`이면 끔).
 - **자동 LOD:** `MeshCache`가 600 삼각형 넘는 그리기마다 meshoptimizer로 단순화 두 단계(≈ 40 %, ≈ 12 %, 경계 고정)를 같은 정점 위에 만들고 오차(m)를 둡니다. `Cull.comp`가 화면 오차 1 px(그림자 4 px) 안에서 가장 거친 단계를 고릅니다.
-- **디스크 캐시와 에셋 쿠커:** `MeshCache`는 파싱·패킹·단순화한 결과를 객체 파일마다(경로·크기·수정 시각·변형으로 키) `~/.cache/openTrainSim/meshes/v1/`에 둡니다. 텍스처는 `textures/v1/`(BC 압축·밉맵). `openTrainSim <노선> --train <열차> --cook`은 창 없이 노선과 열차의 모든 객체(LOD·디테일·애니메이션 상태 포함)와 그 텍스처를 모든 워커로 미리 구워 넣고 끝냅니다(KTX123: 889 메시·1699 텍스처 2.6초). 애니메이션 객체와 절차 객체는 캐시하지 않습니다.
+- **디스크 캐시와 에셋 쿠커:** `MeshCache`는 파싱·패킹·단순화한 결과를 객체 파일마다(경로·크기·수정 시각·변형으로 키) `~/.cache/openTrainSim/meshes/v1/`에 둡니다. 텍스처는 `textures/v1/`(BC 압축·밉맵). `openTrainSim <노선> --train <열차> --cook`은 창 없이 노선과 열차의 모든 객체(LOD·디테일·애니메이션 상태 포함)와 그 텍스처를 모든 워커로 미리 구워 넣고 끝냅니다(KTX123: 889 메시·1699 텍스처 2.6초). 디스크 캐시 읽기와 쓰기는 I/O 스레드(`util/IOThread`, 역할 IO, 우선순위 큐)가 합니다: 캐시 적중은 거기서 읽어 바로 넘기고, 없는 것만 워커가 파싱·디코드·압축하며, 그 결과는 I/O 스레드가 임시 파일→이름 바꾸기로 씁니다. 세계 저장도 I/O 스레드가 씁니다(불러오기 전에 큐를 비움). 캐시가 사라질 때는 `IOThread::cancel(this)`로 자기 작업을 거둡니다. 애니메이션 객체와 절차 객체는 캐시하지 않습니다. 예외는 절차 궤도 블록(`<procedural>/trk…`)입니다: 그 키가 블록을 만드는 모든 것(선형, 가닥과 경로 내용의 해시 `TrackPath::contentHash`, 분기기 부속)과 생성기 버전(`kBlockMeshVersion`, `buildBlock`이 바뀌면 올림)을 담아 실행이 바뀌어도 같으므로 캐시합니다.
 - **화면 회귀:** `tools/visual-regression.sh [--update] [빌드 폴더]`가 예제 콘텐츠의 고정 장면 6개(낮·해질녘·밤·비·눈·세계)를 HUD 없이(`OTS_NO_HUD=1`), MSAA, 640×360으로 그려 `tests/visual/`의 기준 이미지와 SSIM(`ots_check --image-diff a.png b.png [최소 SSIM]`, 8×8 창 휘도 SSIM과 PSNR)으로 비교합니다. 같은 빌드의 반복은 0.9995 이상입니다. 셰이딩을 일부러 바꾸면 `--update`로 기준을 새로 만듭니다.
 - **셰이더 빌드:** `phx_add_shaders`가 glslc의 의존 파일(`-MD`, CMake `DEPFILE`)을 써서, include한 `.glsl`이 바뀌면 그 셰이더를 다시 컴파일합니다.
-- **개발 도구:** `--trace out.json`(프레임마다 CPU 단계와 GPU 패스, Chrome trace 형식: chrome://tracing, ui.perfetto.dev), 셰이더 핫 리로드(`[render] shaderReload = 1` 또는 `OTS_SHADER_RELOAD=1`: `.spv`가 바뀌면 모든 파이프라인을 다시 만듦; 빌드가 셰이더를 다시 컴파일하면 바로 반영), `OTS_SCENE_DEBUG=1`(GPU 장면 버킷별 그린 수), `OTS_ENV_DEBUG=1`(하늘빛 값).
+- **개발 도구:** `--trace out.json`(프레임마다 CPU 단계와 GPU 패스, Chrome trace 형식: chrome://tracing, ui.perfetto.dev), 셰이더 핫 리로드(`[render] shaderReload = 1` 또는 `OTS_SHADER_RELOAD=1`: `.spv`가 바뀌면 모든 파이프라인을 다시 만듦; 빌드가 셰이더를 다시 컴파일하면 바로 반영), `OTS_SCENE_DEBUG=1`(GPU 장면 버킷별 그린 수), `OTS_ENV_DEBUG=1`(하늘빛 값), `OTS_GI_DEBUG=1`(BLAS·눈 적응·GI 시간), `PHX_NO_RAY_QUERY=1`(레이 쿼리 없는 경로 시험).
 - **`MeshCache`**
   - 오브젝트를 워커에서 파싱하고 패킹합니다(정점 24바이트, 16비트 인덱스).
   - 업로드는 프레임 예산 안에서만 합니다.
@@ -335,6 +390,11 @@ core → platform → gpu → render / ui → (게임)
   - 텍스처를 스트리밍하고, BC 압축 결과를 디스크 캐시에 둡니다.
   - **밉 스트리밍(`[render] textureStreaming`, 기본 켬):** 먼 것(우선순위 View 이후)에만 쓰이는 512 px 이상 텍스처는 위 두 단계를 빼고(메모리 1/16) 올립니다. 그 객체가 가까워져 `MeshCache`가 Near로 요청하면 재질의 텍스처 전체 체인을 디스크 캐시에서 다시 읽어 새 이미지와 새 bindless 슬롯으로 바꿉니다(옛 이미지는 진행 중인 프레임이 끝난 뒤 해제). KTX123 900프레임: 텍스처 357 → 327 MB.
   - 재질 테이블은 바뀐 항목만 GPU에 올립니다.
+- **`ProfilerPanel`:** PHX 통합 프로파일러의 게임 내 보기입니다.
+  - 이동·크기 조절·닫기가 가능한 창의 Performance 요약(프레임 시간, 등록 할당기 합계, 스레드)과 Details 상세 보기를 마우스로 전환합니다. 할당기 합계는 중복이 가능해 프로세스 전체 메모리와 다릅니다.
+  - 그리는 것: 프레임 시간 기록, 고른 프레임의 스레드별 타임라인(중첩 범위, 잡과 큐 대기, 잡 시스템 잡, 대기, 잠금 경합, IPC, GC, GPU 큐·업로드 줄), 함수 통계(포함·자체·CPU 시간), 메모리 줄
+  - 이름 거르기를 할 수 있고, 내보낸 트레이스를 다시 열어 같은 보기로 볼 수 있습니다.
+  - 수집은 패널과 무관하게 돌고, 패널은 읽기만 합니다.
 - **`HUD`:** 속도계, 신호, 메시지, 통계, 프로파일러를 Painter로 그립니다. 거리표 줄은 `kilometrePostLabel`(`경부선 서울 기점 12k345`): 노선은 `Route::chainageOf`, 세계 모드는 `Simulation::chainageHook`(LRS).
 
 ### 2.7 운전실 `cab/`
@@ -350,7 +410,7 @@ core → platform → gpu → render / ui → (게임)
 ### 2.7.2 세계 런타임 `world/`
 컴파일된 세계(`RailSnapshot`)를 그대로 달립니다(`docs/world-compile.md` "세계 모드").
 - **`WorldFollower`:** `TrainSim`의 `TrackFollower`. 열차 좌표 ↔ 위상 위 링크 사슬(전철기 상태대로 `Topology::next`), 차막이, 자세(선형 → ECEF → 앵커 ENU → 엔진 축), 제한 속도, 궤간. `WorldTrack`이 스냅샷·전철기 상태·앵커를 나눠 씁니다.
-- **`WorldScene`:** 파티션(부분)별 배치(선로 조각, 승강장, 신호기, 거리표)를 카메라 거리로 만들고 버림. 선로는 선형의 현(chord)을 따라 놓은 곧은 조각입니다. 조각 길이는 처짐 1 cm 이하로 5·10·15·20·25 m 중에서 고르고, 기울기는 배치 회전으로 줍니다. 그래서 실측처럼 곡률이 늘 변하는 선로도 조각 메시가 길이별 몇 개뿐이고 나머지는 인스턴스입니다(경부선 세계: 구간 하나의 2,075조각이 메시 39개, 선로 메시 973 MB → 17 MB). `OTS_WORLD_DEBUG=1`이면 파티션마다 배치·고유 객체 수를 남깁니다.
+- **`WorldScene`:** 파티션(부분)별 배치(선로 조각, 승강장과 20 m마다 조명주, 스크린도어, 신호기, 거리표)를 카메라 거리로 만들고 버림. 선로는 선형의 현(chord)을 따라 놓은 곧은 조각입니다. 조각 길이는 처짐 1 cm 이하로 5·10·15·20·25 m 중에서 고르고, 기울기는 배치 회전으로 줍니다. 그래서 실측처럼 곡률이 늘 변하는 선로도 조각 메시가 길이별 몇 개뿐이고 나머지는 인스턴스입니다(경부선 세계: 구간 하나의 2,075조각이 메시 39개, 선로 메시 973 MB → 17 MB). `OTS_WORLD_DEBUG=1`이면 파티션마다 배치·고유 객체 수를 남깁니다.
 - **`WorldSignals`:** 폐색 점유(열차 아래 edge 구간), 신호 현시(전체, 그리고 내 열차를 뺀 차상 수신용), 진로 진입 신호, 다음 신호·다음 대향 전철기, 열차 앞 신호·edge 목록(`along`).
 - **`WorldDriver`:** AI 열차 운전(경로, 전철기, 제한, 신호, 앞 열차, 정차, 단선 구간 잡기 `WorldDispatch`, 다른 길 다시 찾기).
 - **`WorldControl`:** 세계 관제(`rail::Interlocking` 진로 설정·해정·자동 해정, 손 전철기 전환과 점유·쇄정 거부, 배선도 배치). `WorldTrack::mayThrow`로 AI와 `K`도 쇄정을 지킵니다.
@@ -373,6 +433,25 @@ core → platform → gpu → render / ui → (게임)
 ### 2.9 소리 `audio/`
 - **`SoundManager`, `SoundCfg`, `TrainSounds`:** openBVE `sound.cfg`의 주행음, 제동음, 도어, 경적을 차량에 붙입니다.
 - **`VVVF`:** 인버터의 PWM을 실시간으로 합성해 VVVF 구동음을 냅니다(`vvvf.md`).
+- **`RailNoise`(주행음 합성):** 차량마다 주행음을 녹음 대신 음원에서 만듭니다(`[sound] railSynthesis`, 기본 켬: 꺼짐이면 `sound.cfg`의 run·flange 샘플). 차량 프레임에 스트림 하나(`RailNoiseCars`, 32 kHz, 디버그 빌드에서도 최적화). 내 열차와 가까운 AI 열차(`TrafficSounds`) 모두.
+  - 바퀴와 레일(물리 모델, Thompson의 TWINS와 Pieren 등의 철도 소음 가청화 방식을 실시간으로 단순화): 차축마다 바퀴 질량(600 kg)이 Hertz 접촉(F = C·δ^1.5, 바퀴가 뜨면 0)으로 레일을 누르고, 레일은 패드 위에, 침목은 도상 위에 있는 2층 궤도(감쇠가 큼)를 시간 적분합니다(샘플당 3단계).
+    - 바퀴를 움직이는 것은 지나는 표면입니다. 레일 거칠기는 선로 위치에 고정돼 모든 바퀴가 같은 것을 지나고, 바퀴 답면 거칠기는 바퀴와 함께 돕니다. 이음매(`[sound] railJoints`, 기본 25 m, 0이면 장대레일)에서는 레일 끝의 처짐(0.45 mm, 0.5 m), 레일마다 다른 높이(±0.15 mm, 이음매에서 15 cm 경사로 이어짐), 접촉면(약 12 mm)으로 평균한 틈이 더해집니다.
+    - 소리는 레일 속도(방사 효율로 고역 통과), 침목 속도(낮은 쿵), 접촉력 변화로 흔들리는 바퀴 모드(감쇠 ζ 0.02, 아주 작게)에서 나옵니다. 구름 소음과 이음매의 덜컹이 같은 모델에서 나오고, 대차의 두 차축과 다음 차량의 리듬은 차축 위치에서 저절로 나옵니다.
+    - 이음매 충격음은 속도와 함께 커지고(30 → 100 km/h에서 약 +14 dB), 시속 10 km에서는 거의 들리지 않습니다.
+    - 처음 만든 공진기 방식(레일·바퀴 울림을 긴 사인파로)은 종소리처럼 들려 버렸습니다.
+    - 지면의 소리원(`TrackSound`): 청자에서 가장 가까운 선로 지점에 고정되어 도플러가 없습니다. 선로 진동은 모든 차축의 진동이 레일을 따라 선로 감쇠율(dB/m, 주파수별)로 줄어든 합이라 통과 전후에도 울립니다. 후류는 꼬리가 지난 뒤 속도³에 비례하는 난류 소음이 2초 시간 상수로 줄어듭니다.
+    - 레일의 울림: 레일은 긴 쇠막대라, 친 진동이 굽힘파로 수십 m 퍼지며 주파수마다 다른 속도로 감쇠합니다. 0.6~4.8 kHz 대역 일곱 개의 잡음으로 만듭니다(이음매 처짐 0.08 mm, 단차 0.08 mm: 이음매가 바람·구름 소리를 덮지 않게 녹음의 크기 변화 3.4~4.2 dB에 맞춤). 차축이 이음매를 지나는 순간(샘플 단위)에만 울림이 시작됩니다. 세기는 속도, 그 이음매의 처짐, 차축의 축중·스프링 아래 질량에 따르고, 약 70 ms 시간 상수로 줄어듭니다. 처음에는 접촉력 급변이 평소의 3배를 넘으면 울리게 했는데, 거친 답면에서도 수시로 울려 이음매가 아닌 곳에서 소리가 났습니다. 한 음이 아닌 거친 금속성 꼬리, 즉 "덜컹"의 "컹"이 됩니다. 이게 없으면 충격이 4 ms 만에 끝나 "플라스틱 파이프에 빗방울"처럼 들렸습니다. 녹음에서 이음매 충격 뒤 1~4 kHz가 줄어드는 모양(10 ms −5, 40 ms −8, 70 ms −11 dB)에 맞췄습니다.
+    - 이음매마다 처짐 깊이(0.4~1.6배)·길이·틈이, 바퀴마다 하중(±10%)과 답면 거칠기가 달라 같은 충격이 기계적으로 반복되지 않습니다.
+  - 차량마다 하부 구조(축중, 스프링 아래 질량, 바퀴 지름, 축 간격, 대차당 축 수, 바퀴 울림·감쇠, 답면 거칠기, 기어 잇수)는 열차 폴더의 `opentrainsim.json`(`docs/train-sound.md`, openBVE는 읽지 않음)에서 읽습니다. 기관차(동력차)·객차를 따로, 또는 전체를 같게 정합니다(`TrainDef::railVehicles`, `loadTrainExtras`).
+  - 스레드: 합성은 전용 스레드(역할 Audio, `audio.rail`)가 차량마다 링 버퍼에 약 50 ms 앞서 만듭니다. 오디오 스레드의 스트림 콜백은 복사만 하고, 게임 스레드는 다음 입력만 넘깁니다. 처음에는 오디오 스레드가 오디오 잠금을 쥔 채 37량을 합성해(코어 3개 분량) 그 잠금을 기다리는 게임 스레드가 끊겼습니다. 밀리면 그 차량 소리만 잠깐 빕니다.
+  - 열차마다 청자에게 가장 가까운 8량, 600 m 안만 합성합니다(멀어지는 끝은 거리 감쇠로 사라짐). AI 열차는 800 m 안이면 들리고, 48량까지 소리를 받습니다(전에는 16량이라 37량 KTX의 뒤 21량이 조용히 지나감).
+  - 비용: 차량당 코어의 2.1%(차축당 표면 높이는 샘플당 한 번, 바퀴 답면은 둘레 표, 샘플당 2단계). 300 km/h KTX가 지나갈 때 합성 스레드 21%, 오디오 스레드 1%.
+  - 공기: 넓은 대역 잡음, 속도의 세제곱(60·log v dB), 앞뒤 차량은 두 배. 고속에서 주가 됩니다. 낮은 성분(133 Hz 중심, 넓게: 팬터그래프, 대차 공동, 차체 주변 흐름)과 중간 성분(1.8 kHz)으로 이뤄집니다.
+  - 스펙트럼 맞춤: 오송역을 300 km/h로 지나는 KTX 녹음 두 개(YouTube)와 비교했습니다. 가장 큰 구간의 1/3 옥타브 대역을 두 녹음 평균에 맞췄습니다(40 Hz~12 kHz 평균 오차 7.4 → 2.1 dB, 무게중심 1664 → 925 Hz, 녹음은 851·1115 Hz). 대상은 공기 소음 두 성분의 크기·중심·폭, 바퀴·레일 소리 크기이고, 출력에는 10 kHz 저역 통과를 둡니다. 녹음에는 마이크 특성과 바람이 섞여 있습니다.
+  - 기어: 동력차의 기어 맞물림 음(바퀴 회전 × 87)과 2배음, 견인력에 따라 커짐.
+  - 곡선 마찰음(R 450 m 미만), 제동: 제륜자 마찰 잡음과 서기 직전의 끽 소리.
+  - 거리에 따른 공기 흡수(고음 감쇠)와 객실 안의 둔한 소리는 합성기가, 방향·거리·도플러·잔향은 오디오 시스템이 맡습니다.
+  - 확인: `ots_check --rail-sound <out.wav> [km/h] [거리 m] [량] [이음매 m]`이 지나가는 열차를 고정된 청자 위치에서 들은 소리(전파 지연으로 생기는 도플러, 거리 감쇠, 좌우)를 스테레오 WAV로 만들고 크기를 알려 줍니다. 시험 `rail_noise`: 이음매 친 횟수(4축 × 200 m / 25 m = 32), 정지 시 무음, 속도에 따른 크기, 곡선 마찰음, 클리핑·NaN 없음.
 - **`Mic`:** OpenAL 캡처로 마이크 입력을 받습니다(무전 PTT).
 - 무전 출력: `playRadio`, 실시간 음성 스트림(`startLiveRadio`).
 
@@ -416,9 +495,11 @@ core → platform → gpu → render / ui → (게임)
   - sherpa-onnx와 Supertonic-3 모델로 음성을 합성합니다. 라이브러리는 실행 중에 불러옵니다.
   - 열차 번호는 "일공일"처럼 한 자리씩 읽습니다.
   - 합성 결과는 디스크에 캐시하고, 녹음 파일이 있으면 그 파일로 대신합니다.
+  - 모델은 백그라운드 스레드에서 읽습니다(`RadioLink`: onnxruntime이 모델을 지으며 약 250만 번 할당해 로딩 경로에서 뺌). 준비되기 전의 관제 대사는 글자로만 나옵니다.
   - `radioTransmission()`이 무전기 효과를 입힙니다: 대역 제한, 포화, 송신음, 로저 비프.
 - **`voice/STT`**
   - whisper.cpp(large-v3-turbo)를 Vulkan GPU로 돌립니다.
+  - 기본으로 꺼져 있고 `[radio] speechRecognition = 1`일 때만 불러옵니다(`RadioLink`). 마이크는 멀티플레이 음성 채팅용으로 그대로 엽니다.
   - 공유 라이브러리를 `dlopen(RTLD_DEEPBIND)`으로 불러옵니다. 렌더러의 volk와 심볼이 겹치는 문제를 피하려고서입니다.
   - 현재 절차에서 나올 만한 단어를 initial prompt로 줘서 인식을 그쪽으로 유도합니다.
   - 앞뒤 무음은 에너지 기반으로 잘라 냅니다.
@@ -426,11 +507,11 @@ core → platform → gpu → render / ui → (게임)
 
 ### 2.12 유틸리티 `util/`
 - `Config`: INI 설정. 모르는 키도 보존해서 다시 저장합니다.
-- `JSON`: JSON 파서.
+- `JSON`: JSON 파서. 컨테이너의 자식을 파서가 재사용하는 스택에 모았다가 정확한 크기의 벡터로 한 번에 옮깁니다(늘어나며 다시 할당하지 않음).
 - `Text`: 코드 페이지 변환, 대소문자 무시 비교, VB6식 숫자 파싱.
 - `Image`: 이미지 처리.
 - `Paths`, `Platform`: 경로와 실행 파일 위치, 콘솔 설정.
-- `ThreadPool`, `Profiler`: 게임 쪽 스레드 풀과 프레임 프로파일러.
+- `ThreadPool`, `Profiler`: 게임 쪽 스레드 풀과 프레임 프로파일러. `FrameProfiler`의 단계(`frame.input`, `frame.sim` …)와 프레임 경계는 PHX 통합 프로파일러에도 들어갑니다.
 - `Expected`: 오류를 값으로 돌려주는 타입.
 
 ---
@@ -457,6 +538,11 @@ core → platform → gpu → render / ui → (게임)
 - **`tools/OSMImport.cpp`(`ots_osm_import`):** OpenStreetMap 추출(Overpass JSON)에서 거시 선로망 패키지(시설, 선로 거리로 잰 연결, 노선, 표시 이름, 출처 대응표 `provenance.json`)를 만듭니다. 다시 가져오면 대응표의 이름과 UUID를 다시 씁니다. 견본은 `examples/world/GyeongbuOSM`이고, 자세한 내용은 `docs/osm-import.md`에 있습니다.
 - **`--frames N --screenshot f.png`:** 게임 스모크 테스트입니다. N프레임 동안 그린 뒤 마지막 화면을 저장하고 벤치마크 수치를 찍습니다.
 - **`tools/FetchVoice.sh`:** 음성 모델과 라이브러리를 `data/voice/`에 내려받습니다.
+- **`tools/Baseline.sh`:** 기준선 측정. CTest, 모든 `ots_check` selftest, `--determinism`, 화면 회귀, 벤치마크 N회를 돌립니다. 벤치마크는 vsync를 끄고 돌리고, `OTS_FRAME_LOG`로 프레임 원자료를 남기며, 첫 프레임 시간과 2% 판정 가능성을 적습니다. 검사가 하나라도 실패하면 종료 코드가 0이 아닙니다.
+- **`tools/visual-regression.sh`:** 비교·렌더 종료 코드로 판정합니다. 기준 이미지가 없으면 실패하고(`--allow-missing`이면 "불완전", 종료 코드 2), `--update`는 종료 코드 3입니다. 기준 이미지 위치는 `OTS_VR_REF`로 바꿀 수 있습니다.
+- **`phxctl`(`tools/Phxctl.cpp`):** 실행 중인 PHX 런타임을 들여다보고 원격으로 끕니다([engine-kernel.md](engine-kernel.md) 6.9). `phxctl profile status|mode|start|stop|capture --frames N|--duration 10s|spike <ms>|top|reset|export <file>`로 통합 프로파일러를 다룹니다.
+- **`tools/Ablation.py`:** 같은 세션 A/B/n 프레임 시간 비교입니다. 여러 실행 파일·환경 변수 조합을 번갈아 돌려 평균, 표준편차, Welch t, 중앙값·P95·P99·최대를 냅니다. 런타임 오버헤드 조사와 프로파일러 모드 비용 측정에 썼습니다(개발 도구이며 런타임이 아닙니다).
+- **`tools/FetchAssets.sh`:** 외부 에셋을 `data/assets/`에 내려받습니다. ambientCG(CC0) 1K 텍스처 `Rocks006`(도상), `Tiles038`(승강장 윗면), `Concrete034`(승강장 벽)와, Wikimedia Commons의 자동문 구동음(ezwa, 공개 도메인)을 ffmpeg로 잘라 만든 `psd-open.wav`·`psd-close.wav`입니다. curl, unzip, ffmpeg가 필요합니다. 재배포하지 않으므로 저장소에 넣지 않습니다.
 - **`tools/PluginHost`:** openBVE .NET 플러그인을 실행하는 C# 호스트입니다.
 
 ## 4. 빌드

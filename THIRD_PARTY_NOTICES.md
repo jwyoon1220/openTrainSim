@@ -43,6 +43,12 @@ It uses the following third-party components, each under its own license. Compon
   2020* (https://svs.gsfc.nasa.gov/4851), visualizations by Ernie Wright; ESA/Gaia/DPAC, *The
   colour of the sky from Gaia's Early Data Release 3*, acknowledgement A. Moitinho, licensed
   CC BY-SA 3.0 IGO.
+- **Textures and sounds** (downloaded by `tools/FetchAssets.sh` into `data/assets/`, not part of
+  this repository): ambientCG (https://ambientcg.com) materials `Rocks006`, `Tiles038` and
+  `Concrete034`, CC0 1.0; "Train automatic inner door opening closing 02" by ezwa, Wikimedia
+  Commons (https://commons.wikimedia.org/wiki/File:Train_automatic_inner_door_opening_closing_02.ogg),
+  public domain. The screen doors were modelled after photographs of Suwon and Byeongjeom
+  stations on Wikimedia Commons (by LERK, CC BY-SA 4.0); no part of those photographs is used.
 - **Voice models** (downloaded by `tools/FetchVoice.sh` into `data/voice/`, not part of this
   repository): Supertonic-3 by Supertone Inc. (model: OpenRAIL-M, use restrictions apply; code:
   MIT); whisper large-v3-turbo by OpenAI (MIT), ggml conversion; sherpa-onnx shared library with
