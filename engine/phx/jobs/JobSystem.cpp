@@ -1,4 +1,7 @@
 #include "phx/jobs/JobSystem.hpp"
+#include "phx/profile/Profiler.hpp"
+
+#include <string>
 
 #include <algorithm>
 #include <cassert>
@@ -47,6 +50,7 @@ JobSystem::JobSystem(const Config& cfg) {
         workerStates_.push_back(std::make_unique<WorkerState>(cfg.dequeCapacity));
         workerStates_.back()->rng = 0x9E3779B9u * (i + 1);
     }
+    onWorkerStart_ = cfg.onWorkerStart, onWorkerStop_ = cfg.onWorkerStop;
     workers_.reserve(workers);
     for (u32 i = 0; i < workers; ++i) workers_.emplace_back([this, i] { workerMain(i); });
 }
@@ -63,6 +67,7 @@ void JobSystem::registerThread(ThreadRole role) {
     tOwner = this;
     tRole = role;
     tThreadIndex = role == ThreadRole::Supervisor ? kSupervisorThread : kRenderThread;
+    profile::setThreadName(role == ThreadRole::Supervisor ? "main" : "render", u32(role));
 }
 
 u32 JobSystem::threadIndex() { return tThreadIndex; }
@@ -104,7 +109,7 @@ void JobSystem::schedule(Job* job) {
         pushed = workerStates_[tThreadIndex - kFirstWorkerThread]->deques[p].push(job);
     if (!pushed) {
         InjectionQueue& q = injection_[p];
-        std::lock_guard lock(q.mutex);
+        profile::ProfiledLock lock(q.mutex, PHX_PROFILE_NAME("lock.jobs.injection"));
         q.jobs.push_back(job);
         q.size.fetch_add(1, std::memory_order_relaxed);
     }
@@ -117,8 +122,15 @@ void JobSystem::notifyWork() {
 }
 
 void JobSystem::execute(Job* job) {
-    job->invoke(*job);
     Counter* signal = job->signal;
+    if (profile::mode() == PHX_PROFILE_TRACE) {
+        const u64 t0 = profile::now();
+        const u64 prio = u64(job->priority);
+        job->invoke(*job);
+        profile::record(PHX_EV_JOB_EXEC, 0, t0, profile::now() - t0, u64(reinterpret_cast<std::uintptr_t>(signal)), prio);
+    } else {
+        job->invoke(*job);
+    }
     freeJob(job);
     complete(signal);
 
@@ -138,6 +150,7 @@ void JobSystem::execute(Job* job) {
 void JobSystem::complete(Counter* counter) {
     if (!counter) return;
     if (counter->pending_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+        if (profile::mode() == PHX_PROFILE_TRACE) profile::record(PHX_EV_COUNTER_DONE, 0, profile::now(), 0, u64(reinterpret_cast<std::uintptr_t>(counter)));
         counter->lock();
         Job* waiter = counter->waiters_;
         counter->waiters_ = nullptr;
@@ -157,7 +170,7 @@ void JobSystem::complete(Counter* counter) {
 Job* JobSystem::popInjection(Priority p) {
     InjectionQueue& q = injection_[u32(p)];
     if (q.size.load(std::memory_order_relaxed) == 0) return nullptr;
-    std::lock_guard lock(q.mutex);
+    profile::ProfiledLock lock(q.mutex, PHX_PROFILE_NAME("lock.jobs.injection"));
     if (q.jobs.empty()) return nullptr;
     Job* job = q.jobs.front();
     q.jobs.pop_front();
@@ -177,6 +190,7 @@ Job* JobSystem::stealFrom(u32 thief, Priority p) {
         if (dq.maybeEmpty()) continue;
         if (Job* job = dq.steal()) {
             if (thief != kNil) workerStates_[thief]->steals.fetch_add(1, std::memory_order_relaxed);
+            if (profile::mode() == PHX_PROFILE_TRACE) profile::instant(PHX_PROFILE_NAME("steal"), u64(p));
             return job;
         }
     }
@@ -200,6 +214,8 @@ void JobSystem::workerMain(u32 w) {
     tOwner = this;
     tRole = ThreadRole::Worker;
     tThreadIndex = kFirstWorkerThread + w;
+    profile::setThreadName(("worker " + std::to_string(w)).c_str(), u32(ThreadRole::Worker));
+    if (onWorkerStart_) onWorkerStart_(w);
 
     while (running_.load(std::memory_order_relaxed)) {
         if (Job* job = findWorkerJob(w)) {
@@ -220,10 +236,14 @@ void JobSystem::workerMain(u32 w) {
         }
         sleepers_.fetch_add(1, std::memory_order_seq_cst);
         job = findWorkerJob(w);
-        if (!job && running_.load(std::memory_order_seq_cst)) epoch_.wait(seen, std::memory_order_seq_cst);
+        if (!job && running_.load(std::memory_order_seq_cst)) {
+            PHX_PROFILE_WAIT("worker idle");
+            epoch_.wait(seen, std::memory_order_seq_cst);
+        }
         sleepers_.fetch_sub(1, std::memory_order_seq_cst);
         if (job) execute(job);
     }
+    if (onWorkerStop_) onWorkerStop_(w);
 }
 
 // ------------------------------------------------------------------ supervisor helping
@@ -282,6 +302,10 @@ bool JobSystem::helpOnce() {
 }
 
 void JobSystem::wait(Counter& counter) {
+    if (counter.done()) return;
+    // the whole wait (helping included) as one WAIT bound to the counter: the trace draws the arrow
+    // from where the counter reached zero
+    profile::WaitScope waited(PHX_PROFILE_NAME("job counter"), u64(reinterpret_cast<std::uintptr_t>(&counter)));
     u32 idle = 0;
     while (!counter.done()) {
         if (helpOnce()) {

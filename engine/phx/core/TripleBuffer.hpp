@@ -22,6 +22,11 @@ public:
     }
     const T& read() const { return slots_[read_]; }
 
+    // Set-up only (before producer and consumer start): f(T&) on each of the three slots.
+    template <class F> void forEachSlot(F&& f) {
+        for (T& t : slots_) f(t);
+    }
+
 private:
     static constexpr u8 kIndex = 0x3;
     static constexpr u8 kFresh = 0x4;

@@ -91,13 +91,17 @@ static void testSupervisorPolicy(JobSystem& js) {
     js.wait(c);
     CHECK(wrongThread.load() == 0);
 
-    // A job whose cost exceeds half the slack must be skipped.
+    // A job whose cost exceeds half the slack must be skipped by supervisorHelp. (Only runs inside
+    // supervisorHelp count: wait() below may itself run the job on this thread if no worker took it.)
     std::atomic<int> bigRanOnSupervisor{0};
+    std::atomic<bool> helping{false};
     Counter big;
     js.submit({.flags = kSupervisorSafe, .costHintUs = 60000, .signal = &big}, [&] {
-        if (JobSystem::threadRole() == ThreadRole::Supervisor) bigRanOnSupervisor = 1;
+        if (JobSystem::threadRole() == ThreadRole::Supervisor && helping.load()) bigRanOnSupervisor = 1;
     });
+    helping = true;
     js.supervisorHelp(Clock::now() + std::chrono::milliseconds(10));
+    helping = false;
     js.wait(big);
     CHECK(bigRanOnSupervisor.load() == 0);
     std::printf("  supervisor helped with %d safe jobs\n", ranOnSupervisor.load());

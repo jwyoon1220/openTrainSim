@@ -177,13 +177,192 @@ add_library(phx::core ALIAS phx_core)
 target_include_directories(phx_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(phx_core PUBLIC cxx_std_20)
 target_compile_options(phx_core PRIVATE ${PHX_WARNINGS})
+target_link_libraries(phx_core PUBLIC Threads::Threads) # (the logging thread)
 
 # ---------------------------------------------------------------- jobs (no GPU deps, testable alone)
 add_library(phx_jobs STATIC
     phx/jobs/JobSystem.cpp)
 add_library(phx::jobs ALIAS phx_jobs)
-target_link_libraries(phx_jobs PUBLIC phx_core Threads::Threads)
+target_link_libraries(phx_jobs PUBLIC phx_core phx_profile Threads::Threads)
 target_compile_options(phx_jobs PRIVATE ${PHX_WARNINGS})
+
+# ---------------------------------------------------------------- runtime (docs/engine-kernel.md)
+# The OS-inspired runtime: C ABI headers (phx/abi), the bootloader (phxboot), one OSAL backend per
+# host built as a dynamically loaded module (phxosal), and the kernel + Executive as a shared
+# library (phxkernel). They all land next to the executables (PHX_RUNTIME_DIR), where phxboot
+# looks for them.
+set(PHX_RUNTIME_DIR ${CMAKE_BINARY_DIR} CACHE PATH "Where phxboot, phxosal, phxkernel and modules are built")
+# code that goes into shared libraries
+set_target_properties(phx_core phx_jobs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(phx_abi INTERFACE)
+add_library(phx::abi ALIAS phx_abi)
+target_include_directories(phx_abi INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+# phx_runtime_library(<target> SHARED|MODULE sources...): a runtime binary with hidden symbols
+# (only PHX_EXPORT is visible), placed in PHX_RUNTIME_DIR.
+function(phx_runtime_library name kind)
+    add_library(${name} ${kind} ${ARGN})
+    target_link_libraries(${name} PRIVATE phx_abi)
+    set_target_properties(${name} PROPERTIES CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+                          LIBRARY_OUTPUT_DIRECTORY ${PHX_RUNTIME_DIR} RUNTIME_OUTPUT_DIRECTORY ${PHX_RUNTIME_DIR})
+    target_compile_options(${name} PRIVATE ${PHX_WARNINGS})
+endfunction()
+# the OSAL's virtual memory as plain functions (mmap / VirtualAlloc): the OSAL backends' ABI table
+# points at them, and the heap uses them before any OSAL module is loaded. Optimised in every
+# build type (it sits under every allocation).
+add_library(phx_osal_vm STATIC phx/osal/VirtualMemory.cpp phx/osal/SecureRandom.cpp)
+if (WIN32)
+    target_link_libraries(phx_osal_vm PUBLIC bcrypt)
+endif ()
+target_include_directories(phx_osal_vm PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+set_target_properties(phx_osal_vm PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(phx_osal_vm PRIVATE ${PHX_WARNINGS} $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>)
+if (WIN32)
+    phx_runtime_library(phxosal MODULE phx/osal/Windows.cpp)
+    target_link_libraries(phxosal PRIVATE ws2_32)
+elseif (APPLE)
+    phx_runtime_library(phxosal MODULE phx/osal/Darwin.cpp)
+else ()
+    phx_runtime_library(phxosal MODULE phx/osal/Linux.cpp)
+    target_link_libraries(phxosal PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+endif ()
+set_target_properties(phxosal PROPERTIES OUTPUT_NAME phxosal)
+target_link_libraries(phxosal PRIVATE phx_osal_vm)
+# ---------------------------------------------------------------- the general-purpose heap
+# (docs/engine-kernel.md "범용 힙"): PHX_HEAP=phx builds phxheap, a shared library every program
+# links; on Linux (glibc) it is the process's malloc. system: the C library's malloc. Sanitizer
+# builds keep the system's (the sanitizer must see every allocation).
+if (CMAKE_CXX_FLAGS MATCHES "sanitize" OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(PHX_HEAP_DEFAULT system)
+else ()
+    set(PHX_HEAP_DEFAULT phx)
+endif ()
+set(PHX_HEAP ${PHX_HEAP_DEFAULT} CACHE STRING "General-purpose heap: phx (the PHX heap as malloc) or system")
+set_property(CACHE PHX_HEAP PROPERTY STRINGS phx system)
+add_library(phxheap SHARED phx/memory/Heap.cpp phx/memory/HeapMalloc.cpp phx/memory/Pool.cpp)
+target_include_directories(phxheap PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(phxheap PRIVATE phx_osal_vm Threads::Threads ${CMAKE_DL_LIBS})
+set_target_properties(phxheap PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+                      LIBRARY_OUTPUT_DIRECTORY ${PHX_RUNTIME_DIR} RUNTIME_OUTPUT_DIRECTORY ${PHX_RUNTIME_DIR})
+target_compile_options(phxheap PRIVATE ${PHX_WARNINGS} $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2 -fno-exceptions -fno-omit-frame-pointer>)
+# Release builds lock the heap's security policy: PHX_HEAP=system and PHX_HEAP_HARDEN below the
+# default are ignored there (development and benchmark builds keep both switches).
+# (a benchmark build turns it off on purpose: -DPHX_HEAP_POLICY_LOCKED=OFF)
+if (CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
+    set(PHX_HEAP_POLICY_LOCKED_DEFAULT ON)
+else ()
+    set(PHX_HEAP_POLICY_LOCKED_DEFAULT OFF)
+endif ()
+option(PHX_HEAP_POLICY_LOCKED "Ignore environment switches that weaken the heap (default on in Release)" ${PHX_HEAP_POLICY_LOCKED_DEFAULT})
+if (PHX_HEAP_POLICY_LOCKED)
+    target_compile_definitions(phxheap PRIVATE PHX_HEAP_POLICY_LOCKED=1)
+endif ()
+if (PHX_HEAP STREQUAL "phx" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(phxheap PRIVATE PHX_HEAP_REPLACE_MALLOC=1)
+endif ()
+# Windows: operator new / delete of a module through the heap (HeapNew.cpp; the CRT's malloc is
+# per module and not replaced): an object library each program and DLL links (phx_link_heap)
+if (WIN32)
+    add_library(phx_heap_new OBJECT phx/memory/HeapNew.cpp)
+    target_link_libraries(phx_heap_new PUBLIC phxheap)
+endif ()
+# phx_link_heap(<directory>...): every executable defined in those directories links phxheap (Linux:
+# the programs bind malloc to it; Windows: programs and DLLs also take phx_heap_new); called at the
+# end of the top-level CMakeLists, once all are made.
+function(phx_link_heap)
+    if (NOT PHX_HEAP STREQUAL "phx")
+        return()
+    endif ()
+    foreach (dir IN LISTS ARGN)
+        get_property(targets DIRECTORY ${dir} PROPERTY BUILDSYSTEM_TARGETS)
+        foreach (t IN LISTS targets)
+            get_target_property(type ${t} TYPE)
+            if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND type STREQUAL "EXECUTABLE")
+                target_link_libraries(${t} PRIVATE phxheap)
+            elseif (WIN32 AND (type STREQUAL "EXECUTABLE" OR type STREQUAL "SHARED_LIBRARY" OR type STREQUAL "MODULE_LIBRARY") AND NOT t STREQUAL "phxheap")
+                target_link_libraries(${t} PRIVATE phx_heap_new)
+            endif ()
+        endforeach ()
+    endforeach ()
+endfunction()
+# the unified profiler (docs/engine-kernel.md "프로파일러"); PHX_PROFILE OFF compiles the macros away
+option(PHX_PROFILE "Compile the profiler's instrumentation in" ON)
+add_library(phx_profile STATIC phx/profile/Profiler.cpp)
+add_library(phx::profile ALIAS phx_profile)
+target_link_libraries(phx_profile PUBLIC phx_abi phx_core Threads::Threads)
+target_compile_definitions(phx_profile PUBLIC PHX_PROFILE_ENABLED=$<BOOL:${PHX_PROFILE}>)
+set_target_properties(phx_profile PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(phx_profile PRIVATE ${PHX_WARNINGS})
+# the kernel's execution core (scheduler, thread registry): a static library that goes into
+# phxkernel, and — until applications run as modules (docs/engine-kernel.md 8 "6") — into
+# programs that host it in-process
+add_library(phx_kernel_exec STATIC
+    phx/kernel/Scheduler.cpp
+    phx/kernel/ThreadManager.cpp
+    phx/kernel/Ipc.cpp
+    phx/kernel/Memory.cpp
+    phx/kernel/Gc.cpp
+    phx/executive/ObjectManager.cpp
+    phx/executive/ServiceManager.cpp
+    phx/executive/ResourceManager.cpp)
+add_library(phx::kernel_exec ALIAS phx_kernel_exec)
+target_link_libraries(phx_kernel_exec PUBLIC phx_jobs phx_abi phx_profile phxheap)
+set_target_properties(phx_kernel_exec PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(phx_kernel_exec PRIVATE ${PHX_WARNINGS})
+# the OSAL backend linked into a program (phx/host falls back to it outside the runtime), and the
+# host accessor every engine and application layer uses to reach the OS
+if (WIN32)
+    add_library(phx_osal_static STATIC phx/osal/Windows.cpp)
+    target_link_libraries(phx_osal_static PRIVATE ws2_32)
+elseif (APPLE)
+    add_library(phx_osal_static STATIC phx/osal/Darwin.cpp)
+else ()
+    add_library(phx_osal_static STATIC phx/osal/Linux.cpp)
+    target_link_libraries(phx_osal_static PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+endif ()
+target_compile_definitions(phx_osal_static PRIVATE PHX_OSAL_STATIC=1)
+target_link_libraries(phx_osal_static PUBLIC phx_abi PRIVATE glfw phx_osal_vm)
+set_target_properties(phx_osal_static PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(phx_host STATIC phx/host/Host.cpp)
+add_library(phx::host ALIAS phx_host)
+target_link_libraries(phx_host PUBLIC phx_abi phx_profile PRIVATE phx_osal_static)
+set_target_properties(phx_host PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(phx_host PRIVATE ${PHX_WARNINGS})
+# the dynamic backend offers windows only if GLFW is one shared library for the whole process
+get_target_property(PHX_GLFW_TYPE glfw TYPE)
+if (PHX_GLFW_TYPE STREQUAL "SHARED_LIBRARY" OR (PHX_GLFW_TYPE STREQUAL "UNKNOWN_LIBRARY" AND NOT WIN32))
+    target_compile_definitions(phxosal PRIVATE PHX_OSAL_GLFW_SHARED=1)
+    target_link_libraries(phxosal PRIVATE glfw)
+endif ()
+message(STATUS "phx: GLFW is ${PHX_GLFW_TYPE}")
+phx_runtime_library(phxkernel SHARED
+    phx/kernel/Kernel.cpp
+    phx/kernel/ExecApi.cpp
+    phx/kernel/IpcApi.cpp
+    phx/kernel/Diagnostics.cpp
+    phx/kernel/DiagnosticsApi.cpp
+    phx/kernel/MemoryApi.cpp
+    phx/executive/ModuleManager.cpp
+    phx/executive/ExecutiveApi.cpp)
+target_link_libraries(phxkernel PRIVATE phx_core phx_kernel_exec)
+target_link_libraries(phxkernel PRIVATE phxheap) # (the mem thread maintains it, diagnostics read it)
+add_executable(phxboot phx/boot/Bootloader.cpp)
+target_link_libraries(phxboot PRIVATE phx_abi ${CMAKE_DL_LIBS})
+set_target_properties(phxboot PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PHX_RUNTIME_DIR})
+target_compile_options(phxboot PRIVATE ${PHX_WARNINGS})
+add_dependencies(phxboot phxosal phxkernel)
+# A bootloader that runs that application without --phx-app (e.g. the game's own executable).
+# phx_boot_executable(<name> <application module> [HEADLESS]): HEADLESS boots without window,
+# graphics or audio services (as --phx-headless).
+function(phx_boot_executable name app)
+    add_executable(${name} ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/phx/boot/Bootloader.cpp)
+    target_link_libraries(${name} PRIVATE phx_abi ${CMAKE_DL_LIBS})
+    target_compile_definitions(${name} PRIVATE PHX_BOOT_DEFAULT_APP="${app}")
+    if ("HEADLESS" IN_LIST ARGN)
+        target_compile_definitions(${name} PRIVATE PHX_BOOT_DEFAULT_FLAGS=PHX_BOOT_HEADLESS)
+    endif ()
+    set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PHX_RUNTIME_DIR})
+    add_dependencies(${name} phxosal phxkernel ${app})
+endfunction()
 
 # ---------------------------------------------------------------- UI (retained widgets → quads; GPU-free)
 add_library(phx_ui STATIC
@@ -191,9 +370,10 @@ add_library(phx_ui STATIC
     phx/ui/Layout.cpp
     phx/ui/Painter.cpp
     phx/ui/Widgets.cpp
-    phx/ui/UI.cpp)
+    phx/ui/UI.cpp
+    phx/ui/Compositor.cpp)
 add_library(phx::ui ALIAS phx_ui)
-target_link_libraries(phx_ui PUBLIC phx_core stb)
+target_link_libraries(phx_ui PUBLIC phx_core phx_kernel_exec phx_profile stb)
 target_compile_options(phx_ui PRIVATE ${PHX_WARNINGS})
 
 # ---------------------------------------------------------------- engine (Vulkan, window, post-processing)
@@ -201,6 +381,7 @@ add_library(phx_engine STATIC
     phx/gpu/BlockCompress.cpp
     phx/gpu/GPUProfiler.cpp
     phx/gpu/Resources.cpp
+    phx/gpu/MemoryLedger.cpp
     phx/gpu/Swapchain.cpp
     phx/gpu/Textures.cpp
     phx/gpu/Upload.cpp
@@ -208,6 +389,7 @@ add_library(phx_engine STATIC
     phx/gpu/VMAImpl.cpp
     phx/gpu/VulkanContext.cpp
     phx/platform/UIInput.cpp
+    phx/platform/UIHost.cpp
     phx/platform/Window.cpp
     phx/render/AntiAliasing.cpp
     phx/render/Bloom.cpp
@@ -218,7 +400,7 @@ add_library(phx_engine STATIC
     phx/render/Upscaler.cpp)
 add_library(phx::engine ALIAS phx_engine)
 target_include_directories(phx_engine SYSTEM PRIVATE ${PHX_FSR1_DIR})
-target_link_libraries(phx_engine PUBLIC phx_core phx_jobs phx_ui volk vma glfw Vulkan::Headers glm::glm stb)
+target_link_libraries(phx_engine PUBLIC phx_core phx_jobs phx_ui phx_host phx_profile volk vma glfw Vulkan::Headers glm::glm stb)
 target_compile_definitions(phx_engine PUBLIC GLFW_INCLUDE_NONE)
 target_compile_definitions(phx_engine PRIVATE PHX_SHADER_DIR="${PHX_SHADER_OUTPUT_DIR}")
 if (PHX_DLSS_AVAILABLE)
@@ -283,7 +465,69 @@ if (PHX_BUILD_TESTS)
     add_executable(phx_job_tests tests/JobSystemTests.cpp)
     target_link_libraries(phx_job_tests PRIVATE phx_jobs)
     add_test(NAME job_system COMMAND phx_job_tests)
+    # runtime: ABI layouts (C and C++), the boot protocol end to end
+    add_executable(phx_abi_tests_c tests/AbiTests.c)
+    target_link_libraries(phx_abi_tests_c PRIVATE phx_abi)
+    set_target_properties(phx_abi_tests_c PROPERTIES C_STANDARD 11)
+    add_test(NAME abi_c COMMAND phx_abi_tests_c)
+    add_executable(phx_abi_tests_cpp tests/AbiTests.cpp)
+    target_link_libraries(phx_abi_tests_cpp PRIVATE phx_abi)
+    add_test(NAME abi_cpp COMMAND phx_abi_tests_cpp)
+    phx_runtime_library(phx_boot_test_app MODULE tests/BootTestApp.cpp)
+    foreach (fake major short nosymbol)
+        phx_runtime_library(phx_fake_osal_${fake} MODULE tests/FakeOsal.cpp)
+    endforeach ()
+    target_compile_definitions(phx_fake_osal_major PRIVATE PHX_FAKE_OSAL=1)
+    target_compile_definitions(phx_fake_osal_short PRIVATE PHX_FAKE_OSAL=2)
+    target_compile_definitions(phx_fake_osal_nosymbol PRIVATE PHX_FAKE_OSAL=3)
+    add_executable(phx_boot_tests tests/BootTests.cpp)
+    target_link_libraries(phx_boot_tests PRIVATE phx_abi)
+    add_dependencies(phx_boot_tests phxboot phx_boot_test_app phx_fake_osal_major phx_fake_osal_short phx_fake_osal_nosymbol)
+    add_test(NAME boot COMMAND phx_boot_tests ${PHX_RUNTIME_DIR})
+    phx_runtime_library(phx_test_module_a MODULE tests/TestModules.cpp)
+    phx_runtime_library(phx_test_module_b MODULE tests/TestModules.cpp)
+    target_compile_definitions(phx_test_module_a PRIVATE PHX_TEST_MODULE=1)
+    target_compile_definitions(phx_test_module_b PRIVATE PHX_TEST_MODULE=2)
+    add_dependencies(phx_boot_tests phx_test_module_a phx_test_module_b)
+    add_executable(phx_executive_tests tests/ExecutiveTests.cpp)
+    target_link_libraries(phx_executive_tests PRIVATE phx_kernel_exec)
+    add_test(NAME executive COMMAND phx_executive_tests)
+    add_executable(phx_ipc_tests tests/IpcTests.cpp)
+    target_link_libraries(phx_ipc_tests PRIVATE phx_kernel_exec)
+    add_test(NAME ipc COMMAND phx_ipc_tests)
+    add_executable(phx_memory_tests tests/MemoryTests.cpp)
+    target_link_libraries(phx_memory_tests PRIVATE phx_kernel_exec phx_osal_static)
+    add_test(NAME memory COMMAND phx_memory_tests)
+    add_executable(phx_scheduler_tests tests/SchedulerTests.cpp)
+    target_link_libraries(phx_scheduler_tests PRIVATE phx_kernel_exec)
+    add_test(NAME scheduler COMMAND phx_scheduler_tests)
+    add_executable(phx_profiler_tests tests/ProfilerTests.cpp tests/ProfilerDisabledTU.cpp)
+    target_link_libraries(phx_profiler_tests PRIVATE phx_kernel_exec)
+    add_test(NAME profiler COMMAND phx_profiler_tests)
+    target_link_libraries(phx_profiler_tests PRIVATE phx_osal_static)
+    # the opt-in parts: thread CPU time per scope, an event per allocation (with its address)
+    add_test(NAME profiler_cpu_alloc COMMAND phx_profiler_tests)
+    set_tests_properties(profiler_cpu_alloc PROPERTIES ENVIRONMENT "PHX_PROFILE_CPU=1;PHX_PROFILE_ALLOC=1")
+    # the whole boot → run → shutdown path once more with the profiler tracing
+    add_test(NAME boot_traced COMMAND phx_boot_tests ${PHX_RUNTIME_DIR})
+    set_tests_properties(boot_traced PROPERTIES ENVIRONMENT "PHX_PROFILE=trace")
     add_executable(phx_ui_tests tests/UITests.cpp)
     target_link_libraries(phx_ui_tests PRIVATE phx_ui)
     add_test(NAME ui COMMAND phx_ui_tests)
+    add_executable(phx_window_bench tests/WindowBench.cpp) # (a measurement, not a test)
+    target_link_libraries(phx_window_bench PRIVATE phx_ui)
+    add_executable(phx_window_tests tests/WindowSystemTests.cpp)
+    target_link_libraries(phx_window_tests PRIVATE phx_ui)
+    add_test(NAME window_system COMMAND phx_window_tests)
+    add_executable(phx_heap_tests tests/HeapTests.cpp)
+    target_link_libraries(phx_heap_tests PRIVATE phxheap Threads::Threads)
+    add_test(NAME heap COMMAND phx_heap_tests)
+    add_executable(phx_heap_bench tests/HeapBench.cpp) # (a benchmark, not a test: docs/engine-kernel.md "범용 힙")
+    target_link_libraries(phx_heap_bench PRIVATE phxheap Threads::Threads)
+    add_executable(phx_allocator_tests tests/AllocatorTests.cpp)
+    target_link_libraries(phx_allocator_tests PRIVATE phxheap Threads::Threads)
+    add_test(NAME allocators COMMAND phx_allocator_tests)
+    add_executable(phx_ui_host_tests tests/UIHostTests.cpp)
+    target_link_libraries(phx_ui_host_tests PRIVATE phx_engine)
+    add_test(NAME ui_host COMMAND phx_ui_host_tests)
 endif ()

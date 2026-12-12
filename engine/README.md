@@ -4,13 +4,16 @@ Phanerozoic에서 떼어 낸, 다른 게임에서도 쓸 수 있는 C++20 / Vulk
 
 | 모듈 | CMake 타깃 | 내용 |
 |---|---|---|
+| `phx/abi`, `phx/boot`, `phx/osal`, `phx/kernel`, `phx/executive`, `phx/host` | `phxboot`, `phxosal`, `phxkernel`, `phx::kernel_exec`, `phx::host` | OS형 런타임: C ABI, 부트로더, 동적 OSAL, 커널(스케줄러·스레드·IPC·진단·메모리·GC), Executive(객체·핸들·모듈·서비스·자원). [docs/engine-kernel.md](../docs/engine-kernel.md) |
+| `phx/memory` | `phxheap` | 범용 힙(Linux에서 프로세스의 `malloc`, jemalloc 설계 직접 구현, 하드닝, 태그·추적), 객체 풀(`Pool.h`, `Pool.hpp`), 프레임 할당자(`LinearAllocator.hpp`), ECS 청크(`Archetype.hpp`), 태그(`Tag.hpp`). [docs/engine-kernel.md](../docs/engine-kernel.md) "범용 힙" |
+| `phx/profile` | `phx::profile` | 통합 프로파일러: 스레드별 링 버퍼, `PHX_PROFILE_SCOPE`(RAII), 끔·카운터·트레이스 모드, 캡처(수동·프레임 수·시간·스파이크), Chrome Trace/Perfetto 내보내기. CMake 옵션 `PHX_PROFILE`(기본 ON, OFF면 매크로가 사라짐). [docs/engine-kernel.md](../docs/engine-kernel.md) "프로파일러" |
 | `phx/core` | `phx::core` | 정수·실수 타입, 로그, `TripleBuffer`, PNG 저장, WAV 디코딩 |
-| `phx/audio` | `phx::audio` | OpenAL 출력. 움직이는 프레임(차량)이나 월드 위치에 붙는 3D 사운드, 거리 감쇠, 가장 큰 소리에만 실제 보이스를 할당 (`phx_audio_executable()`) |
+| `phx/audio` | `phx::audio` | OpenAL 출력. 움직이는 프레임(차량)이나 월드 위치에 붙는 3D 사운드, 거리 감쇠, 가장 큰 소리에만 실제 보이스를 할당, 믹서에 보일 스트림 이름(`applicationName`) (`phx_audio_executable()`) |
 | `phx/jobs` | `phx::jobs` | 워크 스틸링 잡 시스템 (GPU 의존 없음) |
-| `phx/ui` | `phx::ui` | GUI 라이브러리: 창·탭·폼/플로/보더 레이아웃·버튼·체크박스·슬라이더·콤보박스, TrueType 글꼴(stb_truetype), 안티에일리어싱 벡터 도형 → 삼각형 정점 (GPU·GLFW 의존 없음) |
+| `phx/ui` | `phx::ui` | GUI 라이브러리: 창·탭·폼/플로/보더 레이아웃·버튼·체크박스·슬라이더·콤보박스, TrueType 글꼴(stb_truetype), 안티에일리어싱 벡터 도형 → 삼각형 정점. 창 시스템(`HWindow`, `createWindow`)과 DWM(`Compositor`: 창 단위 캐싱·합성) (GPU·GLFW 의존 없음) |
 | `phx/platform` | `phx::engine` | GLFW 창, 입력 수집, `UiInput`(GLFW 입력 → `phx::ui`) |
-| `phx/gpu` | `phx::engine` | `VulkanContext`, `Swapchain`(+ NVIDIA Reflex), `Bindless`, 버퍼·이미지·파이프라인, 텍스처 로딩, GPU 타이머 |
-| `phx/render` | `phx::engine` | `Upscaler`(DLSS SR / DLAA / 프레임 생성), `AntiAliasing`(TAA, FSR 1, SSAA, FXAA), `Bloom`, `Ssao`(깊이만으로 계산하는 앰비언트 오클루전), `ShadowCascades`(흔들리지 않는 태양 캐스케이드 섀도맵 맞춤), `UiRenderer` |
+| `phx/gpu` | `phx::engine` | `VulkanContext`, `Swapchain`(+ NVIDIA Reflex), `Bindless`, 버퍼·이미지·파이프라인, 텍스처 로딩, GPU 타이머(보정 타임스탬프로 프로파일러 타임라인에 들어감) |
+| `phx/render` | `phx::engine` | `Upscaler`(DLSS SR / DLAA / 프레임 생성), `AntiAliasing`(TAA, FSR 1, SSAA, FXAA), `Bloom`, `Ssao`(깊이만으로 계산하는 앰비언트 오클루전), `ShadowCascades`(흔들리지 않는 태양 캐스케이드 섀도맵 맞춤), `UIRenderer` |
 
 ## 게임에 붙이기
 
@@ -38,7 +41,7 @@ add_dependencies(MyGame my_shaders)
 | CMake 옵션 | 기본값 | 설명 |
 |---|---|---|
 | `PHX_DLSS` | ON | NGX SDK를 configure 때 받아 링크(Linux x86_64). 실패하거나 끄면 DLSS 없이 빌드(`PHX_HAS_DLSS` 미정의) |
-| `PHX_BUILD_TESTS` | 단독 빌드일 때 ON | `phx_job_tests`, `phx_ui_tests` |
+| `PHX_BUILD_TESTS` | 단독 빌드일 때 ON | `phx_job_tests`, `phx_ui_tests`, `phx_window_tests`, `phx_window_bench`(측정) 등 |
 | `PHX_BUILD_EXAMPLES` | ON | `phx_ui_demo` |
 | `PHX_SHADER_OUTPUT_DIR` | `${CMAKE_BINARY_DIR}/shaders` | SPIR-V 출력 위치 (`loadSpirv` 기본 경로) |
 
@@ -65,29 +68,35 @@ add_dependencies(MyGame my_shaders)
 4. **업스케일 / AA**: DLSS면 `Upscaler::evaluate()`, TAA·FSR·SSAA면 `AntiAliasing::resolve()`. 둘 다 출력 해상도 HDR 이미지를 씁니다.
 5. **블룸**: `Bloom::record()` 뒤 톤매퍼가 `kTexBloom0`을 섞습니다.
 6. **톤매핑 → 스왑체인**: FXAA 모드면 `AntiAliasing::recordFxaaInput(cmd, drawTonemap)`으로 LDR 이미지에 톤매핑한 뒤 `fxaaPipeline()`을 그립니다.
-7. **UI**: 같은 패스 안에서 `UiRenderer::record()`. 프레임 생성을 켜면 `Upscaler::evaluateFrameGen()`에 UI 없는 화면·UI 포함 화면·UI 단독 이미지를 넘깁니다.
+7. **UI**: 같은 패스 안에서 `UIRenderer::record()`(DWM 합성 결과). 프레임 생성을 켜면 `Upscaler::evaluateFrameGen()`에 UI 없는 화면·UI 포함 화면·UI 단독 이미지를 넘깁니다.
 
 `UpscaleMode`, `upscaleModeName()`, `parseUpscaleMode()`, `dlssAvailableHint()`, `frameGenMaxHint()`는 설정 UI를 만들 때 씁니다.
 
 ## UI
 
 ```cpp
-ui::Ui gui;
-ui::Window& w = gui.addWindow("Settings");
-w.content().add<ui::Button>("Resume").addActionListener([&] { w.close(); });
+ui::UI gui;                       // 창 관리자
+ui::Compositor dwm(gui);          // DWM: 이후 만든 창은 자동 등록
+HWindow h = gui.createWindow({.title = "Settings", .x = 100, .y = 100, .width = 400, .height = 300,
+                              .flags = ui::WindowFlags::Visible | ui::WindowFlags::Closable | ui::WindowFlags::Movable});
+ui::Window& w = *gui.widgetWindow(h);
+w.content().add<ui::Button>("Resume").addActionListener([&] { gui.hideWindow(h); });
 // 매 프레임
 for (const InputEvent& e : window.drainInput().events) feedUi(gui, e);
 gui.setScreenSize(width, height);
-if (gui.build(vertices)) uiRenderer.upload(slot, vertices);   // 바뀌었을 때만 다시 만듦
-uiRenderer.prepare(cmd, slot);                                // 렌더 패스 밖: 새로 래스터화한 글리프 행 복사
-uiRenderer.record(cmd, slot, extent);                         // 스왑체인 패스 안에서
+dwm.update(dt);                                                        // 바뀐 창만 다시 만들고, 바뀌었을 때만 합성
+uiRenderer.upload(slot, dwm.output(), frameNumber, completedFrame);    // 슬롯이 이미 가진 리비전이면 복사 안 함
+uiRenderer.prepare(cmd, slot);                                         // 렌더 패스 밖: 글리프 행 복사, 바뀐 표면 그리기
+uiRenderer.record(cmd, slot, extent);                                  // 스왑체인 패스 안에서
 ```
 
-`phx::ui`는 GPU와 무관하므로 단위 테스트(`tests/UITests.cpp`)로 검증하고, 정점(`ui::Vertex`, 삼각형 목록, 픽셀 좌표, 클립 사각형과 텍스처 슬롯 포함)은 다른 스레드로 그대로 넘길 수 있습니다.
+창은 기본으로 크기를 바꿀 수 있습니다. 막으려면 `WindowDesc::flags`에서 `Resizable`을 빼거나 `addWindow(title, false)`를 씁니다. 예전 방식(`gui.addWindow(title)`, `gui.build(vertices)` → `uiRenderer.upload(slot, vertices)`)도 어댑터로 그대로 동작합니다. 창 시스템과 DWM의 구조·측정은 [docs/engine-kernel.md](../docs/engine-kernel.md) "창 시스템과 DWM"에 있습니다.
+
+`phx::ui`는 GPU와 무관하므로 단위 테스트(`tests/UITests.cpp`, `tests/WindowSystemTests.cpp`)로 검증하고, 정점(`ui::Vertex`, 삼각형 목록, 픽셀 좌표, 클립 사각형과 텍스처 슬롯 포함)은 다른 스레드로 그대로 넘길 수 있습니다.
 
 ### 글꼴
 
-`ui::fonts()`는 stb_truetype로 글리프를 필요할 때 정확한 픽셀 크기로 래스터화해 R8 아틀라스 하나(2048²)에 담습니다. `UiRenderer`는 바뀐 행만 GPU로 복사합니다. 글꼴은 대체 체인입니다. `addFace(path)`로 앞에 넣고, `addSystemFaces()`가 시스템 라틴 글꼴(Noto Sans, DejaVu Sans, Segoe UI)과 한글 글꼴(Noto Sans CJK KR, 본고딕, 나눔고딕, 맑은 고딕)을 하나씩 찾아 붙입니다. 글자마다 그 글자가 있는 첫 글꼴로 그립니다. 글꼴 파일이 하나도 없으면 예전 비트맵 글꼴(stb_easy_font, ASCII)로 그립니다. 글꼴 크기는 `Theme::fontSize`(0이면 `textScale`에서 계산)입니다.
+`ui::fonts()`는 stb_truetype로 글리프를 필요할 때 정확한 픽셀 크기로 래스터화해 R8 아틀라스 하나(2048²)에 담습니다. `UIRenderer`는 바뀐 행만 GPU로 복사합니다. 글꼴은 대체 체인입니다. `addFace(path)`로 앞에 넣고, `addSystemFaces()`가 시스템 라틴 글꼴(Noto Sans, DejaVu Sans, Segoe UI)과 한글 글꼴(Noto Sans CJK KR, 본고딕, 나눔고딕, 맑은 고딕)을 하나씩 찾아 붙입니다. 글자마다 그 글자가 있는 첫 글꼴로 그립니다. 글꼴 파일이 하나도 없으면 예전 비트맵 글꼴(stb_easy_font, ASCII)로 그립니다. 글꼴 크기는 `Theme::fontSize`(0이면 `textScale`에서 계산)입니다.
 
 ### 벡터 도형
 

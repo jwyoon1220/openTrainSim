@@ -1,4 +1,5 @@
 #pragma once
+#include "phx/core/ThreadRole.hpp"
 // Phanerozoic job system.
 //
 // Thread layout (see plan §2.1):
@@ -11,6 +12,7 @@
 // forced back onto them. The supervisor only helps with jobs flagged
 // kSupervisorSafe whose cost hint fits inside its remaining tick slack.
 
+#include "phx/profile/Profiler.hpp"
 #include "phx/core/Types.hpp"
 #include "phx/jobs/WorkStealingDeque.hpp"
 
@@ -18,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -36,7 +39,7 @@ enum JobFlags : u8 {
     kSupervisorSafe = 1u << 0, // short, non-blocking, never waits: supervisor may run it
 };
 
-enum class ThreadRole : u8 { External, Supervisor, Render, Worker };
+// ThreadRole, threadRoleName: phx/core/ThreadRole.hpp
 
 inline constexpr u32 kSupervisorThread = 0;
 inline constexpr u32 kRenderThread = 1;
@@ -97,6 +100,10 @@ public:
         u32 workerCount = 0;        // 0 = hardware_concurrency - 2 (min 1)
         u32 jobPoolSize = 1u << 16; // concurrent live jobs
         u32 dequeCapacity = 1u << 12;
+        // Called on each worker thread before it takes work (e.g. to register it with a thread
+        // registry); `worker` counts from 0. May be empty.
+        std::function<void(u32 worker)> onWorkerStart;
+        std::function<void(u32 worker)> onWorkerStop;
     };
 
     using Clock = std::chrono::steady_clock;
@@ -119,6 +126,7 @@ public:
     // Runs fn once `dependency` reaches zero.
     template <class F> void submitAfter(Counter& dependency, const JobDesc& desc, F&& fn) {
         Job* job = makeJob(desc, std::forward<F>(fn));
+        if (profile::mode() == PHX_PROFILE_TRACE) profile::record(PHX_EV_JOB_AFTER, 0, profile::now(), 0, u64(reinterpret_cast<std::uintptr_t>(&dependency)));
         dependency.lock();
         if (dependency.pending_.load(std::memory_order_acquire) == 0) {
             dependency.unlock();
@@ -235,6 +243,7 @@ private:
     InjectionQueue injection_[kPriorityCount];
     std::vector<std::unique_ptr<WorkerState>> workerStates_;
     std::vector<std::thread> workers_;
+    std::function<void(u32)> onWorkerStart_, onWorkerStop_;
 
     alignas(kCacheLine) std::atomic<u32> epoch_{0};
     std::atomic<u32> sleepers_{0};
