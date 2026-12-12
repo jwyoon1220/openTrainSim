@@ -39,6 +39,16 @@ uiScale = 2
 ; TrueType UI font (.ttf/.otf/.ttc). Empty = system fonts (Noto Sans / DejaVu, then Noto Sans CJK KR / Malgun Gothic)
 font =
 
+[memory]
+; GPU memory budgets by use in MB (geometry, textures, targets, staging, readback, frame, buffers);
+; over one, a warning in the log. 0 or absent = none. phxctl memory gpu shows the uses.
+gpu.textures = 0
+
+[ui]
+; the window manager, widgets, layout, geometry and the DWM's composition on a thread of their own
+; (0 = on the game thread, as before; OTS_UI_THREAD=1/0 overrides)
+thread = 0
+
 [render]
 ; anti-aliasing / upscaling: off msaa2 msaa4 msaa8 fxaa taa ssaa
 ;   fsr-quality fsr-balanced fsr-performance fsr-ultra
@@ -55,6 +65,13 @@ cabSunlight = 1
 ssao = 1
 ssaoRadius = 1.2
 ssaoStrength = 1
+; global illumination: light bouncing off the scene and shade where the sky is hidden (tunnels,
+; roofs), traced with hardware ray queries (RTX / RDNA2+; without them the sky's light alone)
+gi = 1
+; headlights' shadows (ray queries)
+lampShadows = 1
+; the eye adapts to the scene: brighter in a tunnel, back down in daylight
+autoExposure = 1
 ; lighting: sky/ground ambient 0..1, sun highlight
 hemisphereLight = 1
 specular = 0.15
@@ -82,7 +99,9 @@ indexHeapMB = 128
 keepSeconds = 30
 ; upload budget per frame (MB): spreads loading over frames
 uploadMBPerFrame = 48
-; loader threads (0 = cores - 2)
+; CPU time per frame (ms) for making new textures and meshes resident (0 = no limit)
+streamBudgetMs = 2
+; loader threads (0 = cores - 3: the game, render and simulation threads keep theirs)
 workers = 0
 validation = 0
 
@@ -92,6 +111,13 @@ enabled = 1
 volume = 1
 ; real OpenAL voices; quieter sounds keep playing virtually
 voices = 64
+; the cars' running sound generated from its sources (joints, rolling, air, gears, curve squeal,
+; brakes) instead of the train's run samples (0 = the samples, as openBVE)
+railSynthesis = 1
+; metres between rail joints (each axle strikes each one: the clickety-clack); 0 = welded rail
+railJoints = 25
+; its volume
+railVolume = 1
 ; synthesised VVVF inverter sound (docs/vvvf.md). Empty = <train>/vvvf.json if present, none = off
 ; vvvf = /path/to/preset.json
 
@@ -102,8 +128,8 @@ plugins = 1
 safety = auto
 ; AI trains: Route.RunInterval and <route>.traffic.json (docs/traffic.md)
 traffic = 1
-; metres: AI trains farther than this from yours move by their driver's target speed only (meso; 0 = off)
-mesoDistance = 0
+; metres: AI trains farther than this from the camera move by their driver's target speed only, without the traction and brake model (meso; 0 = off)
+mesoDistance = 2500
 
 [sky]
 ; physical sky instead of the route's background images: sun and moon from the date, time and
@@ -128,6 +154,11 @@ enabled = 1
 ; file = /home/me/.config/OpenBve/Settings/1.5.0/controls.cfg
 mouseSensitivity = 0.003
 
+[radio]
+; speech recognition of the driver's radio calls (whisper on the GPU, ~1.5 GB of VRAM); off: the
+; radio is answered by keys and text
+speechRecognition = 0
+
 [game]
 timeFactor = 1
 showStats = 0
@@ -137,14 +168,17 @@ showHelp = 1
 std::filesystem::path exeDir() { return ots::executableDir(); }
 } // namespace
 
-int main(int argc, char** argv) {
+// The game's entry (docs/engine-kernel.md 7): the application module's run() under phxboot, or
+// main() of the plain executable. Returns the exit code (no process exit here: under the runtime
+// the kernel shuts down after it).
+int otsAppMain(int argc, const char* const* argv) {
     ots::initConsole();
     ots::LaunchOptions opt;
     std::string aaOverride, fgOverride;
     bool menu = false; // --menu: the main menu even with a route given (it is preselected)
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     constexpr std::string_view usage = "usage: openTrainSim [<route.csv>] [--menu] [--train <folder>] [--station <n>] [--time <HH:MM[:SS]>] [--safety <safety.json|none>] [--config <file>] [--frames <n>] "
-                                       "[--cab <cab.json|none>] [--vvvf <preset.json|none>] [--traffic <file.json|none>] [--terrain <file.json|none>] [--lang <ko_kr|en_us…>]\n";
+                                       "[--record <file.mp4>] [--record-fps <1..120>] [--cab <cab.json|none>] [--vvvf <preset.json|none>] [--traffic <file.json|none>] [--terrain <file.json|none>] [--lang <ko_kr|en_us…>]\n";
     for (auto it = args.begin(); it != args.end(); ++it) {
         const std::string_view a = *it;
         auto value = [&]() -> std::string_view { return std::next(it) != args.end() ? *++it : std::string_view(); };
@@ -154,6 +188,12 @@ int main(int argc, char** argv) {
         } else if (a == "--config") opt.configFile = value();
         else if (a == "--frames") opt.maxFrames = ots::parseIntVb6(value()).value_or(0);
         else if (a == "--screenshot") opt.screenshot = value();
+        else if (a == "--record") opt.video = value();
+        else if (a == "--record-fps") {
+            const auto n = ots::parseIntVb6(value());
+            if (!n || *n < 1 || *n > 120) return std::cerr << "--record-fps: expected 1..120\n", 1;
+            opt.videoFps = unsigned(*n);
+        }
         else if (a == "--world-start") opt.worldStart = value();
         else if (a == "--load") opt.load = value();
         else if (a == "--weather") opt.weather = value();
@@ -205,14 +245,19 @@ int main(int argc, char** argv) {
     if (!fgOverride.empty()) cfg.set("render", "frameGeneration", fgOverride);
     if (!opt.route.empty() && !menu) {
         if (opt.train.empty()) opt.train = cfg.get("content", "train");
-        ots::finishProcess(ots::runGame(opt, cfg));
+        return ots::runGame(opt, cfg);
     }
     // no route on the command line: main menu, the run, then back to the menu
     for (;;) {
         ots::LaunchOptions run = opt;
-        if (!ots::runMenu(run, cfg)) ots::finishProcess(0);
+        if (!ots::runMenu(run, cfg)) return 0;
         if (const int rc = ots::runGame(run, cfg); rc != 0) phx::log::error("Run ended with an error ({})", rc);
-        if (opt.maxFrames > 0) ots::finishProcess(0); // scripted: one round
+        if (opt.maxFrames > 0) return 0; // scripted: one round
         opt.route = run.route, opt.train = run.train; // the menu remembers the last choice
     }
 }
+
+#ifndef OTS_APP_MODULE
+// The plain executable (OTS_RUNTIME off): end without static destructors (GPU driver threads).
+int main(int argc, char** argv) { ots::finishProcess(otsAppMain(argc, argv)); }
+#endif

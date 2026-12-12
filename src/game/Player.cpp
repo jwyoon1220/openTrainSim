@@ -33,6 +33,7 @@ Player::Interaction Player::interaction() const {
         if (rules_.online && rules_.dispatcher) return Interaction::None; // the dispatcher stays at the desk
         return rules_.walkable ? Interaction::LeaveCentre : Interaction::BackToCab;
     case Place::Train: return rules_.walkable ? Interaction::Alight : Interaction::None;
+    case Place::Fly: return Interaction::None;
     }
     return Interaction::None;
 }
@@ -101,6 +102,11 @@ void Player::enterControlRoom() {
     roomEntered_ = true;
 }
 
+void Player::fly(const glm::dvec3& eye, double yaw, double pitch) {
+    place_ = Place::Fly;
+    foot_.eye = eye, foot_.yaw = yaw, foot_.pitch = pitch;
+}
+
 void Player::steer(const LookInput& in, bool run, double dt) {
     Body& b = place_ == Place::ControlRoom ? room_ : foot_;
     b.yaw += in.yaw, b.pitch = std::clamp(b.pitch + in.pitch, -1.4, 1.4);
@@ -108,6 +114,14 @@ void Player::steer(const LookInput& in, bool run, double dt) {
     if (place_ == Place::ControlRoom) {
         const double speed = (run ? 3.2 : 1.4) * dt / std::max(1.0, std::hypot(in.move.x, in.move.z));
         b.eye = centre_->walk(b.eye, glm::dvec2((in.move.x * c + in.move.z * s) * speed, (in.move.z * c - in.move.x * s) * speed), dt);
+    } else if (place_ == Place::Fly) {
+        const double speed = (run ? 80.0 : 15.0) * dt;
+        const double cp = std::cos(b.pitch), sp = std::sin(b.pitch);
+        const glm::dvec3 fwd(s * cp, sp, c * cp), right(c, 0.0, -s); // the look and its horizontal right
+        glm::dvec3 d = fwd * in.move.z + right * in.move.x + glm::dvec3(0.0, in.move.y, 0.0);
+        if (glm::length(d) > 1.0) d = glm::normalize(d);
+        b.eye += d * speed;
+        b.eye.y = std::max(b.eye.y, groundAt(b.eye) + 0.5);
     } else if (place_ == Place::Foot) {
         const double speed = (run ? 4.0 : 1.4) * dt / std::max(1.0, std::hypot(in.move.x, in.move.z));
         b.eye.x += (in.move.x * c + in.move.z * s) * speed;

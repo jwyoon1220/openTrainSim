@@ -51,6 +51,21 @@
         "lhs": "${hostSystemName}",
         "rhs": "Linux"
       }
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux x64 (Release, Ninja)",
+      "description": "Optimised build for playing (no debug info). The system's Vulkan, glslc and OpenAL.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
     }
   ],
   "buildPresets": [
@@ -71,6 +86,13 @@
     {
       "name": "windows-cross-mingw",
       "configurePreset": "windows-cross-mingw",
+      "targets": [
+        "openTrainSim"
+      ]
+    },
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release",
       "targets": [
         "openTrainSim"
       ]

@@ -48,6 +48,7 @@ private:
     std::unique_ptr<voice::STT> stt_;
     std::unique_ptr<Mic> mic_;
     std::future<Expected<std::unique_ptr<voice::STT>>> sttLoading_;
+    std::future<Expected<std::unique_ptr<voice::TTS>>> ttsLoading_; // (destroyed first: waits for a load still running)
     net::VoiceEncoder voiceOut_;
     net::VoiceMixer voiceIn_;
     bool liveRadio_ = false;

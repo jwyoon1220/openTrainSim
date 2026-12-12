@@ -15,6 +15,8 @@ struct LaunchOptions {
     std::filesystem::path configFile;
     std::optional<std::size_t> station; // start station (default: the first stop)
     long maxFrames = 0;              // > 0: quit after N frames (smoke test)
+    std::filesystem::path video;      // --record: NVENC video output
+    unsigned videoFps = 60;
     std::filesystem::path screenshot; // with maxFrames: save the last frame as PNG
     std::string camera;               // initial camera: cab / exterior / track / free
     std::string pick;                 // "u,v": log objects under that screen point at the end

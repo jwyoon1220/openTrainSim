@@ -36,6 +36,12 @@ void TestHooks::afterStart(Simulation& sim) const {
     }
     if (const char* at = std::getenv("OTS_START_TRACK"))
         if (const auto s = parseDouble(at)) sim.train->placeAt(*s);
+    // the doors told to open on a side ("left", "right", "both"; screen door screenshots)
+    if (const char* d = std::getenv("OTS_DOORS")) {
+        const std::string_view side(d);
+        sim.train->leftDoorsTarget = side == "left" || side == "both";
+        sim.train->rightDoorsTarget = side == "right" || side == "both";
+    }
 }
 
 void TestHooks::controlRoomEye(Body& body) const {

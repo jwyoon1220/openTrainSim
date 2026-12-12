@@ -17,9 +17,13 @@
 #include <sstream>
 #include <thread>
 
+#include "phx/host/Host.hpp"
+
 using namespace ots;
 
-int main(int argc, char** argv) {
+// The dedicated server's entry: run() of the OtsServer module under phxboot (headless), or main()
+// of the plain executable.
+int otsServerMain(int argc, const char* const* argv) {
     net::ServerOptions opt;
     std::string name = "ots.invalid", identityDir, routeFile;
     for (int i = 1; i + 1 < argc; i += 2) {
@@ -67,6 +71,7 @@ int main(int argc, char** argv) {
     console.detach();
     while (!quit) {
         (*server)->poll(5);
+        if (const PhxKernelApi* k = phx::host::kernel(); k && k->shutdownRequested()) quit = true; // (e.g. phxctl shutdown)
         std::vector<std::string> todo;
         {
             std::lock_guard lock(m);
@@ -91,3 +96,7 @@ int main(int argc, char** argv) {
     }
     return 0;
 }
+
+#ifndef OTS_APP_MODULE
+int main(int argc, char** argv) { return otsServerMain(argc, argv); }
+#endif

@@ -16,6 +16,8 @@
 //   ots_check --rail-selftest [route...]   track topology tests, legacy adapter vs TrackNetwork
 //   ots_check --graph <route> <train folder> [minutes] [out.txt]   track graph regression record
 //   ots_check --safety <route> <train folder> <obey|ack|ignore|redpass> [traffic.json|none] [minutes] [safety.json]
+#include "audio/RailNoise.hpp"
+#include "audio/TrackSound.hpp"
 #include "util/Image.hpp"
 #include "util/Platform.hpp"
 #include "audio/SoundCFG.hpp"
@@ -51,6 +53,9 @@
 #include <set>
 
 #include <thread>
+#include <sstream>
+#include <unistd.h>
+#include <numeric>
 #include "terrain/Geo.hpp"
 #include "terrain/Terrain.hpp"
 #include "util/Paths.hpp"
@@ -420,6 +425,7 @@ int determinism(Args a) {
     const auto def = loadTrain(pathOf(a[1]), lib);
     if (!def) return phx::log::error("{}", def.error()), 1;
     constexpr int kTicks = 60 * 120;
+    bool holdWrong = false;
     auto run = [&](std::vector<u64>& hashes) {
         Simulation sim(route, *def);
         sim.start();
@@ -438,7 +444,7 @@ int determinism(Args a) {
             sim.step();
             if (i == 60 * 10 && !sim.sections.empty()) {
                 const Section& held = sim.sections[sim.sections.size() / 2];
-                if (!held.aspects.empty() && held.currentAspect != held.aspects.front()) phx::log::error("determinism: dispatcher hold not at danger");
+                if (!held.aspects.empty() && held.currentAspect != held.aspects.front()) phx::log::error("determinism: dispatcher hold not at danger"), holdWrong = true;
             }
             hashes.push_back(sim.stateHash());
         }
@@ -449,6 +455,7 @@ int determinism(Args a) {
     const auto [f2, r2] = run(h2);
     const auto diff = std::ranges::mismatch(h1, h2);
     if (diff.in1 != h1.end()) return phx::log::error("determinism: diverged at tick {}", diff.in1 - h1.begin() + 1), 1;
+    if (holdWrong) return 1; // (logged above)
     phx::log::info("determinism: {} ticks identical, player {:.1f} m, remote {:.1f} m (hash {:016x})", kTicks, f1, r1, h1.back());
     return 0;
 }
@@ -1944,6 +1951,330 @@ int netSession(Args a) {
     return fails ? 1 : 0;
 }
 
+
+
+
+// A train passing a listener, generated (audio/RailNoise) and written to a stereo WAV: each car's
+// sound heard with the audio system's distance gain, delayed by the sound's travel (the Doppler
+// shift comes from that), panned by where the car is. Prints the levels.
+//   ots_check --rail-sound <out.wav> [km/h] [distance m] [cars] [joint spacing m] [train folder]
+// (train folder: its cars' running gear from its opentrainsim.json, docs/train-sound.md)
+int railSound(Args a) {
+    constexpr double kPi = 3.14159265358979323846;
+    const double kmh = a.size() > 1 ? parseDouble(a[1]).value_or(100.0) : 100.0;
+    const double dist = a.size() > 2 ? parseDouble(a[2]).value_or(10.0) : 10.0;
+    const int cars = a.size() > 3 ? std::max(1, std::atoi(std::string(a[3]).c_str())) : 10;
+    const double spacing = a.size() > 4 ? parseDouble(a[4]).value_or(25.0) : 25.0;
+    std::vector<RailVehicle> vehicles; // (per car of the train given, repeated past its last)
+    std::vector<CarDef> trainCars;
+    std::vector<bool> motors;
+    if (a.size() > 5) {
+        ObjectLibrary lib;
+        const auto def = loadTrain(pathOf(a[5]), lib);
+        if (!def) return phx::log::error("{}", def.error()), 1;
+        vehicles = def->railVehicles;
+        trainCars = def->cars;
+        for (const CarDef& c : def->cars) motors.push_back(c.motor);
+    }
+    constexpr int fs = 48000;
+    constexpr double kSoundSpeed = 343.0, kRadius = 6.0;
+    const double v = kmh / 3.6;
+    // the cars as the train has them (length, coupler gap, bogie positions), else 20 m cars with
+    // bogies 14 m apart; repeated past the train's last car
+    const std::size_t nCars = static_cast<std::size_t>(cars);
+    std::vector<double> carCentre(nCars), carLength(nCars), carFront(nCars), carRear(nCars);
+    double along = 0.0;
+    for (int c = 0; c < cars; ++c) {
+        const CarDef* cd = trainCars.empty() ? nullptr : &trainCars[std::size_t(c) % trainCars.size()];
+        const double len = cd ? cd->length : 20.0;
+        carLength[std::size_t(c)] = len, carCentre[std::size_t(c)] = along + 0.5 * len;
+        carFront[std::size_t(c)] = cd ? cd->frontAxle : 7.0, carRear[std::size_t(c)] = cd ? cd->rearAxle : -7.0;
+        along += len + (cd ? cd->couplerGap : 0.0);
+    }
+    const double trainLength = along;
+    const double run = 2.0 * 250.0 + trainLength;      // from 250 m before to 250 m after
+    const double seconds = run / v;
+    const std::size_t n = std::size_t(seconds * fs);
+    // the source signal of each car (its own time), then heard at the listener
+    std::vector<std::vector<float>> src(std::size_t(cars), std::vector<float>(n + std::size_t(fs)));
+    for (int c = 0; c < cars; ++c) {
+        RailNoiseSynth synth(fs, 0x9E3779B9u * u32(c + 1));
+        std::vector<std::int16_t> block(480);
+        for (std::size_t at = 0; at < src[std::size_t(c)].size(); at += block.size()) {
+            const double t = double(at) / fs;
+            const double centre = -250.0 + v * t - carCentre[std::size_t(c)]; // the car's centre along the track (listener at 0)
+            RailNoiseInput in;
+            in.speed = v;
+            in.axleCount = 4;
+            { // its axles: its bogies and theirs (railAxles), as the game places them
+                const bool firstOfItsKind = c == 0 || vehicles.empty() || !vehicles[std::size_t(c - 1) % vehicles.size()].articulated;
+                in.axleCount = railAxles(in.vehicle, centre + 10000.0, carLength[std::size_t(c)], centre + 10000.0 + carFront[std::size_t(c)], centre + 10000.0 + carRear[std::size_t(c)], firstOfItsKind, in.axles);
+            }
+            in.motor = motors.empty() ? c % 2 == 1 : bool(motors[std::size_t(c) % motors.size()]);
+            if (!vehicles.empty()) in.vehicle = vehicles[std::size_t(c) % vehicles.size()];
+            in.torque = 0.3;
+            in.aero = c == 0 || c == cars - 1 ? 2.0 : 1.0;
+            in.distance = std::hypot(centre, dist);
+            in.jointSpacing = spacing;
+            synth.set(in);
+            const std::size_t m = std::min(block.size(), src[std::size_t(c)].size() - at);
+            synth.render(std::span(block.data(), m));
+            for (std::size_t i = 0; i < m; ++i) src[std::size_t(c)][at + i] = float(block[i]) / 32000.0f;
+        }
+    }
+    std::vector<float> left(n), right(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double t = double(i) / fs;
+        for (int c = 0; c < cars; ++c) {
+            // where the car was when what is heard now left it (solved iteratively: d = c·delay)
+            double delay = 0.0;
+            for (int it = 0; it < 3; ++it) delay = std::hypot(-250.0 + v * (t - delay) - carCentre[std::size_t(c)], dist) / kSoundSpeed;
+            const double x = -250.0 + v * (t - delay) - carCentre[std::size_t(c)];
+            const double d = std::hypot(x, dist);
+            const double g = d < 2.0 * kRadius ? 1.0 - d * d * (4.0 * kRadius - d) / (16.0 * kRadius * kRadius * kRadius) : kRadius / d;
+            const double ts = (t - delay) * fs;
+            if (ts < 0.0) continue;
+            const std::size_t k = std::size_t(ts);
+            if (k + 1 >= src[std::size_t(c)].size()) continue;
+            const double frac = ts - double(k);
+            const double y = (src[std::size_t(c)][k] * (1.0 - frac) + src[std::size_t(c)][k + 1] * frac) * g * kRailStreamGain; // (as the game's stream)
+            const double pan = std::clamp(0.5 + 0.5 * x / std::max(d, 1.0), 0.0, 1.0); // (the track runs left to right)
+            left[i] += float(y * std::cos(pan * kPi / 2.0)), right[i] += float(y * std::sin(pan * kPi / 2.0));
+        }
+    }
+    { // the track by the listener (fixed: the rail's singing, the wake), as the game's track voice
+        TrackSoundSynth track(fs, 0xA511E9B3u);
+        std::vector<std::int16_t> block(480);
+        const double d = dist;
+        const double g = d < 2.0 * kRadius ? 1.0 - d * d * (4.0 * kRadius - d) / (16.0 * kRadius * kRadius * kRadius) : kRadius / d;
+        std::array<double, 8> ax{};
+        for (std::size_t at = 0; at < n; at += block.size()) {
+            const double t = double(at) / fs;
+            TrackSoundInput in;
+            in.speed = v;
+            double load = 0.0;
+            for (int c = 0; c < cars && in.axleCount < int(in.axles.size()) - 8; ++c) {
+                const double centre = -250.0 + v * t - carCentre[std::size_t(c)];
+                const RailVehicle rv = vehicles.empty() ? RailVehicle{} : vehicles[std::size_t(c) % vehicles.size()];
+                const bool first = c == 0 || vehicles.empty() || !vehicles[std::size_t(c - 1) % vehicles.size()].articulated;
+                const int k = railAxles(rv, centre, carLength[std::size_t(c)], centre + carFront[std::size_t(c)], centre + carRear[std::size_t(c)], first, ax);
+                for (int i = 0; i < k; ++i) in.axles[std::size_t(in.axleCount++)] = float(ax[std::size_t(i)]), load += rv.axleLoad / 14.3;
+            }
+            in.axleLoad = in.axleCount ? load / in.axleCount : 1.0;
+            in.tail = -250.0 + v * t - trainLength;
+            track.set(in);
+            const std::size_t m = std::min(block.size(), n - at);
+            track.render(std::span(block.data(), m));
+            for (std::size_t i = 0; i < m; ++i) {
+                const float y = float(block[i] / 32000.0 * g * kRailStreamGain * 0.7071);
+                left[at + i] += y, right[at + i] += y;
+            }
+        }
+    }
+    double peak = 0.0, sum = 0.0, maxRms = 0.0, win = 0.0;
+    const std::size_t w = fs / 8;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double e = 0.5 * (double(left[i]) * left[i] + double(right[i]) * right[i]);
+        peak = std::max({peak, double(std::abs(left[i])), double(std::abs(right[i]))}), sum += e, win += e;
+        if (i >= w) win -= 0.5 * (double(left[i - w]) * left[i - w] + double(right[i - w]) * right[i - w]);
+        maxRms = std::max(maxRms, std::sqrt(std::max(0.0, win) / double(w)));
+    }
+    // 16-bit stereo WAV
+    std::ofstream f(pathOf(a[0]), std::ios::binary);
+    auto u32le = [&](u32 x) { f.write(reinterpret_cast<const char*>(&x), 4); };
+    auto u16le = [&](u16 x) { f.write(reinterpret_cast<const char*>(&x), 2); };
+    f.write("RIFF", 4), u32le(u32(36 + n * 4)), f.write("WAVEfmt ", 8), u32le(16), u16le(1), u16le(2), u32le(fs), u32le(fs * 4), u16le(4), u16le(16), f.write("data", 4), u32le(u32(n * 4));
+    for (std::size_t i = 0; i < n; ++i) {
+        u16le(u16(std::int16_t(std::lround(std::clamp(double(left[i]), -1.0, 1.0) * 32767.0))));
+        u16le(u16(std::int16_t(std::lround(std::clamp(double(right[i]), -1.0, 1.0) * 32767.0))));
+    }
+    phx::log::info("rail sound: {} cars at {:.0f} km/h, {:.0f} m away, joints every {:.0f} m: {:.1f} s, peak {:.2f} ({:.1f} dBFS), loudest 1/8 s {:.1f} dBFS, mean {:.1f} dBFS → {}",
+                   cars, kmh, dist, spacing, seconds, peak, 20.0 * std::log10(std::max(peak, 1e-9)), 20.0 * std::log10(std::max(maxRms, 1e-9)),
+                   10.0 * std::log10(std::max(sum / double(n), 1e-18)), a[0]);
+    return peak > 1.0 ? 1 : 0;
+}
+
+// The cars' roll (cant) as drawn: a train driven along the route, each step shown at four
+// interpolated frames (as the game draws at 240 fps); reports the largest roll change between
+// frames and where — a stepped cant shows as jumps far above the smooth per-frame change.
+//   ots_check --roll-probe <route> <train folder> [seconds]
+int rollProbe(Args a) {
+    ObjectLibrary lib;
+    auto loaded = loadAnyRoute(pathOf(a[0]), lib);
+    if (!loaded) return phx::log::error("{}", loaded.error()), 1;
+    const auto def = loadTrain(pathOf(a[1]), lib);
+    if (!def) return phx::log::error("{}", def.error()), 1;
+    const double seconds = a.size() > 2 ? parseDouble(a[2]).value_or(300.0) : 300.0;
+    Simulation sim(loaded->route, *def);
+    sim.start();
+    auto rollOf = [](const CarPose& c) { return std::asin(std::clamp(c.X.y, -1.0, 1.0)) * 180.0 / 3.14159265358979; }; // side axis against the vertical
+    std::vector<double> last;
+    double worstJump = 0.0, worstAt = 0.0, sumAbs = 0.0, maxRoll = 0.0;
+    long frames = 0, jumps = 0;
+    for (int i = 0; i < int(seconds * 60.0); ++i) {
+        TrainSim& t = *sim.train;
+        t.reverser = 1, t.powerNotch = std::abs(t.speed) < 100.0 / 3.6 ? t.maxPower() : 0, t.brakeNotch = 0;
+        sim.step();
+        for (int f = 1; f <= 4; ++f) {
+            sim.interpolate(f / 4.0);
+            if (last.size() != t.cars.size()) last.assign(t.cars.size(), std::nan(""));
+            for (std::size_t c = 0; c < t.cars.size(); ++c) {
+                const double r = rollOf(t.cars[c]);
+                maxRoll = std::max(maxRoll, std::abs(r));
+                if (!std::isnan(last[c])) {
+                    const double d = std::abs(r - last[c]);
+                    sumAbs += d, ++frames;
+                    if (d > worstJump) worstJump = d, worstAt = t.front;
+                    if (d > 0.05) ++jumps; // (0.05° in a 240th of a second: a step, not a transition)
+                }
+                last[c] = r;
+            }
+        }
+    }
+    phx::log::info("roll probe: {} frames, max roll {:.2f}°, mean change {:.4f}°/frame, largest {:.3f}° at {:.0f} m, {} jumps over 0.05°", frames, maxRoll,
+                   frames ? sumAbs / double(frames) : 0.0, worstJump, worstAt, jumps);
+    return 0;
+}
+
+// Load on a running ots_server: N clients join its invite link (each a small simulation of its
+// own, its train driving off), and for `seconds` step, poll and send state at 60 Hz from one
+// thread. Reports how long joining took, how many of the others each client sees, how far behind
+// their positions are (the effective delay: interpolation + network), the achieved rate, and the
+// server process's CPU, RSS and threads (pid given: from /proc).
+//   ots_check --net-load <invite> <route> <train folder> <clients> [seconds] [server pid] [password] [first]
+// (first: the index of its first client — several processes take different spots on the line)
+int netLoad(Args a) {
+    using namespace net;
+    const auto pin = parseInviteLink(a[0]);
+    if (!pin) return phx::log::error("invite: {}", pin.error()), 1;
+    ObjectLibrary lib;
+    auto loaded = loadAnyRoute(pathOf(a[1]), lib);
+    if (!loaded) return phx::log::error("{}", loaded.error()), 1;
+    const Route& route = loaded->route;
+    const auto def = loadTrain(pathOf(a[2]), lib);
+    if (!def) return phx::log::error("{}", def.error()), 1;
+    const int clients = std::atoi(std::string(a[3]).c_str());
+    const double seconds = a.size() > 4 ? parseDouble(a[4]).value_or(30.0) : 30.0;
+    const int pid = a.size() > 5 ? std::atoi(std::string(a[5]).c_str()) : 0;
+    const std::string password = a.size() > 6 && a[6] != "-" ? std::string(a[6]) : std::string();
+    const int first = a.size() > 7 ? std::atoi(std::string(a[7]).c_str()) : 0;
+    const u64 hash = fileHash(pathOf(a[1])); // (a route file: what ots_server --route hashes)
+    auto procStat = [&](double& cpuSec, long& rssKb, long& threads) {
+        cpuSec = 0, rssKb = threads = 0;
+        if (!pid) return;
+        std::ifstream st(std::format("/proc/{}/stat", pid));
+        std::string all((std::istreambuf_iterator<char>(st)), {});
+        const auto close = all.rfind(')');
+        if (close == std::string::npos) return;
+        std::istringstream rest(all.substr(close + 2));
+        std::vector<std::string> f;
+        for (std::string x; rest >> x;) f.push_back(x);
+        if (f.size() > 20) cpuSec = (std::stod(f[11]) + std::stod(f[12])) / double(sysconf(_SC_CLK_TCK)), threads = std::stol(f[17]);
+        std::ifstream status(std::format("/proc/{}/status", pid));
+        for (std::string line; std::getline(status, line);)
+            if (line.rfind("VmRSS:", 0) == 0) rssKb = std::atol(line.c_str() + 6);
+    };
+    struct Peer {
+        std::unique_ptr<Simulation> sim;
+        std::unique_ptr<SessionClient> net;
+        double joinedAt = -1.0;
+        u64 tick0 = 0; // its simulation's tick when the run began
+    };
+    std::vector<Peer> peers;
+    const double length = route.sections.empty() ? 20000.0 : std::max(2000.0, route.sections.back().trackPos);
+    const auto t0 = std::chrono::steady_clock::now();
+    auto since = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+    for (int i = 0; i < clients; ++i) {
+        Peer p;
+        p.sim = std::make_unique<Simulation>(route, *def);
+        p.sim->start();
+        p.sim->train->placeAt(std::fmod(500.0 + double(first + i) * 1000.0, length - 500.0)); // (a km apart: no two on one spot)
+        Hello h;
+        if (std::getenv("OTS_LOAD_NO_BATCH")) h.caps &= ~net::kCapStateBatch; // (A/B: the server relays one datagram per state)
+        h.name = std::format("load{:03}", first + i), h.role = Role::Driver, h.routeHash = hash, h.password = password, h.trainFolder = "KTX";
+        auto c = SessionClient::connect(*pin, h);
+        if (!c) return phx::log::error("client {}: {}", i, c.error()), 1;
+        p.net = std::move(*c);
+        p.net->trainFor = [&](const PlayerInfo&) { return &*def; };
+        peers.push_back(std::move(p));
+    }
+    phx::log::info("net load: {} clients connecting to {}:{}", clients, pin->host, pin->port);
+    double cpu0, cpu1;
+    long rss0, rss1, thr0, thr1;
+    procStat(cpu0, rss0, thr0);
+    const double tStart = since();
+    for (Peer& p : peers) p.tick0 = p.sim->tick;
+    long steps = 0;
+    double worstStepMs = 0.0, nextReport = 5.0;
+    std::vector<double> delays, seenFrac;
+    auto sample = [&](bool keep) {
+        double seenSum = 0;
+        std::vector<double> d;
+        for (Peer& p : peers) {
+            int seen = 0;
+            for (Peer& q : peers) {
+                if (&p == &q || !q.net->joined()) continue;
+                const PlayerTrain* o = p.sim->player(q.net->playerId());
+                if (!o || !o->present) continue;
+                ++seen;
+                // the age of the newest state it has of q (q's tick now − that state's tick, both
+                // on the clock: the relay latency, without the interpolation delay)
+                if (!o->states.empty() && q.sim->tick >= o->states.back().tick) d.push_back(double(q.sim->tick - o->states.back().tick) * Simulation::kStep * 1000.0);
+            }
+            seenSum += clients > 1 ? double(seen) / double(clients - 1) : 1.0;
+        }
+        std::ranges::sort(d);
+        auto q = [&](double f) { return d.empty() ? 0.0 : d[std::min(d.size() - 1, std::size_t(f * double(d.size())))]; };
+        if (keep) delays.insert(delays.end(), d.begin(), d.end()), seenFrac.push_back(seenSum / clients);
+        return std::format("sees {:.1f}% of the others, state age p50 {:.0f} / p95 {:.0f} / p99 {:.0f} ms", 100.0 * seenSum / clients, q(0.5), q(0.95), q(0.99));
+    };
+    while (since() - tStart < seconds) {
+        const auto s0 = std::chrono::steady_clock::now();
+        // as the game: the simulations keep to the clock (fixed steps, catching up after a slow
+        // pass) — the tick a client converts the others' states with assumes so
+        const u64 due = u64((since() - tStart) / Simulation::kStep) + 1;
+        for (Peer& p : peers) {
+            TrainSim& t = *p.sim->train;
+            t.reverser = 1, t.powerNotch = std::abs(t.speed) < 80.0 / 3.6 ? t.maxPower() : 0, t.brakeNotch = 0; // (up to 80 km/h, then coast)
+            for (int k = 0; k < 10 && (k == 0 || p.sim->tick < p.tick0 + due); ++k) p.sim->step();
+            p.net->poll(*p.sim, 0);
+            p.net->sendState(*p.sim);
+            if (p.joinedAt < 0 && p.net->joined()) p.joinedAt = since() - tStart;
+        }
+        ++steps;
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s0).count();
+        worstStepMs = std::max(worstStepMs, ms);
+        const double el = since() - tStart;
+        if (el >= nextReport) {
+            nextReport += 5.0;
+            int joined = 0;
+            for (Peer& p : peers) joined += p.net->joined();
+            phx::log::info("net load {:4.0f} s: {} joined, {}", el, joined, sample(el > 10.0));
+        }
+        const double rest = 1000.0 / 60.0 - ms;
+        if (rest > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(rest));
+    }
+    procStat(cpu1, rss1, thr1);
+    const double el = since() - tStart;
+    int joined = 0, closed = 0;
+    std::vector<double> joins;
+    std::map<std::string, int> why;
+    for (Peer& p : peers) {
+        joined += p.net->joined(), closed += p.net->closed();
+        if (p.joinedAt >= 0) joins.push_back(p.joinedAt);
+        if (!p.net->joined() || p.net->closed()) ++why[p.net->status()];
+    }
+    for (const auto& [w, n] : why) phx::log::info("net load result: {} client(s): {}", n, w);
+    std::ranges::sort(joins), std::ranges::sort(delays);
+    auto pick = [](const std::vector<double>& v, double f) { return v.empty() ? 0.0 : v[std::min(v.size() - 1, std::size_t(f * double(v.size())))]; };
+    const double seen = seenFrac.empty() ? 0.0 : std::accumulate(seenFrac.begin(), seenFrac.end(), 0.0) / double(seenFrac.size());
+    phx::log::info("net load result: clients {}, joined {}, closed {}, join p50 {:.2f} s / max {:.2f} s, client loop {:.1f} Hz (worst step {:.1f} ms)", clients, joined, closed,
+                   pick(joins, 0.5), joins.empty() ? 0.0 : joins.back(), double(steps) / el, worstStepMs);
+    phx::log::info("net load result: sees {:.1f}% of the others, state age p50 {:.0f} / p95 {:.0f} / p99 {:.0f} ms", 100.0 * seen, pick(delays, 0.5), pick(delays, 0.95), pick(delays, 0.99));
+    if (pid) phx::log::info("net load result: server CPU {:.1f}% of a core, RSS {:.1f} → {:.1f} MB, threads {}", 100.0 * (cpu1 - cpu0) / el, rss0 / 1024.0, rss1 / 1024.0, thr1);
+    return joined == clients ? 0 : 1;
+}
+
 // Rule-based NLP: the sentence corpus (accuracy report) and every phrasing in the phrase bank
 // recognised as its own intent in each procedure context.
 int nlpCheck(Args a) {
@@ -2460,6 +2791,7 @@ int main(int argc, char** argv) {
         {"--image-diff", {2, "--image-diff <a.png> <b.png> [min SSIM]", imageDiff}},
         {"--net-selftest", {0, "--net-selftest", netSelftest}},
         {"--net-session", {2, "--net-session <route> <train folder>", netSession}},
+        {"--net-load", {4, "--net-load <invite> <route> <train folder> <clients> [seconds] [server pid] [password|-] [first]", netLoad}},
         {"--nlp", {0, "--nlp [corpus.txt]", nlpCheck}},
         {"--radio", {2, "--radio <route> <train folder>", radioCheck}},
         {"--tts", {2, "--tts <text> <out.wav>", ttsCheck}},
@@ -2467,12 +2799,14 @@ int main(int argc, char** argv) {
         {"--net-voice", {2, "--net-voice <route> <train folder>", netVoice}},
         {"--stt", {1, "--stt <file.wav> [prompt]", sttCheck}},
         {"--determinism", {2, "--determinism <route> <train folder>", determinism}},
+        {"--roll-probe", {2, "--roll-probe <route> <train folder> [seconds]", rollProbe}},
+        {"--rail-sound", {1, "--rail-sound <out.wav> [km/h] [distance m] [cars] [joint spacing m] [train folder]", railSound}},
         {"--geometry-selftest", {0, "--geometry-selftest", geometrySelftest}},
         {"--pack", {2, "--pack <package dir> <out.otspkg>", pack}},
         {"--georef", {2, "--georef <route> <terrain.json> [package dir...] [--lang ko_kr] [--tolerance 300] [--geojson out.json]", georefCheck}},
         {"--macro", {1, "--macro <package dir>... [--lang ko_kr] [--geojson out.json]", macroCheck}},
         {"--compile", {1, "--compile <world.json | package...> [--select res=pkg] [--cache dir] [--geojson out] [--schematic out.svg [--ref line/ref]] [--lang ko_kr] [--path from to [--electric sys] [--dual] [--gauge mm] [--signalling sys] [--one-cab]]", ots::check::compileCheck}},
-        {"--world-traffic", {3, "--world-traffic <world.json> <train folder> <traffic.json> [minutes]", ots::check::worldTraffic}},
+        {"--world-traffic", {3, "--world-traffic <world.json> <train folder> <traffic.json> [minutes] [start]", ots::check::worldTraffic}},
         {"--world-route", {1, "--world-route <world.json> [out.route.json]", ots::check::worldRoute}},
         {"--world-selftest", {0, "--world-selftest [examples/world]", ots::check::worldSelftest}},
         {"--content-selftest", {0, "--content-selftest", contentSelftest}},

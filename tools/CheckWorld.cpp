@@ -36,6 +36,7 @@
 #include "world/WorldScene.hpp"
 #include "world/WorldSession.hpp"
 #include "util/JSON.hpp"
+#include "util/Text.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -306,10 +307,11 @@ struct WorldTrafficRun {
     std::unique_ptr<Simulation> sim;
     std::unique_ptr<world::WorldSession> session;
 };
-Expected<WorldTrafficRun> startWorldTraffic(const std::filesystem::path& worldFile, const TrainDef& def, const TrafficConfig& tc, ObjectLibrary& lib) {
+Expected<WorldTrafficRun> startWorldTraffic(const std::filesystem::path& worldFile, const TrainDef& def, const TrafficConfig& tc, ObjectLibrary& lib, std::string start = {}) {
     if (tc.trains.empty()) return Unexpected(std::string("no trains"));
     WorldTrafficRun w;
-    auto run = world::openWorld(worldFile, tc.trains.front().options.from, lib);
+    if (start.empty()) start = tc.trains.front().options.from; // (a timetable's trains have none: give it)
+    auto run = world::openWorld(worldFile, start, lib);
     if (!run) return Unexpected(run.error());
     w.run = std::move(*run);
     w.route = std::make_unique<Route>(world::emptyRoute(*w.run, worldFile));
@@ -327,18 +329,21 @@ std::string whereIs(const WorldTrafficRun& w, const TrafficTrain& t) {
     if (!t.active()) return t.state() == TrafficTrain::State::Done ? "done" : "waiting";
     const auto* f = static_cast<const world::WorldFollower*>(t.train().follower());
     const auto at = f->at(t.train().front);
-    return std::format("{} {:.0f} m", w.run->snapshot->edges[at.at.edge.index()].str(), at.at.offset);
+    const TrainSim& tr = t.train();
+    const std::string doors = tr.leftDoorsTarget || tr.rightDoorsTarget ? std::format(" doors {}{}", tr.leftDoorsTarget ? "L" : "", tr.rightDoorsTarget ? "R" : "") : "";
+    return std::format("{} {:.0f} m{}", w.run->snapshot->edges[at.at.edge.index()].str(), at.at.offset, doors);
 }
 } // namespace
 
-// --world-traffic <world.json> <train folder> <traffic.json> [minutes]: the world's AI trains alone.
+// --world-traffic <world.json> <train folder> <traffic.json> [minutes] [start]: the world's AI trains alone
+// (start: where the world opens, needed when the first train is timetabled).
 int worldTraffic(std::span<const std::string_view> a) {
     ObjectLibrary lib;
     const auto def = loadTrain(std::filesystem::path(std::string(a[1])), lib);
     if (!def) return phx::log::error("world-traffic: {}", def.error()), 1;
     const auto tc = loadTrafficConfig(std::filesystem::path(std::string(a[2])));
     if (!tc) return phx::log::error("world-traffic: {}", tc.error()), 1;
-    auto w = startWorldTraffic(std::filesystem::path(std::string(a[0])), *def, *tc, lib);
+    auto w = startWorldTraffic(std::filesystem::path(std::string(a[0])), *def, *tc, lib, a.size() > 4 ? std::string(a[4]) : std::string());
     if (!w) return phx::log::error("world-traffic: {}", w.error()), 1;
     const double minutes = a.size() > 3 ? std::atof(std::string(a[3]).c_str()) : 15.0;
     for (double t = 0.0, next = 0.0; t <= minutes * 60.0; t += 1.0 / 30.0) {
@@ -1439,11 +1444,7 @@ void lazyCacheTests(const std::filesystem::path& examples) {
         }
     const auto after = lazy->geometryStats();
     // a cache file cut short is refused when opened
-    std::string bytes;
-    {
-        std::ifstream in(file, std::ios::binary);
-        bytes.assign(std::istreambuf_iterator<char>(in), {});
-    }
+    std::string bytes = readBinaryFile(file).value_or(std::string());
     {
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
         out.write(bytes.data(), std::streamsize(bytes.size() - 64));

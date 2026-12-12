@@ -11,8 +11,8 @@ namespace ots {
 
 namespace ui = phx::ui;
 
-DispatcherConsole::DispatcherConsole(ui::UI& gui, Simulation& sim, net::SessionClient& session)
-    : sim_(sim), session_(session), window_(gui.addWindow("관제 콘솔")) {
+DispatcherConsole::DispatcherConsole(phx::UIHost& host, Simulation& sim, net::SessionClient& session)
+    : host_(host), sim_(sim), session_(session), window_(host.ui().addWindow("관제 콘솔")) {
     window_.setClosable(true);
     window_.setVisible(false);
     window_.content().setLayout(std::make_unique<ui::BorderLayout>(6, 6));
@@ -22,8 +22,14 @@ DispatcherConsole::DispatcherConsole(ui::UI& gui, Simulation& sim, net::SessionC
 }
 
 void DispatcherConsole::show() {
-    window_.pack();
-    window_.setVisible(true);
+    host_.run([this](ui::UI&) {
+        window_.pack();
+        window_.setVisible(true);
+    });
+}
+
+void DispatcherConsole::toggle() {
+    host_.run([this](ui::UI&) { window_.setVisible(!window_.visible()); });
 }
 
 void DispatcherConsole::update(double dt) {
@@ -35,18 +41,23 @@ void DispatcherConsole::update(double dt) {
     if (ids != roster_) {
         roster_ = ids;
         log::info("Console: {} trains", ids.size());
+        std::vector<std::pair<u32, std::string>> rows; // (id, name), read here
+        for (u32 id : ids) rows.emplace_back(id, std::ranges::find(session_.roster, id, &net::PlayerInfo::id)->name);
+        host_.run([this, rows = std::move(rows)](ui::UI&) {
         while (!rows_->children().empty()) rows_->remove(*rows_->children().back());
         status_.clear();
-        for (u32 id : ids) {
+        for (const auto& [id, name] : rows) {
             auto& row = rows_->add<ui::Container>();
             row.setLayout(std::make_unique<ui::FlowLayout>(ui::Alignment::Left, 4, 2));
-            const auto info = std::ranges::find(session_.roster, id, &net::PlayerInfo::id);
-            row.add<ui::Label>(info->name);
+            row.add<ui::Label>(name);
             status_[id] = &row.add<ui::Label>("—");
+            // the order is worked out and sent on the game thread (the simulation and the session are its)
             auto order = [this, id](DispatchOrder o, std::optional<double> lim, int sectionAhead) {
-                const PlayerTrain* pt = sim_.player(id);
-                const auto s = pt ? sim_.route.sectionAt(pt->train->routePosition(pt->train->front)) : std::nullopt;
-                if (s) session_.sendDispatch(u32(std::min<std::size_t>(*s + std::size_t(sectionAhead), sim_.sections.size() - 1)), o, lim);
+                host_.toSupervisor([this, id, o, lim, sectionAhead] {
+                    const PlayerTrain* pt = sim_.player(id);
+                    const auto s = pt ? sim_.route.sectionAt(pt->train->routePosition(pt->train->front)) : std::nullopt;
+                    if (s) session_.sendDispatch(u32(std::min<std::size_t>(*s + std::size_t(sectionAhead), sim_.sections.size() - 1)), o, lim);
+                });
             };
             row.add<ui::Button>("출발 허가").addActionListener([order] { order(DispatchOrder::Proceed, std::nullopt, 1); });
             row.add<ui::Button>("보류").addActionListener([order] { order(DispatchOrder::Hold, std::nullopt, 1); });
@@ -55,6 +66,7 @@ void DispatcherConsole::update(double dt) {
             row.add<ui::Button>("해제").addActionListener([order] { order(DispatchOrder::None, std::nullopt, 0); });
         }
         window_.pack();
+        });
     }
     // diagram: the route as a bar, stations '┃', trains by initial, held / stopped sections '●'
     if ((refresh_ -= dt) > 0.0) return;
@@ -66,6 +78,7 @@ void DispatcherConsole::update(double dt) {
     for (const Station& st : route.stations) bar[col(st.trackPos)] = U'┃';
     for (std::size_t i = 0; i < sim_.sections.size(); ++i)
         if (sim_.dispatchState[i].order == DispatchOrder::Hold || sim_.dispatchState[i].order == DispatchOrder::Stop) bar[col(sim_.sections[i].trackPos)] = U'●';
+    std::vector<std::pair<u32, std::string>> statuses;
     for (const net::PlayerInfo& p : session_.roster) {
         const PlayerTrain* pt = sim_.player(p.id);
         if (!pt || !pt->present) continue;
@@ -75,11 +88,14 @@ void DispatcherConsole::update(double dt) {
         const bool known = sec && *sec < sim_.dispatchState.size();
         std::string state = known && sim_.dispatchState[*sec].order == DispatchOrder::Stop ? " 정지 지시" : "";
         if (known && sim_.dispatchState[*sec].speedLimit) state += std::format(" 서행 {:.0f}", *sim_.dispatchState[*sec].speedLimit * 3.6);
-        if (const auto it = status_.find(p.id); it != status_.end())
-            it->second->setText(std::format("{:6.2f} km {:4.0f} km/h 구간 {}{}", pt->train->routePosition(pt->train->front) / 1000.0, std::abs(pt->train->speed) * 3.6,
-                                            sec ? std::to_string(*sec) : "-", state));
+        statuses.emplace_back(p.id, std::format("{:6.2f} km {:4.0f} km/h 구간 {}{}", pt->train->routePosition(pt->train->front) / 1000.0, std::abs(pt->train->speed) * 3.6,
+                                                sec ? std::to_string(*sec) : "-", state));
     }
-    diagram_->setText(voice::toUtf8(bar) + "   ┃ 역  ● 보류·정지");
+    host_.run([this, statuses = std::move(statuses), diagram = voice::toUtf8(bar) + "   ┃ 역  ● 보류·정지"](ui::UI&) {
+        for (const auto& [id, text] : statuses)
+            if (const auto it = status_.find(id); it != status_.end()) it->second->setText(text);
+        diagram_->setText(diagram);
+    });
 }
 
 } // namespace ots

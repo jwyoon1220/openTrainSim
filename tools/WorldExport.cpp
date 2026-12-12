@@ -674,7 +674,9 @@ int main(int argc, char** argv) {
     // ---- tracks: the reference, the other surveyed tracks, the crossovers between them
     std::vector<std::string> trackNames{(*cfg)["reference"].str("name", "reference")};
     std::vector<std::vector<long long>> trackWays{idsOf((*cfg)["reference"]["ways"])};
-    for (const JSON& t : (*cfg)["tracks"].items()) trackNames.push_back(t.str("name")), trackWays.push_back(idsOf(t["ways"]));
+    std::vector<bool> trackScreenDoors{(*cfg)["reference"].flag("screenDoors", false)}; // its platforms have screen doors
+    for (const JSON& t : (*cfg)["tracks"].items())
+        trackNames.push_back(t.str("name")), trackWays.push_back(idsOf(t["ways"])), trackScreenDoors.push_back(t.flag("screenDoors", false));
     const auto ref = makeReference(*osm, trackWays[0], (*terrain)["anchors"]);
     if (!ref) return 1;
     const double routeLength = ref->anchorT.back();
@@ -1508,13 +1510,17 @@ int main(int argc, char** argv) {
                     tr += std::format(",\n    {{ \"from\": \"{}\", \"to\": \"{}\" }}", endName(legs[l]), endName(toe));
                 }
             } else { // a crossing (or a slip OSM draws as one node): each end straight through to the
-                     // one most opposite it, one to one
+                     // one most opposite it, one to one. Two tracks that only touch at the node (OSM
+                     // drew a double track's lines through one point) leave every end as opposite
+                     // two others: then the end of an edge goes on to the start of one, keeping the
+                     // way it is drawn (and so its one-way direction), not back along the other line.
                 std::vector<bool> taken(minus.size(), false);
                 for (const auto& x : plus) {
                     int pick = -1;
                     double most = -0.9;
                     for (std::size_t y = 0; y < minus.size(); ++y) {
-                        const double d = glm::dot(awayDir(written[x.first].seg, x.second), awayDir(written[minus[y].first].seg, minus[y].second));
+                        double d = glm::dot(awayDir(written[x.first].seg, x.second), awayDir(written[minus[y].first].seg, minus[y].second));
+                        if (x.second == minus[y].second) d += 0.05; // (start–start or end–end: the drawn way flips)
                         if (!taken[y] && d < most) most = d, pick = int(y);
                     }
                     if (pick < 0) continue;
@@ -1584,8 +1590,10 @@ int main(int argc, char** argv) {
                     }
                 if (hi - lo < 20.0) continue;
                 platformsOn.emplace_back(hit->edge, std::max(0.0, lo), std::min(w.length, hi));
-                plats += std::format("{}\n    {{ \"id\": \"p{}\", \"edge\": \"{}\", \"from\": {}, \"to\": {}, \"side\": \"{}\" }}", plats.empty() ? "" : ",", ++platformCount, w.name,
-                                     num(std::max(0.0, lo), 2), num(std::min(w.length, hi), 2), hit->side < 0 ? "left" : "right");
+                const int track = segs[w.seg].track;
+                const bool screenDoors = track >= 0 && trackScreenDoors[std::size_t(track)];
+                plats += std::format("{}\n    {{ \"id\": \"p{}\", \"edge\": \"{}\", \"from\": {}, \"to\": {}, \"side\": \"{}\"{} }}", plats.empty() ? "" : ",", ++platformCount, w.name,
+                                     num(std::max(0.0, lo), 2), num(std::min(w.length, hi), 2), hit->side < 0 ? "left" : "right", screenDoors ? ", \"screenDoors\": true" : "");
                 ++platformsWritten;
             }
         }

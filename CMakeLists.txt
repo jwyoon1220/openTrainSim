@@ -40,10 +40,23 @@ if (NOT MSVC)
     endif ()
 endif ()
 
+# The game runs as an application module under the PHX runtime (phxboot → OSAL → kernel → module,
+# docs/engine-kernel.md); off: the plain executable as before. Everything that goes into a module
+# is position-independent code.
+option(OTS_RUNTIME "Run openTrainSim as an application module under the PHX runtime" ON)
+if (OTS_RUNTIME)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif ()
+
 # Engine examples / tests are not needed; DLSS (SR / DLAA / frame generation) is.
 set(PHX_DLSS ON CACHE BOOL "" FORCE)
 set(PHX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(PHX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+# OTS_BUILD_TESTS: the engine's and the game's GPU-free unit tests under CTest (ctest --test-dir build).
+option(OTS_BUILD_TESTS "Build the unit tests (engine and game) and register them with CTest" ON)
+set(PHX_BUILD_TESTS ${OTS_BUILD_TESTS} CACHE BOOL "" FORCE)
+if (OTS_BUILD_TESTS)
+    enable_testing()
+endif ()
 add_subdirectory(engine)
 
 if (NOT WIN32)
@@ -59,6 +72,7 @@ set(OTS_CORE_SOURCES
     src/util/Platform.cpp
     src/util/Image.cpp
     src/util/ThreadPool.cpp
+    src/util/IOThread.cpp
     src/bve/FunctionScript.cpp
     src/bve/CSVB3DParser.cpp
     src/bve/XParser.cpp
@@ -92,6 +106,8 @@ set(OTS_CORE_SOURCES
     src/world/WorldTerrain.cpp
     src/route/TrackBuilder.cpp
     src/route/BallastTexture.cpp
+    src/route/ExternalAssets.cpp
+    src/route/ScreenDoors.cpp
     src/route/DesignRules.cpp
     src/bve/TrackNetwork.cpp
     src/bve/LegacyRouteAdapter.cpp
@@ -124,12 +140,16 @@ set(OTS_CORE_SOURCES
     src/sky/Atmosphere.cpp
     src/audio/SoundCFG.cpp
     src/audio/VVVF.cpp
+    src/audio/RailNoise.cpp
+    src/audio/TrackSound.cpp
 )
+# the running-sound synthesis runs per car on the audio thread: optimised in every build
+set_source_files_properties(src/audio/RailNoise.cpp src/audio/TrackSound.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
 add_library(ots_core STATIC ${OTS_CORE_SOURCES})
 target_include_directories(ots_core PUBLIC src)
 target_include_directories(ots_core SYSTEM PRIVATE third_party/cgltf)
 target_link_libraries(ots_core PRIVATE stb)
-target_link_libraries(ots_core PUBLIC phx::core glm::glm Threads::Threads glfw)
+target_link_libraries(ots_core PUBLIC phx::core phx::kernel_exec phx::host glm::glm Threads::Threads glfw)
 if (NOT WIN32)
     target_link_libraries(ots_core PUBLIC Iconv::Iconv)
 endif ()
@@ -159,10 +179,14 @@ add_library(ots_game STATIC
     src/render/TextureCache.cpp
     src/render/MeshCache.cpp
     src/render/GPUScene.cpp
+    src/render/RayScene.cpp
+    src/render/GlobalIllumination.cpp
+    src/render/Exposure.cpp
     src/render/SkyEnvironment.cpp
     src/render/LightList.cpp
     src/render/HiZ.cpp
     src/render/Renderer.cpp
+    src/render/VideoCapture.cpp
     src/render/RenderDevice.cpp
     src/render/RenderTargets.cpp
     src/render/ScenePipelines.cpp
@@ -173,13 +197,17 @@ add_library(ots_game STATIC
     src/render/FrameRecorder.cpp
     src/render/FrameView.cpp
     src/render/HUD.cpp
+    src/render/ProfilerPanel.cpp
     src/audio/TrainSounds.cpp
+    src/audio/TrafficSounds.cpp
+    src/audio/RailNoiseCars.cpp
     src/audio/SoundManager.cpp
     src/audio/Acoustics.cpp
     src/audio/Mic.cpp
     src/cab/Cab.cpp
     src/ctc/ControlCenter.cpp
     src/game/Game.cpp
+    src/game/LoadingScreen.cpp
     src/game/WorldBoard.cpp
     src/game/Gamepad.cpp
     src/game/Autopilot.cpp
@@ -193,7 +221,11 @@ add_library(ots_game STATIC
     src/game/Setup.cpp
     src/game/TestHooks.cpp
     src/game/Catalogue.cpp
-    src/game/Menu.cpp)
+    src/game/Menu.cpp
+    src/game/PlatformDoors.cpp
+    src/game/ApproachAnnouncer.cpp
+    src/game/RuntimeServices.cpp
+    src/game/TaskThread.cpp)
 target_link_libraries(ots_game PUBLIC ots_core phx::engine phx::audio)
 target_link_libraries(ots_game PRIVATE ots_tinyexr)
 
@@ -223,8 +255,17 @@ target_link_libraries(ots_game PRIVATE meshoptimizer)
 add_library(ots_net STATIC src/net/TLS.cpp src/net/QUIC.cpp src/net/Protocol.cpp src/net/Session.cpp src/net/Voice.cpp src/net/HTTPServer.cpp src/ctc/CTCWeb.cpp)
 target_link_libraries(ots_net PUBLIC ots_core ots_ngtcp2 PRIVATE ots_opus)
 target_compile_options(ots_net PRIVATE ${OTS_WARNINGS})
-add_executable(ots_server tools/Server.cpp ${OTS_WIN_RESOURCES})
-target_link_libraries(ots_server PRIVATE ots_net)
+if (OTS_RUNTIME) # the dedicated server as a headless application module (docs/engine-kernel.md 7)
+    add_library(OtsServer MODULE tools/Server.cpp tools/ServerModule.cpp)
+    target_compile_definitions(OtsServer PRIVATE OTS_APP_MODULE=1)
+    target_link_libraries(OtsServer PRIVATE ots_net phx_abi phx_host)
+    set_target_properties(OtsServer PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR} RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+                          CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    phx_boot_executable(ots_server OtsServer HEADLESS)
+else ()
+    add_executable(ots_server tools/Server.cpp ${OTS_WIN_RESOURCES})
+    target_link_libraries(ots_server PRIVATE ots_net)
+endif ()
 target_link_libraries(ots_game PRIVATE ots_net)
 
 # Radio: procedures, phrase composition, rule-based Korean NLP (content/radio, content/nlp)
@@ -260,13 +301,26 @@ if (WIN32)
     endif ()
 endif ()
 
-add_executable(openTrainSim src/Main.cpp ${OTS_WIN_RESOURCES})
-target_link_libraries(openTrainSim PRIVATE ots_game)
-phx_engine_executable(openTrainSim)
-if (MINGW)
-    target_link_options(openTrainSim PRIVATE -static) # no libstdc++ / libc++ / winpthread DLLs to ship
+if (OTS_RUNTIME)
+    # the game as an application module (libOpenTrainSim.so / OpenTrainSim.dll) and openTrainSim as
+    # the bootloader that runs it under the PHX runtime (docs/engine-kernel.md 7)
+    add_library(OpenTrainSim MODULE src/Main.cpp src/AppModule.cpp)
+    target_compile_definitions(OpenTrainSim PRIVATE OTS_APP_MODULE=1)
+    target_link_libraries(OpenTrainSim PRIVATE ots_game phx_abi phx_host)
+    set_target_properties(OpenTrainSim PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR} RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+                          CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    phx_engine_executable(OpenTrainSim)
+    phx_audio_executable(OpenTrainSim)
+    phx_boot_executable(openTrainSim OpenTrainSim)
+else ()
+    add_executable(openTrainSim src/Main.cpp ${OTS_WIN_RESOURCES})
+    target_link_libraries(openTrainSim PRIVATE ots_game)
+    phx_engine_executable(openTrainSim)
+    if (MINGW)
+        target_link_options(openTrainSim PRIVATE -static) # no libstdc++ / libc++ / winpthread DLLs to ship
+    endif ()
+    phx_audio_executable(openTrainSim)
 endif ()
-phx_audio_executable(openTrainSim)
 
 file(GLOB OTS_SHADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vert ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.frag ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.comp)
 phx_add_shaders(ots_shaders SOURCES ${OTS_SHADERS} INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/shaders
@@ -335,3 +389,33 @@ if (OTS_MCS AND EXISTS "${OTS_OPENBVE_DIR}/OpenBveApi.dll")
 else ()
     message(WARNING "Train plugins disabled: need a C# compiler (mcs / csc) and ${OTS_OPENBVE_DIR}/OpenBveApi.dll (set OTS_OPENBVE_DIR)")
 endif ()
+
+# ---------------------------------------------------------------- unit tests (GPU-free; ctest --test-dir build)
+if (OTS_BUILD_TESTS)
+    add_executable(ots_thread_pool_tests tests/ThreadPoolTests.cpp)
+    target_link_libraries(ots_thread_pool_tests PRIVATE ots_core)
+    target_compile_options(ots_thread_pool_tests PRIVATE ${OTS_WARNINGS})
+    add_test(NAME thread_pool COMMAND ots_thread_pool_tests)
+    add_executable(ots_rail_noise_tests tests/RailNoiseTests.cpp)
+    target_link_libraries(ots_rail_noise_tests PRIVATE ots_core)
+    target_compile_options(ots_rail_noise_tests PRIVATE ${OTS_WARNINGS})
+    add_test(NAME rail_noise COMMAND ots_rail_noise_tests)
+    # the same contract on the runtime kernel's scheduler (the pool as a module under phxboot)
+    phx_runtime_library(ots_thread_pool_test_app MODULE tests/ThreadPoolTests.cpp)
+    target_link_libraries(ots_thread_pool_test_app PRIVATE ots_core)
+    target_compile_definitions(ots_thread_pool_test_app PRIVATE OTS_TEST_MODULE=1)
+    add_dependencies(ots_thread_pool_test_app phxboot)
+    add_test(NAME thread_pool_kernel_1 COMMAND phxboot --phx-app ots_thread_pool_test_app --phx-workers 1)
+    add_test(NAME thread_pool_kernel_2 COMMAND phxboot --phx-app ots_thread_pool_test_app --phx-workers 2)
+endif ()
+
+# phxctl: looks into running PHX runtimes (docs/engine-kernel.md 6.9)
+add_executable(phxctl tools/Phxctl.cpp)
+target_link_libraries(phxctl PRIVATE ots_core phx_host)
+target_compile_options(phxctl PRIVATE ${OTS_WARNINGS})
+if (OTS_BUILD_TESTS AND NOT WIN32)
+    add_test(NAME diagnostics COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/Diagnostics.sh ${CMAKE_BINARY_DIR})
+endif ()
+
+# the PHX heap as every program's malloc (engine/CMakeLists.txt "the general-purpose heap")
+phx_link_heap(${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/engine)

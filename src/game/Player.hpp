@@ -1,6 +1,6 @@
 #pragma once
-// The player, separate from the train: in a train (driving it), on foot beside the line, or in
-// the CTC control room. A driver walks to the cab and boards with E; on openBVE routes (no
+// The player, separate from the train: in a train (driving it), on foot beside the line, in
+// the CTC control room, or flying free over the railway (a spectator: no train of their own). A driver walks to the cab and boards with E; on openBVE routes (no
 // track network to stand beside) the player stays the train's driver as openBVE has it.
 #include "game/Camera.hpp"
 
@@ -12,7 +12,7 @@ namespace ctc {
 class ControlCenter;
 }
 
-enum class Place { Train, Foot, ControlRoom };
+enum class Place { Train, Foot, ControlRoom, Fly };
 
 // A body walking somewhere: eye position (world, or centre coordinates in the control room)
 // and where it looks.
@@ -47,6 +47,9 @@ public:
 
     void standBesideTrain();      // on foot next to the cab (the platform side of the next stop)
     void enterControlRoom();      // at the entrance of the control room
+    // Flying free from this eye and heading (a spectator's camera: WASD along the look, the move
+    // up / down keys straight up and down, Shift fast; never below the ground).
+    void fly(const glm::dvec3& eye, double yaw, double pitch);
     // Looking around / walking with the current input (not in a train).
     void steer(const LookInput& in, bool run, double dt);
     [[nodiscard]] CameraState pose(double fovDeg) const;

@@ -42,6 +42,7 @@ RenderSettings renderSettingsFrom(const Config& cfg) {
     rset.viewDistance = float(cfg.getNumber("render", "viewDistance", 1500.0));
     rset.earthCurvature = cfg.getBool("render", "earthCurvature", true);
     rset.uploadMBPerFrame = u32(cfg.getInt("render", "uploadMBPerFrame", 48));
+    rset.streamBudgetMs = f32(std::max(0.0, cfg.getNumber("render", "streamBudgetMs", 2.0)));
     rset.textures.maxSize = u32(cfg.getInt("render", "textureMaxSize", 2048));
     rset.textures.compress = cfg.getBool("render", "textureCompression", true);
     rset.textures.diskCache = cfg.getBool("render", "textureDiskCache", true);
@@ -59,6 +60,9 @@ RenderSettings renderSettingsFrom(const Config& cfg) {
     rset.ssao = cfg.getBool("render", "ssao", true);
     rset.ssaoRadius = float(std::clamp(cfg.getNumber("render", "ssaoRadius", 1.2), 0.1, 10.0));
     rset.ssaoStrength = float(std::clamp(cfg.getNumber("render", "ssaoStrength", 1.0), 0.0, 4.0));
+    rset.gi = cfg.getBool("render", "gi", true);
+    rset.lampShadows = cfg.getBool("render", "lampShadows", true);
+    rset.autoExposure = cfg.getBool("render", "autoExposure", true);
     rset.hemisphere = float(std::clamp(cfg.getNumber("render", "hemisphereLight", 1.0), 0.0, 1.0));
     rset.specular = float(std::clamp(cfg.getNumber("render", "specular", 0.15), 0.0, 2.0));
     rset.shaderReload = cfg.getBool("render", "shaderReload", false);
@@ -132,13 +136,13 @@ Controls loadControls(const Config& cfg, const std::filesystem::path& trainFolde
     return controls;
 }
 
-void addTerrain(Route& route, ObjectLibrary& lib, const Config& cfg, const LaunchOptions& opt) {
+void addTerrain(Route& route, ObjectLibrary& lib, const Config& cfg, const LaunchOptions& opt, ThreadPool* pool) {
     if (!cfg.getBool("terrain", "enabled", true)) return;
     const auto file = contentFile(opt.terrain, opt.route, findTerrainFile);
     if (file.empty()) return;
     const auto t0 = std::chrono::steady_clock::now();
     const auto settings = loadTerrainSettings(file, route);
-    const auto built = settings ? buildTerrain(route, lib, *settings, file.parent_path()) : Expected<TerrainStats>(Unexpected(settings.error()));
+    const auto built = settings ? buildTerrain(route, lib, *settings, file.parent_path(), pool) : Expected<TerrainStats>(Unexpected(settings.error()));
     if (!built) {
         log::error("Terrain {}: {}", pathString(file), built.error());
         return;
@@ -186,7 +190,9 @@ const TrainDef* TrainFleet::get(const std::filesystem::path& folder) {
 }
 
 void addTraffic(Simulation& sim, TrainFleet& fleet, const Config& cfg, const LaunchOptions& opt) {
-    sim.mesoDistance = std::max(0.0, cfg.getNumber("simulation", "mesoDistance", 0.0));
+    sim.mesoDistance = std::max(0.0, cfg.getNumber("simulation", "mesoDistance", 2500.0));
+    // a meso train's cars are not posed: never within sight (the view distance and some)
+    if (sim.mesoDistance > 0.0) sim.mesoDistance = std::max(sim.mesoDistance, cfg.getNumber("render", "viewDistance", 1500.0) + 500.0);
     if (!cfg.getBool("simulation", "traffic", true)) return;
     TrafficConfig tc;
     if (const auto file = contentFile(opt.traffic, opt.route, findTrafficFile); !file.empty()) {

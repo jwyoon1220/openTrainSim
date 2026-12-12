@@ -1,6 +1,7 @@
 #pragma once
 // The settings window (Esc): graphics, simulation and controls tabs. Every change takes effect
 // at once and goes into the config; "Save settings" writes it.
+#include "phx/platform/UIHost.hpp"
 #include "phx/platform/Window.hpp"
 #include "phx/ui/UI.hpp"
 #include "render/HUD.hpp"
@@ -26,7 +27,8 @@ struct SettingsTargets {
 
 class SettingsWindow {
 public:
-    SettingsWindow(phx::ui::UI& gui, SettingsTargets t);
+    // Made on the game thread before the UI thread starts (its widgets made inline).
+    SettingsWindow(phx::UIHost& host, SettingsTargets t);
     void toggle(f32 screenW, f32 screenH);
     // First frame: size and centre it (the font is measured by then).
     void place(f32 screenW, f32 screenH, bool open);
@@ -34,7 +36,9 @@ public:
     void refresh();
 
 private:
+    phx::UIHost& host_;
     SettingsTargets t_;
+    std::string shown_; // (game thread) the description last handed to the UI
     phx::ui::Window& window_;
     phx::ui::Label* active_ = nullptr;
 };

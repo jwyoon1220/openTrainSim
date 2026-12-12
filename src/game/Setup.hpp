@@ -12,6 +12,7 @@
 #include <memory>
 
 namespace ots {
+class ThreadPool;
 namespace world {
 struct WorldRun;
 }
@@ -27,7 +28,7 @@ RenderSettings withRoutePlace(RenderSettings rset, const Route& route);
 // route's and train's additions. `file` is set to the file used (empty: defaults).
 Controls loadControls(const Config& cfg, const std::filesystem::path& trainFolder, const std::filesystem::path& routeFile, std::filesystem::path& file);
 // The DEM terrain for the route (<route>.terrain.json or --terrain).
-void addTerrain(Route& route, ObjectLibrary& lib, const Config& cfg, const LaunchOptions& opt);
+void addTerrain(Route& route, ObjectLibrary& lib, const Config& cfg, const LaunchOptions& opt, ThreadPool* pool = nullptr);
 // World mode: the terrain around the compiled railway (<world>.terrain.json), streamed with its scene.
 // `geoidHeight`: NaN = estimated.
 void addWorldTerrain(world::WorldRun& run, ObjectLibrary& lib, const Config& cfg, const LaunchOptions& opt, double geoidHeight);

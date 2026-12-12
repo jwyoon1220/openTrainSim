@@ -1,3 +1,4 @@
+#include "phx/memory/Tag.hpp"
 #include "game/RadioLink.hpp"
 
 #include "audio/Mic.hpp"
@@ -43,9 +44,16 @@ std::unique_ptr<RadioLink> RadioLink::create(const Route& route, Simulation& sim
     // voices: synthesis of the dispatcher, the driver's microphone and its recogniser
     r->test_ = std::getenv("OTS_RADIO_TEST") != nullptr;
     if (cfg.getBool("radio", "voice", true)) {
-        if (auto t = voice::TTS::start(voice::defaultTtsSettings())) r->tts_ = std::move(*t), log::info("Radio: speech synthesis ready");
-        else log::info("Radio: {} (text only)", t.error());
-        if ((r->mic_ = Mic::open()) || r->test_)
+        // synthesis loads in the background (onnxruntime makes ~2.5 million allocations building
+        // the model: not on the loading path); lines spoken before it is ready stay text only
+        r->ttsLoading_ = std::async(std::launch::async, [] {
+            PHX_MEM_TAG("voice.tts");
+            return voice::TTS::start(voice::defaultTtsSettings());
+        });
+        // speech recognition (whisper on the GPU, ~1.5 GB of VRAM) only when asked for: off by
+        // default ([radio] speechRecognition); the microphone stays for multiplayer voice chat
+        r->mic_ = Mic::open();
+        if ((r->mic_ && cfg.getBool("radio", "speechRecognition", false)) || r->test_)
             r->sttLoading_ = std::async(std::launch::async, [] { return voice::STT::start(voice::defaultSttSettings()); }); // ~8 s: model + GPU kernels
     }
     if (session) {
@@ -123,6 +131,10 @@ void RadioLink::update(double dt, bool ptt, SoundManager& sound) {
     for (const SimEvent& e : sim_.events)
         if (e.kind == SimEvent::Kind::Dispatch && e.remote && here && e.subject == *here) desk_->ordered(sim_, e.order, e.speedLimit);
     desk_->update(sim_, sim_.paused ? 0.0 : dt);
+    if (ttsLoading_.valid() && ttsLoading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        if (auto t = ttsLoading_.get()) tts_ = std::move(*t), log::info("Radio: speech synthesis ready");
+        else log::info("Radio: {} (text only)", t.error());
+    }
     if (sttLoading_.valid() && sttLoading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         if (auto s = sttLoading_.get()) stt_ = std::move(*s), log::info("Radio: speech recognition ready{}", mic_ ? " (hold G to talk on " + mic_->name() + ")" : "");
         else log::info("Radio: {} (answer with U / I)", s.error());

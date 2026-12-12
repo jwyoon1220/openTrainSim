@@ -1,9 +1,13 @@
 #include "game/FrameBenchmark.hpp"
 
 #include "phx/core/Log.hpp"
+#include "util/Platform.hpp"
+#include "phx/executive/ObjectManager.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <format>
 
 namespace ots {
@@ -16,10 +20,14 @@ void FrameBenchmark::frameDone(long frame, const Renderer& renderer, const Simul
     if (frames_ <= 0) return;
     const auto now = std::chrono::steady_clock::now();
     const RenderStats& s = renderer.stats();
+    // the first game frame: the time from process start until its present returned (Renderer::render
+    // presents before this is called; tools/Baseline.sh reads this line)
+    if (frame == 0)
+        log::info("First frame: {:.0f} ms after process start", std::chrono::duration<double, std::milli>(now - processStartTime()).count());
     if (frame >= warmup_) {
         frameMs_.push_back(std::chrono::duration<double, std::milli>(now - prev_).count());
         cpuMs_ += s.cpuMs;
-        for (f32 v : s.gpuMs) gpuMs_ += v;
+        for (std::size_t i = 0; i < s.gpuMs.size(); ++i) gpuMs_ += s.gpuMs[i], passMs_[i] += s.gpuMs[i];
         for (std::size_t i = 0; i < kCpuStages; ++i) stageMs_[i] += renderer.profiler().stageMs(CPUStage(i));
     }
     prev_ = now;
@@ -56,6 +64,25 @@ void FrameBenchmark::report(const Renderer& renderer) const {
     std::string stages;
     for (std::size_t i = 0; i < kCpuStages; ++i) stages += std::format(" {} {:.2f}", kCpuStageNames[i], stageMs_[i] / double(n));
     log::info("Benchmark: CPU stages (ms per frame, pace and wait are idle):{}", stages);
+    if (s.gpuTimed) {
+        std::string passes;
+        for (std::size_t i = 0; i < passMs_.size(); ++i) passes += std::format(" {} {:.2f}", kGpuPassNames[i], passMs_[i] / double(n));
+        log::info("Benchmark: GPU passes (ms per frame):{}", passes);
+    }
+    // the Executive's object types: live counts and stale handle accesses (docs/engine-kernel.md 6.4)
+    std::string objects;
+    for (const auto& t : phx::executive::ObjectManager::get().types())
+        objects += std::format(" {} {} live / {} made, {} stale;", t.name, t.live, t.created, t.staleAccesses);
+    if (!objects.empty()) log::info("Objects:{}", objects);
+    // OTS_FRAME_LOG=<file>: every measured frame time (ms), one per line, for distributions
+    if (const char* f = std::getenv("OTS_FRAME_LOG")) {
+        if (std::FILE* out = std::fopen(f, "w")) {
+            for (double v : frameMs_) std::fprintf(out, "%.4f\n", v);
+            std::fclose(out);
+        } else {
+            log::warn("OTS_FRAME_LOG: cannot write {}", f);
+        }
+    }
 }
 
 } // namespace ots

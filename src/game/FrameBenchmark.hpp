@@ -22,6 +22,7 @@ private:
     std::vector<double> frameMs_;
     double cpuMs_ = 0.0, gpuMs_ = 0.0;
     std::array<double, kCpuStages> stageMs_{}; // summed per stage (smoothed by the profiler)
+    std::array<double, kGpuPassNames.size()> passMs_{}; // summed per GPU pass (smoothed timestamps)
     std::chrono::steady_clock::time_point prev_ = std::chrono::steady_clock::now();
 };
 
