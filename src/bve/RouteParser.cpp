@@ -1481,7 +1481,11 @@ TrackPose poseInBlocks(const std::vector<RouteBlock>& blocks, double blockLength
     out.up = glm::cross(out.direction, out.side);
     out.curveRadius = b.curveRadius;
     out.pitch = p;
-    out.cant = b.cant;
+    // cant from this block's (at its start) to the next one's (as a transition along the block):
+    // held for the whole block it changed in a step at every block boundary, and the cars' roll
+    // jumped by up to 5° in one frame as their axles crossed one
+    const double next = std::size_t(i) + 1 < blocks.size() ? blocks[std::size_t(i) + 1].cant : b.cant;
+    out.cant = b.cant + (next - b.cant) * std::clamp(delta / blockLength, 0.0, 1.0);
     return out;
 }
 

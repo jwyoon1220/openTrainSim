@@ -82,7 +82,7 @@ Expected<Path> findPath(const RailSnapshot& s, const PathRequest& rq) {
         Path p;
         p.steps.push_back({e0, rq.from.dir});
         addWarnings(p.steps.back());
-        p.length = std::abs(rq.to.offset - rq.from.at.offset);
+        p.length = p.cost = std::abs(rq.to.offset - rq.from.at.offset);
         p.warnings = std::move(warnings);
         return p;
     }
@@ -108,7 +108,8 @@ Expected<Path> findPath(const RailSnapshot& s, const PathRequest& rq) {
             const Direction nd = p.end == EdgeEnd::Start ? Direction::Forward : Direction::Backward;
             const u32 ns = state(p.edge, nd);
             if (p.edge.index() < rq.avoid.size() && rq.avoid[p.edge.index()] && p.edge != rq.to.edge) continue;
-            if (c + l < dist[ns] && allowed(p.edge, nd)) dist[ns] = c + l, via[ns] = {st, &x}, q.push({dist[ns], ns});
+            const double extra = rq.transitionCost ? rq.transitionCost(x) : 0.0;
+            if (c + l + extra < dist[ns] && allowed(p.edge, nd)) dist[ns] = c + l + extra, via[ns] = {st, &x}, q.push({dist[ns], ns});
         }
         // back: a reversal past the end of this edge
         if (rq.vehicle.reversible) {
@@ -128,6 +129,7 @@ Expected<Path> findPath(const RailSnapshot& s, const PathRequest& rq) {
         if (chain.size() > n + 1) return Unexpected(std::string("path: internal loop"));
     }
     std::ranges::reverse(chain);
+    double penalties = 0.0;
     for (std::size_t k = 0; k < chain.size(); ++k) {
         const u32 st = chain[k];
         p.steps.push_back({EdgeHandle(st / 2), st % 2 ? Direction::Backward : Direction::Forward});
@@ -137,6 +139,8 @@ Expected<Path> findPath(const RailSnapshot& s, const PathRequest& rq) {
             ++p.reversals;
             continue;
         }
+        if (rq.transitionCost)
+            if (const double extra = rq.transitionCost(*via[st].through); extra > 0.0) penalties += extra, ++p.costlyTransitions;
         for (const SwitchCond& c : t.conditions(*via[st].through)) {
             const auto it = std::ranges::find_if(p.switches, [&](const SwitchCond& x) { return x.sw == c.sw; });
             if (it == p.switches.end()) p.switches.push_back(c);
@@ -144,8 +148,9 @@ Expected<Path> findPath(const RailSnapshot& s, const PathRequest& rq) {
                 warnings.push_back(std::format("switch {} is run in two states (set it again between)", s.switches[c.sw.index()].str()));
         }
     }
-    // metres run: the cost without the reversal penalties
-    p.length = best - double(p.reversals) * rq.reversalCost;
+    // metres run: the cost without the reversal and transition penalties
+    p.cost = best;
+    p.length = best - double(p.reversals) * rq.reversalCost - penalties;
     p.warnings = std::move(warnings);
     return p;
 }

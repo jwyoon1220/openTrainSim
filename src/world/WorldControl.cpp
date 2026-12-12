@@ -1,3 +1,4 @@
+#include "phx/profile/Profiler.hpp"
 #include "world/WorldControl.hpp"
 
 #include <algorithm>
@@ -136,6 +137,7 @@ std::string WorldControl::pressSignal(u32 signal) {
 }
 
 void WorldControl::update() {
+    PHX_PROFILE_SCOPE("WorldControl::update");
     const rail::RailSnapshot& s = track_.snapshot;
     bool changed = false;
     for (u32 r = 0; r < s.routes.size(); ++r) {

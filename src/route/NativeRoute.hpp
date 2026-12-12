@@ -25,6 +25,11 @@ StaticMesh nativeTrackNumberMesh(const std::string& digits);
 // km/h as text, buffer), facing −z; signs other than the buffer stop stand on a post at the origin.
 StaticMesh nativeSignMesh(const std::string& kind, const std::string& text);
 StaticMesh nativePlatformPiece(int side, double height, double width, bool canopy);
+// 승강장 조명주: a lamp post standing on the platform (origin at its foot), its arm reaching
+// kPlatformLampArm m towards the track (−side × right) to a lamp head that glows warm white;
+// the light itself is the renderer's (a lamp at nativePlatformLampHead).
+StaticMesh nativePlatformLamp(int side);
+inline constexpr double kPlatformLampHeight = 4.2, kPlatformLampArm = 1.0;
 // 거리표: a km post (`major`, the whole km) or a metre post (the hundreds digit), white with black
 // digits on both faces; the post at the origin, plate square to the track.
 [[nodiscard]] StaticMesh nativeKmPostMesh(int number, bool major);

@@ -1,3 +1,4 @@
+#include "phx/profile/Profiler.hpp"
 #include "world/WorldSession.hpp"
 
 #include "phx/core/Log.hpp"
@@ -45,14 +46,37 @@ void WorldSession::attach(Simulation& sim) {
     rail::VehicleProfile vehicle;
     for (const rail::EdgeAttributes& a : run_.snapshot->attributes)
         if (!a.signalling.empty() && std::ranges::find(vehicle.signalling, a.signalling) == vehicle.signalling.end()) vehicle.signalling.push_back(a.signalling);
+    // a timetable's station: a facility by its address, its short name ("jochiwon") or its shown name ("조치원")
+    const rail::RailSnapshot& snap = *run_.snapshot;
+    auto facility = [&](const std::string& name) -> std::optional<std::string> {
+        for (const auto& part : snap.parts) {
+            if (part.section) continue;
+            if (part.id.str() == name || part.id.name == name || run_.catalog.name(part.id) == name) return part.id.str();
+        }
+        return std::nullopt;
+    };
     for (std::size_t ti = 0; ti < sim.traffic.size(); ++ti) {
         TrafficTrain& t = sim.traffic[ti];
-        if (t.options().from.empty() || t.options().to.empty()) {
+        TrafficOptions options = t.options();
+        if (!options.timetable.empty()) {
+            bool ok = true;
+            for (std::size_t k = 0; k < options.timetable.size(); ++k) {
+                TimedStop& st = options.timetable[k];
+                if (const auto f = facility(st.station)) st.station = *f;
+                else phx::log::warn("Traffic {}: no facility '{}' in the world ({})", t.name(), st.station, k == 0 ? "left out" : "runs through"), ok = ok && k != 0;
+            }
+            if (!ok) {
+                t.finish();
+                continue;
+            }
+            options.from = options.timetable.front().station, options.to = options.timetable.back().station;
+        }
+        if (options.from.empty() || options.to.empty()) {
             phx::log::warn("Traffic {}: a world's AI train needs \"from\" and \"to\" (left out)", t.name());
             t.finish();
             continue;
         }
-        auto d = std::make_unique<WorldDriver>(*run_.track, *run_.signals, dispatch_, t.options());
+        auto d = std::make_unique<WorldDriver>(*run_.track, *run_.signals, dispatch_, options);
         if (const auto ok = d->prepare(vehicle); !ok) {
             phx::log::warn("Traffic {}", ok.error());
             t.finish();
@@ -60,10 +84,12 @@ void WorldSession::attach(Simulation& sim) {
         }
         WorldDriver* driver = d.get();
         t.useWorld(&driver->follower(), [driver](TrafficTrain& tt, const Simulation& s) { driver->drive(tt, s); });
+        t.worldStartClear = [this, driver](const Simulation& s) { return driver->startClear(startOccupancy_.of(s, run_.snapshot->edges.size())); };
         phx::log::info("Traffic {}: {} → {}, {:.1f} km", t.name(), t.options().from, t.options().to, driver->pathLength() / 1000.0);
         drivers_.push_back(std::move(d));
         driverTraffic_.push_back(ti);
     }
+    sim.warmUpStep = [this](const Simulation& s) { afterStep(s); };
     sim.signalAheadHook = [this, &sim]() -> std::optional<Simulation::SignalAhead> {
         const TrainSim& t = *sim.train;
         const auto a = run_.signals->ahead(*run_.player, t.lead(), t.heading);
@@ -143,6 +169,7 @@ void WorldSession::buildTrackside(const Simulation& sim) {
 }
 
 void WorldSession::afterStep(const Simulation& sim) {
+    PHX_PROFILE_SCOPE("WorldSession::afterStep");
     std::vector<TrainOnTrack> on;
     std::optional<std::size_t> own;
     if (sim.playerOnTrack()) own = on.size(), on.push_back({run_.player.get(), sim.train->rear(), sim.train->front});

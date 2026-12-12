@@ -1,4 +1,5 @@
 #include "terrain/Terrain.hpp"
+#include "util/Parallel.hpp"
 
 #include "phx/core/Log.hpp"
 #include "terrain/Buildings.hpp"
@@ -131,12 +132,12 @@ ObjectId procedural(ObjectLibrary& lib, const std::string& key, Make make) {
     return lib.addProcedural(key, std::move(make));
 }
 
-std::size_t addTiles(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& model, const TexturesPtr& tex, const std::string& tag) {
+std::size_t addTiles(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& model, const TexturesPtr& tex, const std::string& tag, ThreadPool* pool) {
     const TerrainSettings& s = model->settings();
     const TrackIndex& track = model->track();
     const double ts = s.tileSize;
     // tiles within `width` of the track (sampled every 50 m), in a stable order
-    std::set<std::pair<std::int64_t, std::int64_t>> tiles;
+    std::vector<std::pair<std::int64_t, std::int64_t>> tiles;
     const int r = int(std::ceil(s.width / ts)) + 1;
     for (std::size_t i = 0; i < track.size(); i += 5) {
         const glm::dvec2 p = TrackIndex::plan(track[i].position);
@@ -145,22 +146,38 @@ std::size_t addTiles(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& 
             for (std::int64_t z = cz - r; z <= cz + r; ++z) {
                 const glm::dvec2 lo(double(x) * ts, double(z) * ts);
                 const glm::dvec2 gap = glm::max(glm::max(lo - p, p - (lo + ts)), glm::dvec2(0.0)); // point → square
-                if (glm::dot(gap, gap) < s.width * s.width) tiles.emplace(x, z);
+                if (glm::dot(gap, gap) < s.width * s.width) tiles.emplace_back(x, z);
             }
     }
-    std::size_t count = 0;
-    for (auto [x, z] : tiles) {
+    std::ranges::sort(tiles);
+    tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+    // each tile against the track on every thread, then registered in order
+    struct Tile {
         TileSpec spec;
+        double trackPos = 0.0;
+        bool ok = false;
+    };
+    std::vector<Tile> made(tiles.size());
+    parallelFor(pool, tiles.size(), [&](std::size_t i) {
+        const auto [x, z] = tiles[i];
+        Tile& t = made[i];
+        TileSpec& spec = t.spec;
         spec.corner = {double(x) * ts, double(z) * ts};
         spec.size = ts;
         const glm::dvec2 centre = spec.corner + glm::dvec2(0.5 * ts);
         const auto hit = track.nearest(centre, model->reach());
-        if (!hit) continue;
+        if (!hit) return;
         const double gap = std::abs(hit->lateral) - 0.71 * ts; // nearest edge of the tile
         spec.spacing = gap < s.nearDistance ? s.nearSpacing : gap < s.midDistance ? s.midSpacing : s.farSpacing;
         spec.origin = {centre.x, hit->railY, centre.y};
-        const ObjectId id = procedural(lib, std::format("terrain/{}/{}_{}", tag, x, z), [model, tex, spec] { return buildTile(*model, *tex, spec); });
-        out.add(id, spec.origin, hit->trackPos);
+        t.trackPos = hit->trackPos, t.ok = true;
+    });
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < tiles.size(); ++i) {
+        if (!made[i].ok) continue;
+        const TileSpec spec = made[i].spec;
+        const ObjectId id = procedural(lib, std::format("terrain/{}/{}_{}", tag, tiles[i].first, tiles[i].second), [model, tex, spec] { return buildTile(*model, *tex, spec); });
+        out.add(id, spec.origin, made[i].trackPos);
         ++count;
     }
     return count;
@@ -186,7 +203,7 @@ void addTunnels(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& model
 
 // OSM buildings on the ground, merged per 200 m plan cell (one object each, built on the loader
 // threads: the ground under every footprint is read there).
-void addBuildings(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& model, const TerrainSettings& s, const std::string& tag, TerrainStats& stats) {
+void addBuildings(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& model, const TerrainSettings& s, const std::string& tag, TerrainStats& stats, ThreadPool* pool) {
     auto list = loadBuildings(s.buildings);
     if (!list) {
         phx::log::warn("Buildings {}: {}", pathString(s.buildings), list.error());
@@ -197,13 +214,16 @@ void addBuildings(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& mod
     const GeoMapping& geo = model->geo();
     constexpr double kCell = 200.0;
     std::map<std::pair<i64, i64>, std::vector<PlacedBuilding>> cells;
-    u32 seed = 0;
-    for (const Building& b : *list) {
+    // each building against the track on every thread; kept in the list's order (the seeds)
+    std::vector<std::optional<PlacedBuilding>> placed(list->size());
+    parallelFor(pool, list->size(), [&](std::size_t k) {
+        const Building& b = (*list)[k];
         LatLon c{};
         for (const LatLon& p : b.ring) c.lat += p.lat / double(b.ring.size()), c.lon += p.lon / double(b.ring.size());
         const auto hit = track.nearest(geo.toWorld(c), model->reach());
-        if (!hit) continue;
+        if (!hit) return;
         PlacedBuilding pb;
+        pb.ring.reserve(b.ring.size());
         for (const LatLon& p : b.ring) pb.ring.push_back(geo.toWorld(p, hit->trackPos));
         glm::dvec2 centre(0.0);
         for (const glm::dvec2& p : pb.ring) centre += p / double(pb.ring.size());
@@ -214,10 +234,18 @@ void addBuildings(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& mod
             area += a.x * d.y - d.x * a.y;
         }
         const auto at = track.nearest(centre, model->reach());
-        if (!at || std::abs(at->lateral) - radius < s.buildingClearance) continue; // over or beside the track
-        if (area > 0.0) std::ranges::reverse(pb.ring);                         // clockwise from above
-        pb.height = b.height, pb.kind = b.kind, pb.seed = seed++ * 2654435761u >> 7;
-        cells[{i64(std::floor(centre.x / kCell)), i64(std::floor(centre.y / kCell))}].push_back(std::move(pb));
+        if (!at || std::abs(at->lateral) - radius < s.buildingClearance) return; // over or beside the track
+        if (area > 0.0) std::ranges::reverse(pb.ring);                          // clockwise from above
+        pb.height = b.height, pb.kind = b.kind;
+        placed[k] = std::move(pb);
+    });
+    u32 seed = 0;
+    for (std::optional<PlacedBuilding>& pb : placed) {
+        if (!pb) continue;
+        pb->seed = seed++ * 2654435761u >> 7;
+        glm::dvec2 centre(0.0);
+        for (const glm::dvec2& p : pb->ring) centre += p / double(pb->ring.size());
+        cells[{i64(std::floor(centre.x / kCell)), i64(std::floor(centre.y / kCell))}].push_back(std::move(*pb));
         ++stats.buildings;
     }
     for (auto& [key, list] : cells) {
@@ -301,7 +329,7 @@ Expected<TerrainSettings> loadTerrainSettings(const std::filesystem::path& file,
     return out;
 }
 
-Expected<TerrainStats> buildTerrain(Route& route, ObjectLibrary& lib, const TerrainSettings& settings, const std::filesystem::path& settingsDir) {
+Expected<TerrainStats> buildTerrain(Route& route, ObjectLibrary& lib, const TerrainSettings& settings, const std::filesystem::path& settingsDir, ThreadPool* pool) {
     if (route.blocks.empty()) return Unexpected("empty route");
     TrackIndex track(route);
     auto geo = GeoMapping::fit(route, settings);
@@ -314,7 +342,11 @@ Expected<TerrainStats> buildTerrain(Route& route, ObjectLibrary& lib, const Terr
     stats.demTiles = tiles.size();
     stats.demDownloaded = source.fetchMissing(tiles).fetched;
     DEM dem(settings.zoom, tiles);
-    stats.demMissing = std::size_t(std::ranges::count_if(tiles, [&](TileId t) { return !dem.load(t, source.file(t)); }));
+    { // (decoded on every thread: each tile is a PNG of its own)
+        std::vector<char> missing(tiles.size(), 0);
+        parallelFor(pool, tiles.size(), [&](std::size_t i) { missing[i] = !dem.load(tiles[i], source.file(tiles[i])); });
+        stats.demMissing = std::size_t(std::ranges::count(missing, 1));
+    }
     if (stats.demMissing == tiles.size()) return Unexpected(std::format("no DEM tiles could be read ({})", settings.dem));
     if (stats.demMissing) phx::log::warn("Terrain: {} of {} DEM tiles missing (flat there)", stats.demMissing, tiles.size());
 
@@ -327,9 +359,9 @@ Expected<TerrainStats> buildTerrain(Route& route, ObjectLibrary& lib, const Terr
 
     PlacementBuilder placements(route);
     const std::string tag = std::format("{:x}", std::hash<std::string>{}(pathString(route.file)));
-    stats.tiles = addTiles(lib, placements, model, textures, tag);
+    stats.tiles = addTiles(lib, placements, model, textures, tag, pool);
     addTunnels(lib, placements, model, textures, tag);
-    if (!settings.buildings.empty()) addBuildings(lib, placements, model, settings, tag, stats);
+    if (!settings.buildings.empty()) addBuildings(lib, placements, model, settings, tag, stats, pool);
     std::move(placements).commit();
     return stats;
 }

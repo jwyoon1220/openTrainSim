@@ -23,6 +23,14 @@ struct ScenePlacement {
     glm::dvec3 position{0.0};
     glm::dmat3 rotation{1.0}; // columns: right, up, forward
     std::optional<u32> signal; // a signal head: the RailSnapshot signal whose aspect picks the mesh
+    std::optional<glm::dvec3> lamp; // a lamp (platform lamp post): where its light is (local), lit after dusk (render/FrameLighting)
+    // A screen door leaf (route/ScreenDoors): drawn moved along its forward axis by
+    // dir · kTravel · the opening of the RailSnapshot platform's doors (world/WorldScreenDoors).
+    struct DoorLeaf {
+        u32 platform = 0;
+        f32 dir = 1.0f;
+    };
+    std::optional<DoorLeaf> door;
 };
 
 class WorldScene {

@@ -2,6 +2,7 @@
 
 #include "phx/core/Log.hpp"
 #include "route/NativeRoute.hpp"
+#include "route/ScreenDoors.hpp"
 #include "world/WorldCatenary.hpp"
 #include "world/WorldTurnouts.hpp"
 #include "world/WorldTerrain.hpp"
@@ -22,6 +23,7 @@ constexpr double kPiece = 25.0;          // track piece length (m), as native ro
 constexpr double kPlatformPiece = 10.0;  // platform piece (m)
 constexpr double kPlatformEdge = 1.7;    // track centre to platform edge (m)
 constexpr double kPlatformHeight = 1.15, kPlatformWidth = 4.0;
+constexpr double kPlatformLampEvery = 20.0, kPlatformLampFirst = 6.0; // lamp posts (m)
 constexpr double kSignalSide = -2.8;     // signals on the left of the way they face (m)
 constexpr double kShuntSide = -1.9;      // shunting signals (dwarfs) closer in
 constexpr double kKmPostSide = -2.5; // 거리표: left of growing chainage (m from the track centre)
@@ -132,7 +134,8 @@ void WorldScene::build(u32 p) {
         phx::log::info("world part {}: {} masts, {} keeping clear of other tracks; within 2.5 m of a track: {} → {}", s.parts[p].id.str(), c.masts, c.moved,
                        c.intrudingBefore, c.intrudingAfter);
     // platforms beside their edges
-    for (const rail::PlatformDef& pf : s.platforms) {
+    for (u32 pi = 0; pi < s.platforms.size(); ++pi) {
+        const rail::PlatformDef& pf = s.platforms[pi];
         if (pf.part != p) continue;
         const double len = s.topology.edge(pf.edge).length;
         const int side = pf.side < 0 ? -1 : 1;
@@ -140,6 +143,25 @@ void WorldScene::build(u32 p) {
         for (double a = std::max(0.0, pf.from); a < std::min(len, pf.to) - 1e-6; a += kPlatformPiece) {
             const auto [pos, rot] = frame(pf.edge, a, true);
             out.push_back({piece, pos + rot[0] * (side * kPlatformEdge), rot, std::nullopt});
+            if (!pf.screenDoors) continue;
+            // screen doors: the fixed frame, and the leaves the renderer slides with the doors' opening
+            out.push_back({psd::frameObject(lib_, side, kPlatformHeight), pos + rot[0] * (side * kPlatformEdge), rot, std::nullopt});
+            for (const double c : psd::kDoorways) {
+                const auto [lp, lr] = frame(pf.edge, std::min(len, a + c), true);
+                for (const int dir : {-1, 1}) {
+                    ScenePlacement leaf{psd::leafObject(lib_, side, kPlatformHeight, dir), lp + lr[0] * (side * kPlatformEdge), lr, std::nullopt};
+                    leaf.door = ScenePlacement::DoorLeaf{pi, f32(dir)};
+                    out.push_back(leaf);
+                }
+            }
+        }
+        // lamp posts down the platform's middle, every 20 m, their arms over the platform edge
+        const ObjectId lamp = lib_.addProcedural(std::format("world-platform-lamp-{}", side), [side] { return nativePlatformLamp(side); });
+        for (double a = std::max(0.0, pf.from) + kPlatformLampFirst; a < std::min(len, pf.to) - 5.0; a += kPlatformLampEvery) {
+            const auto [pos, rot] = frame(pf.edge, a, true);
+            ScenePlacement lp{lamp, pos + rot[0] * (side * (kPlatformEdge + 0.5 * kPlatformWidth)) + rot[1] * kPlatformHeight, rot, std::nullopt};
+            lp.lamp = glm::dvec3(-side * kPlatformLampArm, kPlatformLampHeight - 0.2, 0.0); // under the head
+            out.push_back(lp);
         }
     }
     // 거리표 along the line references of its edges: km posts and metre posts (every 200 m) on the

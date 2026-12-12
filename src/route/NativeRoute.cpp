@@ -1,8 +1,12 @@
+#include <cstdlib>
+#include <cstdio>
 #include "route/NativeRoute.hpp"
 
 #include "route/DesignRules.hpp"
+#include "route/ExternalAssets.hpp"
 #include "route/AssetLibrary.hpp"
 #include "route/MeshMaker.hpp"
+#include "route/ScreenDoors.hpp"
 #include "route/TrackBuilder.hpp"
 #include "route/WorldRoute.hpp"
 
@@ -25,6 +29,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <unordered_map>
 #include <tuple>
 
 namespace ots {
@@ -86,6 +91,29 @@ StaticMesh platformPiece(int side, double height, double width, bool canopy) {
     const f32 sd = f32(side), H = f32(height), W = f32(width), L = f32(kPlatformPiece);
     auto box = [&](f32 xa, f32 xb, f32 y0, f32 y1, f32 z0, f32 z1, u32 c) { m.box({std::min(sd * xa, sd * xb), y0, z0}, {std::max(sd * xa, sd * xb), y1, z1}, c); };
     box(0.0f, W, -0.9f, H, 0.0f, L, rgb(175, 172, 165));
+    // photographed surfaces over it when tools/FetchAssets.sh fetched them: paving on top, concrete
+    // on the wall facing the track (laid by metres, so pieces join seamlessly)
+    auto textured = [&](const assets::TextureSet* t, u32 tag, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec2 ua, glm::vec2 ub, glm::vec2 uc, glm::vec2 ud) {
+        if (!t) return;
+        SubMesh& p = m.part(tag);
+        p.material.texture = t->albedo, p.material.normalTexture = t->normal, p.material.ormTexture = t->orm, p.material.wrap = WrapMode::Repeat;
+        const glm::vec3 n = glm::normalize(glm::cross(b - a, d - a));
+        const u32 base = u32(p.vertices.size());
+        const f32 k = 1.0f / f32(t->tile);
+        p.vertices.push_back({a, n, ua * k}), p.vertices.push_back({b, n, ub * k}), p.vertices.push_back({c, n, uc * k}), p.vertices.push_back({d, n, ud * k});
+        p.indices.insert(p.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+    };
+    {
+        const f32 x1 = sd * W, y = H + 0.002f;
+        const glm::vec3 a{0.0f, y, 0.0f}, b{0.0f, y, L}, c{x1, y, L}, d{x1, y, 0.0f};
+        // (the front side is the one cross(b − a, d − a) points to: up on either side)
+        if (sd > 0) textured(assets::texture("Tiles038", 1.8, 0.6), rgb(253, 255, 255), a, b, c, d, {0, 0}, {0, L}, {W, L}, {W, 0});
+        else textured(assets::texture("Tiles038", 1.8, 0.6), rgb(253, 255, 255), a, d, c, b, {0, 0}, {W, 0}, {W, L}, {0, L});
+        const f32 xf = -sd * 0.002f;
+        const glm::vec3 fa{xf, -0.9f, 0.0f}, fb{xf, H, 0.0f}, fc{xf, H, L}, fd{xf, -0.9f, L};
+        if (sd < 0) textured(assets::texture("Concrete034", 2.0, 0.75), rgb(252, 255, 255), fa, fb, fc, fd, {0, 0}, {0, H + 0.9f}, {L, H + 0.9f}, {L, 0});
+        else textured(assets::texture("Concrete034", 2.0, 0.75), rgb(252, 255, 255), fa, fd, fc, fb, {0, 0}, {L, 0}, {L, H + 0.9f}, {0, H + 0.9f});
+    }
     box(0.0f, 0.06f, H, H + 0.005f, 0.0f, L, rgb(235, 235, 230));  // edge line
     box(0.6f, 0.9f, H, H + 0.006f, 0.0f, L, rgb(230, 200, 40));    // tactile strip
     if (canopy) {
@@ -299,6 +327,18 @@ StaticMesh nativeSignMesh(const std::string& kind, const std::string& text) {
     return m.take();
 }
 StaticMesh nativePlatformPiece(int side, double height, double width, bool canopy) { return platformPiece(side, height, width, canopy); }
+
+StaticMesh nativePlatformLamp(int side) {
+    MeshMaker m;
+    const f32 s = f32(side), h = f32(kPlatformLampHeight), arm = f32(kPlatformLampArm);
+    const u32 grey = rgb(92, 96, 100);
+    m.box({-0.06f, 0.0f, -0.06f}, {0.06f, h + 0.1f, 0.06f}, grey);                                        // pole
+    m.box({std::min(0.0f, -s * arm), h, -0.04f}, {std::max(0.0f, -s * arm), h + 0.08f, 0.04f}, grey);      // arm towards the track
+    const f32 hx = -s * arm;
+    m.box({hx - 0.22f, h - 0.08f, -0.35f}, {hx + 0.22f, h + 0.04f, 0.35f}, rgb(70, 72, 76));               // housing
+    m.box({hx - 0.18f, h - 0.11f, -0.30f}, {hx + 0.18f, h - 0.08f, 0.30f}, rgb(255, 244, 220), rgb(255, 236, 200)); // diffuser (lit)
+    return m.take();
+}
 StaticMesh nativeKmPostMesh(int number, bool major) { return kmPostMesh(number, major); }
 
 std::vector<KmPost> kmPostsBetween(double fromKm, double toKm) {
@@ -342,6 +382,49 @@ Expected<LoadedRoute> loadNativeRoute(const std::filesystem::path& file, ObjectL
     if (!parsed) return Unexpected(std::format("{}: {}", file.string(), parsed.error()));
     return buildNativeRoute(*parsed, file, lib, opt);
 }
+
+namespace {
+// The nearest block origin of rail 0 to a point (in plan), by a grid of the origins: a branch
+// line's thousands of blocks each looked for among rail 0's thousands.
+class BlockGrid {
+public:
+    explicit BlockGrid(const std::vector<RouteBlock>& blocks) {
+        for (std::size_t b = 0; b < blocks.size(); ++b) cells_[key(cellOf(blocks[b].origin))].push_back(u32(b));
+    }
+    [[nodiscard]] std::size_t find(const std::vector<RouteBlock>& blocks, const glm::dvec3& p) const {
+        if (blocks.empty()) return 0;
+        const auto [cx, cz] = cellOf(p);
+        std::size_t best = 0;
+        double bd = std::numeric_limits<double>::infinity();
+        // rings of cells outwards, until no nearer origin can lie in the next ring
+        for (i64 r = 0; r < 1'000'000; ++r) {
+            if (std::isfinite(bd) && double(r - 1) * kCell > bd) break;
+            bool any = false;
+            for (i64 x = cx - r; x <= cx + r; ++x)
+                for (i64 z = cz - r; z <= cz + r; ++z) {
+                    if (std::max(std::abs(x - cx), std::abs(z - cz)) != r) continue;
+                    const auto it = cells_.find(key({x, z}));
+                    if (it == cells_.end()) continue;
+                    any = true;
+                    for (const u32 b : it->second)
+                        if (const double d = glm::distance(blocks[b].origin, p); d < bd || (d == bd && b < best)) bd = d, best = b;
+                }
+            if (!any && !std::isfinite(bd) && r > 64) { // far from everything: the plain search
+                for (std::size_t b = 0; b < blocks.size(); ++b)
+                    if (const double d = glm::distance(blocks[b].origin, p); d < bd) bd = d, best = b;
+                break;
+            }
+        }
+        return best;
+    }
+
+private:
+    static constexpr double kCell = 200.0;
+    static std::pair<i64, i64> cellOf(const glm::dvec3& p) { return {i64(std::floor(p.x / kCell)), i64(std::floor(p.z / kCell))}; }
+    static u64 key(std::pair<i64, i64> c) { return (u64(u32(i32(c.first))) << 32) | u64(u32(i32(c.second))); }
+    std::unordered_map<u64, std::vector<u32>> cells_;
+};
+} // namespace
 
 Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::path& file, ObjectLibrary& lib, const RouteLoadOptions& opt) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -423,37 +506,58 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
     struct Align {
         std::vector<CurveChange> curveChanges;
         std::vector<GradeChange> gradeChanges;
+        // Lookups in O(log n): the changes a position sees are a prefix of the list (the scan
+        // stopped at the first change starting beyond it); prefix maxima of the starts find its end.
+        std::vector<double> curveReach, gradeReach; // prefix max of each change's start
+        double maxTransition = 0.0;
+        void index() {
+            curveReach.resize(curveChanges.size()), gradeReach.resize(gradeChanges.size());
+            double m = -std::numeric_limits<double>::infinity();
+            for (std::size_t i = 0; i < curveChanges.size(); ++i)
+                curveReach[i] = m = std::max(m, std::min(curveChanges[i].at, curveChanges[i].rampStart)), maxTransition = std::max(maxTransition, curveChanges[i].transition);
+            m = -std::numeric_limits<double>::infinity();
+            for (std::size_t i = 0; i < gradeChanges.size(); ++i) gradeReach[i] = m = std::max(m, gradeChanges[i].at - 0.5 * gradeChanges[i].length);
+        }
         [[nodiscard]] CurveState curveAt(double s) const {
-                CurveState prev, out;
-                for (const CurveChange& c : curveChanges) {
-                    if (std::min(c.at, c.rampStart) > s) break;
-                    const double fk = c.transition > 0.0 ? std::clamp((s - c.at) / c.transition, 0.0, 1.0) : 1.0;
-                    const double fc = c.ramp > 0.0 ? std::clamp((s - c.rampStart) / c.ramp, 0.0, 1.0) : (s >= c.at ? 1.0 : 0.0);
-                    // a change whose cant ramps out ahead of it (into the flatter side) is entered
-                    // before `at`: its curvature only starts at `at`; until then the previous one holds
-                    if (s >= c.at) out.k = prev.k + (c.k - prev.k) * fk;
-                    out.cant = prev.cant + (c.cant - prev.cant) * fc, out.slack = prev.slack + (c.slack - prev.slack) * fc;
-                    prev = {c.k, c.cant, c.slack};
-                }
-                return out;
+            // the changes [0, n) are seen: n is the first whose start lies beyond s
+            const std::size_t n = std::size_t(std::ranges::upper_bound(curveReach, s) - curveReach.begin());
+            CurveState out;
+            if (n == 0) return out;
+            auto before = [&](std::size_t i) { return i == 0 ? CurveState{} : CurveState{curveChanges[i - 1].k, curveChanges[i - 1].cant, curveChanges[i - 1].slack}; };
+            // cant and slack: the last seen change ramping from the one before it
+            {
+                const CurveChange& c = curveChanges[n - 1];
+                const CurveState prev = before(n - 1);
+                const double fc = c.ramp > 0.0 ? std::clamp((s - c.rampStart) / c.ramp, 0.0, 1.0) : (s >= c.at ? 1.0 : 0.0);
+                out.cant = prev.cant + (c.cant - prev.cant) * fc, out.slack = prev.slack + (c.slack - prev.slack) * fc;
+            }
+            // curvature: the last seen change already begun (at <= s; the list is sorted by at)
+            const std::size_t j = std::size_t(std::upper_bound(curveChanges.begin(), curveChanges.begin() + std::ptrdiff_t(n), s,
+                                                                [](double v, const CurveChange& c) { return v < c.at; }) - curveChanges.begin());
+            if (j > 0) {
+                const CurveChange& c = curveChanges[j - 1];
+                const double fk = c.transition > 0.0 ? std::clamp((s - c.at) / c.transition, 0.0, 1.0) : 1.0;
+                const double pk = before(j - 1).k;
+                out.k = pk + (c.k - pk) * fk;
+            }
+            return out;
         }
         [[nodiscard]] double gradeAt(double s) const {
-                double prev = 0.0, out = 0.0;
-                for (const GradeChange& g : gradeChanges) {
-                    const double a = g.at - 0.5 * g.length;
-                    if (a > s) break;
-                    out = g.length > 0.0 ? prev + (g.g - prev) * std::clamp((s - a) / g.length, 0.0, 1.0) : g.g;
-                    prev = g.g;
-                }
-                return out;
+            const std::size_t n = std::size_t(std::ranges::upper_bound(gradeReach, s) - gradeReach.begin());
+            if (n == 0) return 0.0;
+            const GradeChange& g = gradeChanges[n - 1];
+            const double prev = n >= 2 ? gradeChanges[n - 2].g : 0.0, a = g.at - 0.5 * g.length;
+            return g.length > 0.0 ? prev + (g.g - prev) * std::clamp((s - a) / g.length, 0.0, 1.0) : g.g;
         }
         // Mean curvature over [a, b]: exact (curvature is piecewise linear between the changes'
         // starts and transition ends; a change without a transition is a step). A block turns by
         // exactly the alignment's heading change, however its curves fall within it.
         [[nodiscard]] double meanCurvature(double a, double b) const {
             std::vector<double> xs{a, b};
-            for (const CurveChange& c : curveChanges)
-                for (const double x : {c.at, c.at + c.transition})
+            // only the changes near [a, b] can put a point inside it (sorted by at)
+            auto it = std::lower_bound(curveChanges.begin(), curveChanges.end(), a - maxTransition, [](const CurveChange& c, double v) { return c.at < v; });
+            for (; it != curveChanges.end() && it->at < b; ++it)
+                for (const double x : {it->at, it->at + it->transition})
                     if (x > a && x < b) xs.push_back(x);
             std::ranges::sort(xs);
             double sum = 0.0;
@@ -549,6 +653,7 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
         for (const GradeChange& g : gradeChanges)
             if (g.length > 0.0 && (al.inTransition(g.at - 0.5 * g.length) || al.inTransition(g.at + 0.5 * g.length) || al.inTransition(g.at)))
                 warn(std::format("{:.0f} m: vertical curve overlaps a transition curve", g.at));
+        al.index();
         return al;
     };
     const Align mainAlign = parseAlign(j, speedAt, "");
@@ -875,6 +980,7 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
             if (x.line > route.branches.size()) return Unexpected(std::format("{}: line '{}' must come before it", what, a.str("line")));
             return x;
         };
+        const BlockGrid nearestBlock(route.blocks);
         for (const JSON& l : j["lines"].items()) {
             RouteBranch br;
             br.name = l.str("name");
@@ -974,13 +1080,7 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
                 }
             }
             // track meshes, each block placed in the nearest block of rail 0 (streaming, culling)
-            auto hostBlock = [&](glm::dvec3 p) {
-                std::size_t best = 0;
-                double bd = kInf;
-                for (std::size_t b = 0; b < route.blocks.size(); ++b)
-                    if (const double d = glm::distance(route.blocks[b].origin, p); d < bd) bd = d, best = b;
-                return best;
-            };
+            auto hostBlock = [&](glm::dvec3 p) { return nearestBlock.find(route.blocks, p); };
             for (std::size_t i = 0; i < br.blocks.size(); ++i) {
                 const RouteBlock& b = br.blocks[i];
                 const double a = double(i) * br.blockLength;
@@ -1202,6 +1302,8 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
         const bool high = s.str("platformType", "high") != "low";
         const double height = s.num("platformHeight", rules::platformHeight(high, bed));
         const double end = st.trackPos + 10.0, start = end - platform;
+        st.screenDoors = side != "none" && s.flag("screenDoors", false);
+        st.platformFrom = start, st.platformTo = end;
         std::vector<int> sides;
         if (side != "none" && st.doors <= 0) sides.push_back(-1);
         if (side != "none" && st.doors >= 0) sides.push_back(1);
@@ -1216,6 +1318,10 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
                 double edge = rules::platformEdge(bed, emuLine);
                 if (std::abs(c.k) > 1e-9) edge += curveSpacingWidening(1.0 / c.k, c.cant, c.slack, (sd > 0) == (c.k > 0.0));
                 place(piece, at, {sd * edge, 0.0, 0.0});
+                if (st.screenDoors) { // the leaves open with the train's doors on that side while the train is alongside
+                    place(psd::frameObject(lib, sd, height), at, {sd * edge, 0.0, 0.0});
+                    place(psd::pieceLeavesObject(lib, sd, height, sd > 0 ? "if[distance == 0, rightdoors, 0]" : "if[distance == 0, leftdoors, 0]"), at, {sd * edge, 0.0, 0.0});
+                }
                 if (!warnedCurve && std::abs(c.k) > 1.0 / rules::kPlatformMinRadius + 1e-9)
                     warn(std::format("station {}: platform on a curve sharper than R {:.0f} m", st.name, rules::kPlatformMinRadius)), warnedCurve = true;
                 if (!warnedGrade && std::abs(gradeAt(at)) * 1000.0 > rules::kStationGradient + 1e-6)
@@ -1274,6 +1380,11 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
             double edge = rules::platformEdge(bed, emuLine);
             if (std::abs(c.k) > 1e-9) edge += curveSpacingWidening(1.0 / c.k, c.cant, c.slack, (sd > 0) == (c.k > 0.0));
             place(piece, x, {on->offsetAt(x) + sd * edge, 0.0, 0.0});
+            if (p.flag("screenDoors", false)) { // (no stop here: the doors stay shut)
+                place(psd::frameObject(lib, sd, height), x, {on->offsetAt(x) + sd * edge, 0.0, 0.0});
+                for (const double c : psd::kDoorways)
+                    for (const int dir : {-1, 1}) place(psd::leafObject(lib, sd, height, dir), x, {on->offsetAt(x) + sd * edge, 0.0, c});
+            }
         }
     }
 
@@ -1573,7 +1684,16 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
         route.placements.insert(route.placements.end(), placed[std::size_t(i)].begin(), placed[std::size_t(i)].end());
     }
     out.stats.placements = route.placements.size();
-    for (const std::string& w : warnings) phx::log::warn("{}: design rule: {}", file.filename().string(), w);
+    { // design rules: a few per line, then a count (a surveyed alignment can break them every few metres)
+        constexpr int kPerLine = 5;
+        std::map<std::string, int> perLine;
+        for (const std::string& w : warnings) {
+            const std::string line = w.starts_with("line ") ? w.substr(0, w.find(": ")) : std::string("rail 0");
+            if (++perLine[line] <= kPerLine) phx::log::warn("{}: design rule: {}", file.filename().string(), w);
+        }
+        for (const auto& [line, n] : perLine)
+            if (n > kPerLine) phx::log::warn("{}: design rule: {}: {} more not shown", file.filename().string(), line, n - kPerLine);
+    }
     if (!warnings.empty()) phx::log::warn("{}: {} design rule warnings (KR C-14020, docs/route-format.md)", file.filename().string(), warnings.size());
     out.stats.parseSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return out;

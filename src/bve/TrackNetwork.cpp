@@ -29,6 +29,18 @@ double leadInverse(double y, double R, double a) {
 
 } // namespace
 
+u64 TrackPath::contentHash() const {
+    if (hash_) return hash_;
+    u64 h = 1469598103934665603ull;
+    auto mix = [&](const void* p, std::size_t n) {
+        for (std::size_t i = 0; i < n; ++i) h = (h ^ static_cast<const unsigned char*>(p)[i]) * 1099511628211ull;
+    };
+    const double v[] = {s0, length, from, to, radius, angle, speed, bladeStart, bladeEnd, connecting ? 1.0 : 0.0};
+    mix(v, sizeof v);
+    if (!profile.empty()) mix(profile.data(), profile.size() * sizeof(glm::dvec2));
+    return hash_ = h ? h : 1;
+}
+
 double TrackPath::offsetAt(double s) const {
     if (!profile.empty()) { // a parallel track: piecewise linear through the surveyed offsets
         if (s <= profile.front().x) return profile.front().y;
@@ -187,6 +199,12 @@ void TrackNetwork::build(const std::vector<Piece>& pieces, const std::vector<dou
             const double reach = sw.dir > 0 ? f.hi - toe : toe - f.lo;
             if (reach > 0.0 && reach < 2000.0) sw.clearance = std::max(sw.clearance, reach + 5.0);
         }
+    }
+    sideFoulings.assign(edges.size(), {});
+    for (u32 k = 0; k < foulings.size(); ++k) {
+        const TrackFouling& f = foulings[k];
+        if (edges[f.a].main() == edges[f.b].main()) continue;
+        sideFoulings[edges[f.a].main() ? f.b : f.a].push_back(k);
     }
 }
 

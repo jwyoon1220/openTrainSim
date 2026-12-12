@@ -1,11 +1,11 @@
 // ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
 {
   "platforms": [
-    { "id": "p1", "edge": "e32", "from": 369.7, "to": 593.25, "side": "left" },
+    { "id": "p1", "edge": "e32", "from": 369.7, "to": 593.25, "side": "left", "screenDoors": true },
     { "id": "p2", "edge": "e39", "from": 438.01, "to": 692, "side": "left" },
-    { "id": "p3", "edge": "e32", "from": 346.06, "to": 600.09, "side": "right" },
+    { "id": "p3", "edge": "e32", "from": 346.06, "to": 600.09, "side": "right", "screenDoors": true },
     { "id": "p4", "edge": "e5", "from": 313.42, "to": 566.65, "side": "left" },
-    { "id": "p5", "edge": "e11", "from": 240.67, "to": 493.91, "side": "right" },
-    { "id": "p6", "edge": "e11", "from": 247.72, "to": 470.23, "side": "left" }
+    { "id": "p5", "edge": "e11", "from": 240.67, "to": 493.91, "side": "right", "screenDoors": true },
+    { "id": "p6", "edge": "e11", "from": 247.72, "to": 470.23, "side": "left", "screenDoors": true }
   ]
 }

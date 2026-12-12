@@ -2,6 +2,7 @@
 
 #include "bve/Route.hpp"
 #include "route/BallastTexture.hpp"
+#include "route/ExternalAssets.hpp"
 #include "route/MeshMaker.hpp"
 
 #include <algorithm>
@@ -21,7 +22,7 @@ double Catenary::zig(double s) const {
 std::string BlockSpec::key(bool withCatenary) const {
     bool local = fittings.empty();
     for (const Strand& s : strands) local = local && !s.path && s.s0 <= start && s.s1 >= start + length;
-    std::string k = std::format("trk{:.3f}_{:.7f}_{:.5f}_{:.4f}_{:.4f}_{:.4f}_{:.4f}_{:.7f}_{:.7f}_{:.4f}_{:d}", length, this->k, pitch, cant0,
+    std::string k = std::format("trk{}v{:.3f}_{:.7f}_{:.5f}_{:.4f}_{:.4f}_{:.4f}_{:.4f}_{:.7f}_{:.7f}_{:.4f}_{:d}", kBlockMeshVersion, length, this->k, pitch, cant0,
                                 cant1, slack0, slack1, k0, k1, gauge, ground);
     for (const Strand& s : strands) k += std::format("_{:.3f}", s.offset);
     for (const RailGap& g : gaps) k += std::format("|gap{:.3f},{},{:.3f},{:.3f}", g.offset, g.side, g.s0, g.s1);
@@ -30,7 +31,9 @@ std::string BlockSpec::key(bool withCatenary) const {
                          std::fmod(start, 2.0 * catenary.span)); // the zigzag repeats every two spans
     if (!local) { // turnouts, track ends: this block only
         k += std::format("@{:.3f}", start);
-        for (const Strand& s : strands) k += std::format("|{:.3f},{:.3f},{}", s.s0, s.s1, static_cast<const void*>(s.path.get()));
+        for (const Strand& s : strands) k += std::format("|{:.3f},{:.3f},{:x}", s.s0, s.s1, s.path ? s.path->contentHash() : 0);
+        for (const Fitting& f : fittings)
+            k += std::format("|fit{},{:.3f},{:.3f},{:.3f},{:.0f},{:.0f},{:x},{:d}", int(f.kind), f.s, f.main, f.x, f.side, f.dir, f.path ? f.path->contentHash() : 0, f.movable);
     }
     return k;
 }
@@ -79,7 +82,8 @@ constexpr f32 kBedTop = kSleeperTop - 0.05f;   // ballast surface in the cribs: 
 constexpr f32 kRailCentre = 0.0325f;            // gauge face → rail centre line
 constexpr double kRailSpan = 1.5;               // rail centre distance used for cant (m)
 constexpr double kSleeperPitch = 0.6, kSleeperFirst = 0.3;
-constexpr double kClusterGap = 3.2;             // tracks closer than this share long sleepers (turnouts)
+constexpr double kClusterGap = 3.2;
+constexpr double kBallastPhotoTile = 2.5;      // metres one repeat of the photographed stone covers (4–6 cm stones)             // tracks closer than this share long sleepers (turnouts)
 
 struct Frame {
     glm::dvec3 c, side, fwd;
@@ -98,7 +102,7 @@ public:
         const int n = std::max(1, int(std::ceil(b.length / step)));
         for (int i = 0; i <= n; ++i) samples_.push_back(b.length * i / n);
         const bool withGround = b.ground;
-        shoulder_ = withGround ? 1.75 : 1.55, toe_ = withGround ? 3.0 : 1.98, toeY_ = withGround ? -0.80 : -0.55;
+        shoulder_ = withGround ? 1.75 : 1.55, toe_ = withGround ? 3.3 : 2.4, toeY_ = withGround ? -0.80 : -0.55;
     }
 
     StaticMesh build() {
@@ -118,7 +122,7 @@ private:
     Detail detail_;
     MeshMaker m_;
     std::vector<double> samples_;
-    double shoulder_ = 1.75, toe_ = 3.0, toeY_ = -0.8;
+    double shoulder_ = 1.75, toe_ = 3.3, toeY_ = -0.8;
 
     [[nodiscard]] double t(double d) const { return std::clamp(d / b_.length, 0.0, 1.0); }
     [[nodiscard]] double kAt(double d) const { return b_.k0 + (b_.k1 - b_.k0) * t(d); }
@@ -181,36 +185,111 @@ private:
         for (; i + 1 != a.end(); ++i, ++j) m_.quad(part, f0.at(i->x, i->y), f1.at(j->x, j->y), f1.at((j + 1)->x, (j + 1)->y), f0.at((i + 1)->x, (i + 1)->y));
     }
 
-    // A quad of the ballast bed, its texture laid by lateral and along-track metres.
-    void sweepBallast(SubMesh& part, const Frame& f0, const Frame& f1, double d0, double d1, std::initializer_list<glm::dvec2> a, std::initializer_list<glm::dvec2> c) {
-        auto i = a.begin(), j = c.begin();
-        const f32 v0 = f32((b_.start + d0) / kBallastTile), v1 = f32((b_.start + d1) / kBallastTile);
-        for (; i + 1 != a.end(); ++i, ++j) {
-            const glm::vec3 p0 = f0.at(i->x, i->y), p1 = f1.at(j->x, j->y), p2 = f1.at((j + 1)->x, (j + 1)->y), p3 = f0.at((i + 1)->x, (i + 1)->y);
+    // Quads of the ballast bed between two cross-sections (same point count), its texture laid by
+    // lateral and along-track metres (`tile` m a repeat).
+    void sweepBallast(SubMesh& part, const Frame& f0, const Frame& f1, double d0, double d1, const std::vector<glm::dvec2>& a, const std::vector<glm::dvec2>& c,
+                      double tile) {
+        const f32 v0 = f32((b_.start + d0) / tile), v1 = f32((b_.start + d1) / tile);
+        // u across: the distance along the profile from its first point (slopes keep their scale)
+        auto across = [&](const std::vector<glm::dvec2>& prof) {
+            std::vector<f32> u(prof.size(), 0.0f);
+            double s = 0.0;
+            for (std::size_t k = 1; k < prof.size(); ++k) s += glm::length(prof[k] - prof[k - 1]), u[k] = f32(s / tile);
+            return u;
+        };
+        const std::vector<f32> ua = across(a), uc = across(c);
+        for (std::size_t i = 0; i + 1 < a.size(); ++i) {
+            const glm::vec3 p0 = f0.at(a[i].x, a[i].y), p1 = f1.at(c[i].x, c[i].y), p2 = f1.at(c[i + 1].x, c[i + 1].y), p3 = f0.at(a[i + 1].x, a[i + 1].y);
             const glm::vec3 cr = glm::cross(p1 - p0, p3 - p0);
             if (!(glm::length(cr) > 1e-12f)) continue;
             const glm::vec3 n = glm::normalize(cr);
-            // u across: the distance along the profile from its first point (slopes keep their scale)
-            auto u = [](std::initializer_list<glm::dvec2> prof, const glm::dvec2* upto) {
-                double s = 0.0;
-                for (auto k = prof.begin(); k != upto; ++k) s += glm::length(*(k + 1) - *k);
-                return f32(s / kBallastTile);
-            };
             const u32 base = u32(part.vertices.size());
-            part.vertices.push_back({p0, n, {u(a, i), v0}});
-            part.vertices.push_back({p1, n, {u(c, j), v1}});
-            part.vertices.push_back({p2, n, {u(c, j + 1), v1}});
-            part.vertices.push_back({p3, n, {u(a, i + 1), v0}});
+            part.vertices.push_back({p0, n, {ua[i], v0}});
+            part.vertices.push_back({p1, n, {uc[i], v1}});
+            part.vertices.push_back({p2, n, {uc[i + 1], v1}});
+            part.vertices.push_back({p3, n, {ua[i + 1], v0}});
             part.indices.insert(part.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
         }
     }
 
+    // The bed's surface height `out` m beyond the edge of its crest: the crest's edge rounds off,
+    // the slope steepens to about the stones' angle of repose (≈ 35°) and spreads out again at
+    // the toe into the ground (a smoothstep: level at both ends), as tamped ballast lies — no
+    // sharp break at the shoulder or the foot.
+    [[nodiscard]] double bedY(double out, double crest = kBedTop) const {
+        const double t = std::clamp(out / (toe_ - shoulder_), 0.0, 1.0), s = t * t * (3.0 - 2.0 * t);
+        return crest + (toeY_ - crest) * s;
+    }
+    // The crest's height at x: a canted track rolls its sleepers about its own centre line, and the
+    // tamped bed under them rolls with it (else the low side's sleepers and rail foot sink into the
+    // stones). Where several tracks stand together each one's bed follows its own roll (rolling
+    // the group about its middle buried the high side's track), blended between them; a turnout's
+    // connecting track does not roll, so the bed under it stays level.
+    [[nodiscard]] double crestY(double x, double d) const {
+        // under a track (to its sleepers' ends) its own roll; between two tracks a smooth blend from
+        // one's sleeper end to the other's (no ridge where the nearer track changes)
+        constexpr double kReach = 1.3; // half a sleeper
+        struct At {
+            double o;
+            const Strand* s;
+        };
+        std::vector<At> at;
+        for (const Strand& st : b_.strands)
+            if (active(st, d)) at.push_back({offset(st, d), &st});
+        if (at.empty()) return kBedTop;
+        std::ranges::sort(at, {}, &At::o);
+        auto h = [&](const At& a, double px) { return kBedTop + lift(*a.s, px, a.o, d); };
+        if (x <= at.front().o + kReach) return h(at.front(), x);
+        if (x >= at.back().o - kReach) return h(at.back(), x);
+        for (std::size_t i = 0; i + 1 < at.size(); ++i) {
+            const At &l = at[i], &r = at[i + 1];
+            if (x > r.o + kReach) continue;
+            if (x <= l.o + kReach) return h(l, x);
+            if (x >= r.o - kReach) return h(r, x);
+            const double x0 = l.o + kReach, x1 = r.o - kReach;
+            const double t = std::clamp((x - x0) / std::max(x1 - x0, 1e-6), 0.0, 1.0), sm = t * t * (3.0 - 2.0 * t);
+            return h(l, x0) + (h(r, x1) - h(l, x0)) * sm;
+        }
+        return h(at.back(), x);
+    }
+    // Crest points across a group's bed: as many at both ends of a sweep (`n`), about 0.5 m apart.
+    [[nodiscard]] static int crestPoints(double lo0, double hi0, double lo1, double hi1, double shoulder) {
+        return 2 + int(std::ceil((std::max(hi0 - lo0, hi1 - lo1) + 2.0 * shoulder) / 0.5));
+    }
+    static constexpr int kSlopeSteps = 6;
+    // The cross-section of one group's bed from its lateral extent: left toe → crest → right toe.
+    [[nodiscard]] std::vector<glm::dvec2> bedProfile(double lo, double hi, double d, int crest) const {
+        std::vector<glm::dvec2> p;
+        const double xl = lo - shoulder_, xr = hi + shoulder_;
+        const double yl = crestY(xl, d), yr = crestY(xr, d);
+        for (int i = kSlopeSteps; i >= 1; --i) {
+            const double out = (toe_ - shoulder_) * i / kSlopeSteps;
+            p.push_back({xl - out, bedY(out, yl)});
+        }
+        for (int i = 0; i < crest; ++i) { // the crest, under every track's own roll
+            const double x = xl + (xr - xl) * i / (crest - 1);
+            p.push_back({x, crestY(x, d)});
+        }
+        for (int i = 1; i <= kSlopeSteps; ++i) {
+            const double out = (toe_ - shoulder_) * i / kSlopeSteps;
+            p.push_back({hi + shoulder_ + out, bedY(out, yr)});
+        }
+        return p;
+    }
+
     void bed() {
         // crushed granite (route/BallastTexture): textured, normal-mapped, rough
+        // (the photographed stone of tools/FetchAssets.sh when it is there, else the generated one)
         SubMesh& bedPart = m_.part(rgb(255, 255, 255, 254)); // (its own part: no other part is this colour)
+        const assets::TextureSet* photo = assets::texture("Rocks006", kBallastPhotoTile, 0.8);
+        const double tile = photo ? photo->tile : kBallastTile;
         if (bedPart.material.texture.empty()) {
-            const BallastTextures& t = BallastTextures::ensure();
-            bedPart.material.texture = t.albedo, bedPart.material.normalTexture = t.normal, bedPart.material.ormTexture = t.orm;
+            if (photo) {
+                bedPart.material.texture = photo->albedo, bedPart.material.normalTexture = photo->normal, bedPart.material.ormTexture = photo->orm;
+            } else {
+                const BallastTextures& t = BallastTextures::ensure();
+                bedPart.material.texture = t.albedo, bedPart.material.normalTexture = t.normal, bedPart.material.ormTexture = t.orm;
+            }
             bedPart.material.wrap = WrapMode::Repeat, bedPart.material.roughness = 0.9f;
         }
         SubMesh& ground = m_.part(rgb(96, 120, 70));
@@ -222,11 +301,11 @@ private:
                 c1 = {{c1.front().first, c1.back().second}};
             }
             const Frame f0 = frame(samples_[i]), f1 = frame(samples_[i + 1]);
-            const double sb = kBedTop, ty = toeY_;
+            const double ty = toeY_;
             for (std::size_t k = 0; k < c0.size(); ++k) {
-                const double lo0 = c0[k].first, hi0 = c0[k].second, lo1 = c1[k].first, hi1 = c1[k].second;
-                sweepBallast(bedPart, f0, f1, samples_[i], samples_[i + 1], {{lo0 - toe_, ty}, {lo0 - shoulder_, sb}, {hi0 + shoulder_, sb}, {hi0 + toe_, ty}},
-                             {{lo1 - toe_, ty}, {lo1 - shoulder_, sb}, {hi1 + shoulder_, sb}, {hi1 + toe_, ty}});
+                const int n = crestPoints(c0[k].first, c0[k].second, c1[k].first, c1[k].second, shoulder_);
+                sweepBallast(bedPart, f0, f1, samples_[i], samples_[i + 1], bedProfile(c0[k].first, c0[k].second, samples_[i], n),
+                             bedProfile(c1[k].first, c1[k].second, samples_[i + 1], n), tile);
             }
             if (!b_.ground) continue;
             // ground to the horizon (and between the groups); blocks overlap by 1 m to hide seams
@@ -261,8 +340,8 @@ private:
         const bool detailed = detail_ == Detail::Full;
         const std::vector<glm::vec2> ring = railRing(detailed);
         SubMesh& head = m_.part(rgb(196, 198, 202));
-        SubMesh& sideP = m_.part(rgb(122, 104, 92));
-        SubMesh& rust = m_.part(rgb(88, 62, 46));
+        SubMesh& sideP = m_.part(rgb(138, 92, 62)); // the head's sides: rust, a little worn
+        SubMesh& rust = m_.part(rgb(104, 60, 38));  // web and foot: rust
         const double half = 0.5 * b_.gauge + kRailCentre;
         for (const int lr : {-1, 1}) {
             // gauge widening: the inner rail of a curve moves inwards
@@ -303,11 +382,42 @@ private:
         m_.box8(part, {{P(x0, y0, z0), P(x1, y0, z0), P(x1, y1, z0), P(x0, y1, z0), P(x0, y0, z1), P(x1, y0, z1), P(x1, y1, z1), P(x0, y1, z1)}});
     }
 
+    // A Pandrol e-clip seen from the side of the track: a loop of 20 mm spring steel rising out of
+    // its shoulder (`xs`), arching over and pressing down on the rail foot's toe (`xt`), with a
+    // tail along the track. `sg`: the side of the rail it stands on (−1 left, +1 right).
+    void eClip(SubMesh& part, const Frame& f, double xs, double xt, double sg, auto&& liftFn) {
+        constexpr int kArc = 8, kRound = 5;
+        constexpr double r = 0.010;
+        const double y0 = kSleeperTop + 0.03, top = kRailBase + 0.075;
+        // the centre line: up from the shoulder, over the top, down onto the toe (the loop's arch),
+        // then back under along the track: two legs at z = ±0.022 joined by the arch
+        std::vector<glm::dvec3> line;
+        for (int i = 0; i <= kArc; ++i) {
+            const double a = 3.14159265 * i / kArc; // 0 at the shoulder … π at the toe
+            const double x = xs + (xt - xs) * 0.5 * (1.0 - std::cos(a));
+            const double y = y0 + (top - y0) * std::sin(a) + (kRailBase + 0.012 - y0) * (0.5 * (1.0 - std::cos(a))) * (1.0 - std::sin(a));
+            line.push_back({x, y, -0.022 + 0.044 * double(i) / kArc});
+        }
+        line.push_back({xs, y0 - 0.005, 0.03}); // the tail, back into the shoulder
+        for (std::size_t i = 0; i + 1 < line.size(); ++i) {
+            const glm::dvec3 a = line[i], b = line[i + 1];
+            const glm::dvec3 t = glm::normalize(b - a);
+            glm::dvec3 u = glm::normalize(glm::cross(t, glm::dvec3(0.0, 0.0, 1.0) * sg + glm::dvec3(1e-4)));
+            const glm::dvec3 v = glm::cross(t, u);
+            auto at = [&](const glm::dvec3& c, int k) {
+                const double ang = 6.2831853 * k / kRound;
+                const glm::dvec3 q = c + (u * std::cos(ang) + v * std::sin(ang)) * r;
+                return f.at(q.x, q.y + liftFn(q.x), q.z);
+            };
+            for (int k = 0; k < kRound; ++k) m_.quad(part, at(a, k), at(b, k), at(b, k + 1), at(a, k + 1));
+        }
+    }
+
     void sleepers() {
         SubMesh& concrete = m_.part(rgb(176, 173, 165));
         SubMesh& pad = m_.part(rgb(30, 30, 32));
         SubMesh& shoulderP = m_.part(rgb(120, 118, 112));
-        SubMesh& clip = m_.part(rgb(46, 46, 48));
+        SubMesh& clip = m_.part(rgb(112, 58, 36)); // spring steel, rusted (Pandrol e-clips, as on KS concrete sleepers)
         const double half = 0.5 * b_.gauge + kRailCentre;
         const double first = std::ceil((b_.start - kSleeperFirst) / kSleeperPitch) * kSleeperPitch + kSleeperFirst;
         for (double s = first; s < b_.start + b_.length; s += kSleeperPitch) {
@@ -356,9 +466,9 @@ private:
                         const double rx = o + lr * half;
                         obox(pad, f, rx - 0.09, rx + 0.09, kSleeperTop, kRailBase, -0.09, 0.09, L);
                         for (const double sg : {-1.0, 1.0}) {
-                            const double x = rx + sg * 0.095, xi = rx + sg * 0.072;
-                            obox(shoulderP, f, x - 0.018, x + 0.018, kSleeperTop, kSleeperTop + 0.05, -0.035, 0.035, L);
-                            obox(clip, f, std::min(xi, x) - 0.008, std::max(xi, x) + 0.008, kRailBase + 0.004, kRailBase + 0.026, -0.012, 0.012, L);
+                            const double x = rx + sg * 0.12;
+                            obox(shoulderP, f, x - 0.022, x + 0.022, kSleeperTop, kSleeperTop + 0.045, -0.04, 0.04, L);
+                            eClip(clip, f, x, rx + sg * 0.062, sg, L);
                         }
                     }
                 }
@@ -476,9 +586,8 @@ private:
                 x = rng.uni() < 0.5 ? lo - o : hi + o;
             }
             const f32 r = rng.range(0.018f, 0.04f);
-            double y = kBedTop;
-            if (x < lo - shoulder_) y += (toeY_ - kBedTop) * (lo - shoulder_ - x) / (toe_ - shoulder_);
-            if (x > hi + shoulder_) y += (toeY_ - kBedTop) * (x - hi - shoulder_) / (toe_ - shoulder_);
+            const double edge = std::clamp(x, lo - shoulder_, hi + shoulder_); // (the crest's edge a slope stone is below)
+            double y = bedY(std::max({0.0, lo - shoulder_ - x, x - hi - shoulder_}), crestY(edge, d));
             y += r * rng.range(-0.1f, 0.45f);
             // not inside a sleeper
             if (x > lo - 1.3 && x < hi + 1.3) {
@@ -627,6 +736,54 @@ std::vector<double> mastPositions(const std::vector<double>& offsets, const std:
     return out;
 }
 
+namespace {
+
+// Lattice steelwork (트러스 빔하우스 / 철주) as Korean yards and stations build it: angle-section
+// chords, zigzag lacing on every face, galvanised. A member is a thin square bar.
+void member(MeshMaker& m, SubMesh& p, glm::vec3 a, glm::vec3 b, f32 r) { m.rod(p, a, b, r, 4); }
+
+// A square lattice column `w` wide centred on (x, z 0) from y0 to y1: four corner chords, a
+// zigzag on each face, battens every few panels.
+void latticeColumn(MeshMaker& m, SubMesh& p, f32 x, f32 y0, f32 y1, f32 w) {
+    const f32 h = 0.5f * w;
+    const glm::vec2 corner[4] = {{-h, -h}, {h, -h}, {h, h}, {-h, h}};
+    for (const glm::vec2& c : corner) member(m, p, {x + c.x, y0, c.y}, {x + c.x, y1, c.y}, 0.035f);
+    const int panels = std::max(2, int(std::round((y1 - y0) / (w * 1.1f))));
+    const f32 ph = (y1 - y0) / f32(panels);
+    for (int f = 0; f < 4; ++f) {
+        const glm::vec2 a = corner[f], b = corner[(f + 1) % 4];
+        for (int k = 0; k < panels; ++k) {
+            const f32 ya = y0 + ph * f32(k), yb = ya + ph;
+            const bool flip = (k + f) % 2 == 1;
+            const glm::vec2 from = flip ? b : a, to = flip ? a : b;
+            member(m, p, {x + from.x, ya, from.y}, {x + to.x, yb, to.y}, 0.018f);
+            if (k % 3 == 0) member(m, p, {x + a.x, ya, a.y}, {x + b.x, ya, b.y}, 0.018f);
+        }
+        member(m, p, {x + a.x, y1, a.y}, {x + b.x, y1, b.y}, 0.022f);
+    }
+}
+
+// A box-truss beam from xl to xr between y0 and y1, `d` deep: four chords, a Warren pattern on
+// the faces, verticals and cross bracing on top and below every other panel.
+void latticeBeam(MeshMaker& m, SubMesh& p, f32 xl, f32 xr, f32 y0, f32 y1, f32 d) {
+    const f32 h = 0.5f * d;
+    for (const f32 y : {y0, y1})
+        for (const f32 z : {-h, h}) member(m, p, {xl, y, z}, {xr, y, z}, 0.035f);
+    const int panels = std::max(2, int(std::round((xr - xl) / ((y1 - y0) * 1.2f))));
+    const f32 pw = (xr - xl) / f32(panels);
+    for (int k = 0; k <= panels; ++k) {
+        const f32 x = xl + pw * f32(k);
+        for (const f32 z : {-h, h}) member(m, p, {x, y0, z}, {x, y1, z}, 0.016f); // verticals
+        if (k == panels) break;
+        const f32 xn = x + pw;
+        for (const f32 z : {-h, h}) member(m, p, k % 2 ? glm::vec3{x, y0, z} : glm::vec3{x, y1, z}, k % 2 ? glm::vec3{xn, y1, z} : glm::vec3{xn, y0, z}, 0.018f);
+        if (k % 2 == 0)
+            for (const f32 y : {y0, y1}) member(m, p, {x, y, -h}, {xn, y, h}, 0.014f); // plan bracing
+    }
+}
+
+} // namespace
+
 StaticMesh buildMast(const std::vector<double>& offsets, const Catenary& c, double s, const std::vector<double>& obstacles) {
     MeshMaker m;
     if (offsets.empty()) return m.take();
@@ -660,12 +817,23 @@ StaticMesh buildMast(const std::vector<double>& offsets, const Catenary& c, doub
     auto clearOut = [&](f32 x, f32 dir) { return lay.clearOut(x, dir); };
     for (const std::vector<double>& g : groups) {
         const f32 xl = clearOut(f32(g.front()) - 3.0f, -1.0f), xr = clearOut(f32(g.back()) + 3.0f, 1.0f);
-        if (g.size() >= 3) { // portal: two masts and a beam, a drop tube over every track
-            mast(xl), mast(xr);
-            m.box({xl, top - 0.55f, -0.15f}, {xr, top - 0.25f, 0.15f}, galv);
+        if (g.size() >= 3) { // portal (빔하우스): two lattice columns and a box-truss beam, a drop over every track
+            SubMesh& steel = m.part(galv);
+            const f32 beamTop = top + 0.9f, beamBot = beamTop - 0.85f, colW = 0.5f;
+            for (const f32 x : {xl, xr}) {
+                m.box({x - 0.55f, -1.0f, -0.55f}, {x + 0.55f, -0.35f, 0.55f}, concrete); // foundation
+                m.box({x - 0.32f, -0.35f, -0.32f}, {x + 0.32f, -0.3f, 0.32f}, galv);      // base plate
+                latticeColumn(m, steel, x, -0.3f, beamTop, colW);
+                // knee braces from the column into the beam
+                const f32 in = x < 0.5f * (xl + xr) ? 1.0f : -1.0f;
+                for (const f32 z : {-0.25f, 0.25f}) member(m, steel, {x + in * 0.25f, beamBot - 1.3f, z}, {x + in * 1.5f, beamBot, z}, 0.025f);
+            }
+            latticeBeam(m, steel, xl, xr, beamBot, beamTop, 0.6f);
             for (const double o : g) {
                 const f32 x = f32(o);
-                m.rod(m.part(pipe), {x, top - 0.55f, 0.0f}, {x, H + sys + 0.5f, 0.0f}, 0.05f, 8);
+                // the drop (가동브래킷 지지): an angle hanger from the beam, the cantilever's insulators on it
+                member(m, steel, {x - 0.4f, beamBot, -0.05f}, {x - 0.4f, H - 0.6f, -0.05f}, 0.04f);
+                member(m, steel, {x - 0.4f, beamBot, 0.05f}, {x - 0.4f, H - 0.6f, 0.05f}, 0.04f);
                 cantilever(x - 0.4f, x, H + sys + 0.5f);
             }
         } else {

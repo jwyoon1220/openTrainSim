@@ -93,6 +93,7 @@ struct PartBuild {
         u32 edge = 0;
         double from = 0.0, to = 0.0;
         i8 side = 0;
+        bool screenDoors = false;
     };
     std::vector<Platform> platforms;
     struct Sign {
@@ -167,6 +168,7 @@ private:
     void readObjects(PartBuild& p);
     void connect(RailSnapshot& s, std::vector<u32>& parent);
     void routes(RailSnapshot& s);
+    void checkWays(const RailSnapshot& s);
     void references(RailSnapshot& s);
     void overlaps(const RailSnapshot& s);
     void applyScenarios();
@@ -643,6 +645,7 @@ void Compiler::readObjects(PartBuild& p) {
             x.edge = *e, x.from = s.num("from", 0.0), x.to = s.num("to", p.edges[*e].length);
             const std::string side = s.str("side", "both");
             x.side = side == "left" ? -1 : side == "right" ? 1 : 0;
+            x.screenDoors = s.flag("screenDoors", false);
             if (side != "left" && side != "right" && side != "both") error(std::format("{}: {}: side '{}' (left, right or both)", where, x.name, side));
             if (x.from >= x.to) error(std::format("{}: {}: from {:.3f} is not before to {:.3f}", where, x.name, x.from, x.to));
             if (offsetOk(x.edge, x.from, x.name) && offsetOk(x.edge, x.to, x.name)) p.platforms.push_back(std::move(x));
@@ -888,6 +891,41 @@ void Compiler::connect(RailSnapshot& s, std::vector<u32>& parent) {
     }
     for (const NamedPort& p : s.ports)
         if (!p.joined.valid()) warn(std::format("{}: open boundary port (a buffer stop until connected)", p.id.str()));
+}
+
+// The joined railway against its one-way edges (warnings): a transition no train can make either
+// way (it would run a one-way edge against its direction, e.g. two tracks that only touch at a
+// node paired up the wrong way), and a one-way edge whose every way on is closed to it that way
+// (the line stops dead where it should go on).
+void Compiler::checkWays(const RailSnapshot& s) {
+    const Topology& t = s.topology;
+    auto allowed = [&](EdgeHandle e, Direction d) {
+        const AllowedDirection a = s.attributes[e.index()].allowed;
+        return a == AllowedDirection::Both || (a == AllowedDirection::Forward) == (d == Direction::Forward);
+    };
+    // through a transition: arriving through `from` runs that edge towards that end; leaving
+    // through `to` runs the next edge away from it
+    auto arriving = [](const Topology::Port& p) { return p.end == EdgeEnd::End ? Direction::Forward : Direction::Backward; };
+    auto leaving = [](const Topology::Port& p) { return p.end == EdgeEnd::Start ? Direction::Forward : Direction::Backward; };
+    auto usable = [&](PortHandle from, PortHandle to) {
+        const Topology::Port &a = t.port(from), &b = t.port(to);
+        return allowed(a.edge, arriving(a)) && allowed(b.edge, leaving(b));
+    };
+    auto name = [&](PortHandle p) { return std::format("{}.{}", s.edges[t.port(p).edge.index()].str(), t.port(p).end == EdgeEnd::End ? "end" : "start"); };
+    for (u32 e = 0; e < s.edges.size(); ++e)
+        for (const EdgeEnd end : {EdgeEnd::Start, EdgeEnd::End}) {
+            const PortHandle from = Topology::Builder::port(EdgeHandle(e), end);
+            const auto ts = t.transitionsFrom(from);
+            for (const Topology::Transition& x : ts)
+                if (x.from.index() < x.to.index() && !usable(x.from, x.to) && !usable(x.to, x.from))
+                    warn(std::format("{} → {}: no train can run this way in either direction (a one-way edge against its direction: tracks paired the wrong way?)",
+                                     name(x.from), name(x.to)));
+            // a one-way edge run its way, arriving here: somewhere to go, but nowhere it may
+            const Topology::Port& pt = t.port(from);
+            if (s.attributes[e].allowed == AllowedDirection::Both || !allowed(pt.edge, arriving(pt)) || ts.empty()) continue;
+            if (std::ranges::none_of(ts, [&](const Topology::Transition& x) { return usable(x.from, x.to); }))
+                warn(std::format("{}: the one-way track stops here: every way on runs against a one-way edge", name(from)));
+        }
 }
 
 void Compiler::routes(RailSnapshot& s) {
@@ -1170,7 +1208,7 @@ std::optional<RailSnapshot> Compiler::run() {
             s.signals.push_back({sub("signal", x.name), {EdgeHandle(p.edgeBase + x.edge), x.offset}, x.facing, x.kind, x.aspects, x.track});
         for (const PartBuild::Sign& x : p.signs) s.signs.push_back({sub("sign", x.name), {EdgeHandle(p.edgeBase + x.edge), x.offset}, x.facing, x.kind, x.text});
         for (const PartBuild::Neutral& x : p.neutrals) s.neutralSections.push_back({sub("neutral", x.name), EdgeHandle(p.edgeBase + x.edge), x.from, x.to});
-        for (const PartBuild::Platform& x : p.platforms) s.platforms.push_back({sub("platform", x.name), EdgeHandle(p.edgeBase + x.edge), x.from, x.to, x.side, pi});
+        for (const PartBuild::Platform& x : p.platforms) s.platforms.push_back({sub("platform", x.name), EdgeHandle(p.edgeBase + x.edge), x.from, x.to, x.side, pi, x.screenDoors});
         for (const PartBuild::Block& x : p.blocks) {
             BlockDef d{sub("block", x.name), {}};
             for (const u32 e : x.edges) d.edges.emplace_back(p.edgeBase + e);
@@ -1238,6 +1276,7 @@ std::optional<RailSnapshot> Compiler::run() {
     auto t = b.build();
     if (!t) return error(t.error()), std::nullopt;
     s.topology = std::move(*t);
+    checkWays(s);
     routes(s);
     references(s);
     if (!r_.ok()) return std::nullopt;

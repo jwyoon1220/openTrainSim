@@ -42,6 +42,13 @@ struct TrackPath {
     [[nodiscard]] double s1() const { return s0 + length; }
     // Track position where the lateral distance from the start reaches `dy` (lead part).
     [[nodiscard]] double reach(double dy) const;
+    // Hash of everything above: names the path in cache keys the same from run to run (an address
+    // did not, and every track block at a turnout was built again each start). Worked out on first
+    // use; the path must not change after that.
+    [[nodiscard]] u64 contentHash() const;
+
+private:
+    mutable u64 hash_ = 0;
 };
 
 // The S-shaped path between `from` and `to` starting at s0. Its speed is that of the lead
@@ -154,6 +161,9 @@ public:
     std::vector<TrackNode> nodes;
     std::vector<TrackSwitch> switches;
     std::vector<TrackFouling> foulings;
+    // Per edge: the foulings whose side (not main-track) edge it is (TrainSim::foulsMain looks only
+    // at the edges under a train). Made by build().
+    std::vector<std::vector<u32>> sideFoulings;
     // Turnout ends that meet no track (s, offset): the route's turnouts don't match its tracks there.
     std::vector<glm::dvec2> looseEnds;
     // Junctions whose tracks were not found on both lines.

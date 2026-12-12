@@ -106,6 +106,7 @@ struct PlatformDef {
     double from = 0.0, to = 0.0; // offsets along the edge
     i8 side = 0;                 // -1 left, 1 right (of the edge's forward direction), 0 both
     u32 part = 0;
+    bool screenDoors = false;    // platform screen doors along its edge (route/ScreenDoors)
 };
 
 struct BlockDef {

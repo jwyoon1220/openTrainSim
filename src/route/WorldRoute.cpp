@@ -18,9 +18,11 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <unordered_map>
 #include <numbers>
 #include <optional>
 #include <ranges>
+
 
 namespace ots {
 
@@ -198,12 +200,23 @@ SideTracks sideTracks(const RailSnapshot& s, const std::vector<Run>& runs, const
     }
     constexpr double kCell = 100.0;
     auto cellOf = [](glm::dvec2 p) { return std::pair{i64(std::floor(p.x / kCell)), i64(std::floor(p.y / kCell))}; };
-    std::map<std::pair<i64, i64>, std::vector<u32>> grid;
+    struct CellHash {
+        std::size_t operator()(const std::pair<i64, i64>& c) const { return std::hash<i64>{}(c.first * 73856093 ^ c.second * 19349663); }
+    };
+    std::unordered_map<std::pair<i64, i64>, std::vector<u32>, CellHash> grid;
     for (u32 i = 0; i + 1 < line.size(); ++i) {
         const auto a = cellOf(line[i].p), b = cellOf(line[i + 1].p);
         for (i64 x = std::min(a.first, b.first); x <= std::max(a.first, b.first); ++x)
             for (i64 y = std::min(a.second, b.second); y <= std::max(a.second, b.second); ++y) grid[{x, y}].push_back(i);
     }
+    // whether q is in or next to a cell rail 0 runs through (else nothing of it is within reach)
+    auto nearLine = [&](glm::dvec2 q) {
+        const auto [cx, cy] = cellOf(q);
+        for (i64 x = cx - 1; x <= cx + 1; ++x)
+            for (i64 y = cy - 1; y <= cy + 1; ++y)
+                if (grid.contains({x, y})) return true;
+        return false;
+    };
     struct Proj {
         double u = 0.0, offset = 0.0;
         glm::dvec2 dir{0.0};
@@ -241,6 +254,13 @@ SideTracks sideTracks(const RailSnapshot& s, const std::vector<Run>& runs, const
     for (u32 e = 0; e < s.edges.size(); ++e) {
         if (onPath[e]) continue;
         const double len = topo.edge(EdgeHandle(e)).length;
+        // first coarsely (a cell apart): an edge nowhere near rail 0 is not sampled every 5 m
+        {
+            const int coarse = std::max(1, int(std::ceil(len / kCell)));
+            bool near = false;
+            for (int i = 0; i <= coarse && !near; ++i) near = nearLine(local({EdgeHandle(e), len * i / coarse}));
+            if (!near) continue;
+        }
         const int n = std::max(1, int(std::ceil(len / kSideStep)));
         // beside rail 0 and along it where it is beside it; past the path's ends (a track that
         // reaches a little beyond where the drive starts or ends) only the part beside it counts
@@ -254,8 +274,8 @@ SideTracks sideTracks(const RailSnapshot& s, const std::vector<Run>& runs, const
                 const glm::dvec2 d = q - prev;
                 if (i > 0 && glm::length(d) > 1e-6 && std::abs(glm::dot(glm::normalize(d), pr->dir)) < std::cos(kSideAngle)) ok = false;
                 else v.push_back({pr->u, pr->offset});
-            } else {
-                ++outside;
+            } else if (++outside * 2 > n + 1) {
+                ok = false; // (more than half outside: it is not beside rail 0, whatever the rest)
             }
             prev = q;
         }
@@ -267,14 +287,24 @@ SideTracks sideTracks(const RailSnapshot& s, const std::vector<Run>& runs, const
         const Topology::Port& pt = topo.port(p);
         const double len = topo.edge(pt.edge).length;
         const bool end = pt.end == EdgeEnd::End;
-        const glm::dvec2 a = local({pt.edge, end ? std::max(0.0, len - 1.0) : 0.0}), b = local({pt.edge, end ? len : std::min(len, 1.0)});
+        // over 10 m (1 m read the OSM line's kinks at the node itself, and a turnout's legs as each other)
+        const double reach = std::min(len, 10.0);
+        const glm::dvec2 a = local({pt.edge, end ? len - reach : 0.0}), b = local({pt.edge, end ? len : reach});
         const glm::dvec2 d = glm::normalize(b - a); // along the edge, at that end
         return (end == leaving) ? d : -d;
     };
+    // the line's own way on through a port: a turnout's normal leg (every condition 0: the exporter
+    // writes the straighter leg as normal), else (a crossing, a plain node) the straightest
     auto straightest = [&](PortHandle p) -> std::optional<PortHandle> {
         std::optional<PortHandle> best;
         double bestDot = -2.0;
         const glm::dvec2 h = heading(p, true);
+        std::vector<const Topology::Transition*> normal;
+        for (const Topology::Transition& t : topo.transitionsFrom(p)) {
+            const auto c = topo.conditions(t);
+            if (!c.empty() && std::ranges::all_of(c, [](const SwitchCond& x) { return x.state == 0; })) normal.push_back(&t);
+        }
+        if (normal.size() == 1) return normal.front()->to;
         for (const Topology::Transition& t : topo.transitionsFrom(p)) {
             const double d = glm::dot(h, -heading(t.to, true)); // entering the next edge through t.to
             if (d > bestDot) bestDot = d, best = t.to;
@@ -362,6 +392,12 @@ SideTracks sideTracks(const RailSnapshot& s, const std::vector<Run>& runs, const
     auto leadRadius = [&](const Strand& st, double u0) {
         double k = 0.0;
         for (const EdgeHandle e : st.edges) {
+            // (only the edges that come within reach of the node: a strand may run on for kilometres)
+            const auto& v = samples[e.index()];
+            if (!v.empty()) {
+                const auto [mn, mx] = std::ranges::minmax(v | std::views::transform(&Sample::u));
+                if (mn > u0 + 60.0 + kSideStep || mx < u0 - 60.0 - kSideStep) continue;
+            }
             const Alignment& al = s.alignment(e);
             const double len = al.length();
             for (double x = 0.0; x <= len; x += 1.0) {
@@ -490,7 +526,7 @@ SideTracks sideTracks(const RailSnapshot& s, const std::vector<Run>& runs, const
         out.tracks += std::format("{}{{\"name\": {}, \"profile\": [{}]{}}}", out.tracks.empty() ? "" : ",\n    ", jsonString(name), prof,
                                   down > 0 && up == 0 ? ", \"direction\": \"down\"" : "");
         emitted[i] = 1;
-        out.edgeTrack.resize(s.edges.size());
+        if (out.edgeTrack.empty()) out.edgeTrack.resize(s.edges.size());
         for (const EdgeHandle e : st.edges) {
             const auto& v = samples[e.index()];
             const auto [mn, mx] = std::ranges::minmax(v | std::views::transform(&Sample::u));
@@ -501,7 +537,7 @@ SideTracks sideTracks(const RailSnapshot& s, const std::vector<Run>& runs, const
         if (hiTurnout) turnout("single", hi->second, hiFrom, st.profile[b].offset, hiLead, "trailing", name), link(st.highEnd, hi->second, hiFrom);
         // platforms beside it (drawn; trains do not stop there)
         for (const PlatformDef& pf : s.platforms) {
-            if (std::ranges::find(st.edges, pf.edge) == st.edges.end() || pf.to - pf.from < 10.0) continue;
+            if (strandOf[pf.edge.index()] != int(i) || pf.to - pf.from < 10.0) continue;
             const auto p0 = project(local({pf.edge, pf.from})), p1 = project(local({pf.edge, pf.to}));
             if (!p0 || !p1) continue;
             const int dir = p1->u >= p0->u ? 1 : -1; // the edge runs with rail 0, or against it
@@ -703,6 +739,24 @@ Expected<WorldRouteText> worldRouteJSON(const std::filesystem::path& worldFile, 
         for (const EdgeAttributes& a : s.attributes)
             if (!a.signalling.empty() && std::ranges::find(vehicle.signalling, a.signalling) == vehicle.signalling.end()) vehicle.signalling.push_back(a.signalling);
     vehicle.reversible = false;
+    // Keep to the line: a move through a turnout set other than normal (its diverging track, a
+    // crossover) counts kDiverge extra metres. Pure shortest length crossed to the other line of a
+    // double track wherever it was a few metres shorter (the inside of a curve), over a string of
+    // turnouts and back. Where the way really needs it (a platform track for `via`, a junction) it
+    // still diverges. (The switch's normal leg is the through track: the exporter writes the
+    // straighter leg as normal; a heading measured at the node itself is too noisy to judge.)
+    constexpr double kDiverge = 500.0;
+    const Topology& topo = s.topology;
+    auto diverge = [&](const Topology::Transition& x) -> double {
+        for (const SwitchCond& c : topo.conditions(x))
+            if (c.state != 0) return kDiverge;
+        return 0.0;
+    };
+    auto request = [&](DirectedTrackPosition a, TrackPosition b) {
+        PathRequest rq{a, b, vehicle};
+        rq.transitionCost = diverge;
+        return rq;
+    };
     // `via`: facilities the drive stops at, in order. Each is passed over one of its platform
     // tracks: the one (its platform's middle) after which the rest of the way to `to` is
     // shortest. A big station's through tracks have no platforms; the shortest path alone would
@@ -716,12 +770,12 @@ Expected<WorldRouteText> worldRouteJSON(const std::filesystem::path& worldFile, 
             for (const PlatformDef& pf : s.platforms) {
                 if (s.parts[pf.part].id.str() != via) continue;
                 const TrackPosition mid{pf.edge, 0.5 * (pf.from + pf.to)};
-                const auto leg = findPath(s, {at, mid, vehicle});
+                const auto leg = findPath(s, request(at, mid));
                 if (!leg || leg->steps.empty()) continue;
                 const DirectedTrackPosition there{mid, leg->steps.back().dir};
-                const auto rest = findPath(s, {there, to->at, vehicle});
+                const auto rest = findPath(s, request(there, to->at));
                 if (!rest) continue;
-                if (const double cost = leg->length + rest->length; !best || cost < best->first) best = {cost, there};
+                if (const double cost = leg->cost + rest->cost; !best || cost < best->first) best = {cost, there};
             }
             if (!best) { // none of its platforms is on a track run this way: the path just runs through it
                 phx::log::warn("{}: drive: via {}: no platform track of it on the way (its platforms' tracks are run the other way); passing through", worldFile.string(), via);
@@ -738,16 +792,28 @@ Expected<WorldRouteText> worldRouteJSON(const std::filesystem::path& worldFile, 
         std::vector<TrackPosition> goals = stops;
         goals.push_back(to->at);
         for (const TrackPosition& goal : goals) {
-            auto leg = findPath(s, {at, goal, vehicle});
+            auto leg = findPath(s, request(at, goal));
             if (!leg) return Unexpected(std::format("{}: drive: {}", worldFile.string(), leg.error()));
             std::size_t k = 0;
             if (!whole.steps.empty() && !leg->steps.empty() && leg->steps.front() == whole.steps.back()) k = 1; // the shared edge once
             whole.steps.insert(whole.steps.end(), leg->steps.begin() + std::ptrdiff_t(k), leg->steps.end());
             whole.switches.insert(whole.switches.end(), leg->switches.begin(), leg->switches.end());
-            whole.length += leg->length, whole.reversals += leg->reversals;
+            whole.length += leg->length, whole.reversals += leg->reversals, whole.costlyTransitions += leg->costlyTransitions;
             whole.warnings.insert(whole.warnings.end(), leg->warnings.begin(), leg->warnings.end());
             at = {goal, leg->steps.back().dir};
         }
+        // where the drive leaves the straight way (each should be one it needs: a platform, a junction)
+        std::string where;
+        double km = 0.0;
+        for (std::size_t i = 0; i + 1 < whole.steps.size(); ++i) {
+            const Step &a = whole.steps[i], &b = whole.steps[i + 1];
+            km += topo.edge(a.edge).length;
+            for (const Topology::Transition& x : topo.transitionsFrom(Topology::exitPort(a.edge, a.dir)))
+                if (const Topology::Port& pt = topo.port(x.to); pt.edge == b.edge && diverge(x) > 0.0)
+                    where += std::format(" {} → {} (~{:.1f} km);", s.edges[a.edge.index()].str(), s.edges[b.edge.index()].str(), km / 1000.0);
+        }
+        phx::log::info("{}: drive: {:.1f} km, {} diverging moves (turnouts off the straight way):{}", worldFile.string(), whole.length / 1000.0, whole.costlyTransitions,
+                       where);
         path = std::move(whole);
     }
     out.warnings.insert(out.warnings.end(), path->warnings.begin(), path->warnings.end());
@@ -805,11 +871,13 @@ Expected<WorldRouteText> worldRouteJSON(const std::filesystem::path& worldFile, 
             u32 part;
         };
         std::vector<Stop> stops;
+        std::unordered_multimap<u32, const Run*> runsOn; // (the runs on each edge: not every run for every platform)
+        for (const Run& run : runs) runsOn.emplace(run.edge.index(), &run);
         for (const PlatformDef& pf : s.platforms) {
             const Part& part = s.parts[pf.part];
             if (part.section) continue;
-            for (const Run& run : runs) {
-                if (run.edge != pf.edge) continue;
+            for (const auto [it, end] = runsOn.equal_range(pf.edge.index()); const auto& [edge, rp] : std::ranges::subrange(it, end)) {
+                const Run& run = *rp;
                 const double lo = std::max(std::min(run.a, run.b), pf.from), hi = std::min(std::max(run.a, run.b), pf.to);
                 if (hi - lo < 20.0) continue;
                 const double u0 = std::min(run.routeAt(lo), run.routeAt(hi)), u1 = std::max(run.routeAt(lo), run.routeAt(hi));

@@ -2,12 +2,12 @@
 {
   "platforms": [
     { "id": "p1", "edge": "e13", "from": 437.35, "to": 677.63, "side": "left" },
-    { "id": "p2", "edge": "e19", "from": 327.91, "to": 568.14, "side": "right" },
-    { "id": "p3", "edge": "e19", "from": 351.49, "to": 568.5, "side": "left" },
+    { "id": "p2", "edge": "e19", "from": 327.91, "to": 568.14, "side": "right", "screenDoors": true },
+    { "id": "p3", "edge": "e19", "from": 351.49, "to": 568.5, "side": "left", "screenDoors": true },
     { "id": "p4", "edge": "e36", "from": 415.25, "to": 632.3, "side": "right" },
     { "id": "p5", "edge": "e32", "from": 282.84, "to": 522.99, "side": "left" },
-    { "id": "p6", "edge": "e26", "from": 181.34, "to": 421.59, "side": "right" },
-    { "id": "p7", "edge": "e26", "from": 181.65, "to": 398.66, "side": "left" },
+    { "id": "p6", "edge": "e26", "from": 181.34, "to": 421.59, "side": "right", "screenDoors": true },
+    { "id": "p7", "edge": "e26", "from": 181.65, "to": 398.66, "side": "left", "screenDoors": true },
     { "id": "p8", "edge": "e46", "from": 39.9, "to": 256.91, "side": "right" }
   ]
 }

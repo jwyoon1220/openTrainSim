@@ -58,6 +58,10 @@ struct Catenary {
 };
 
 // Everything one block's track mesh depends on.
+// Part of every block's key: block meshes are kept in the disk cache by key across runs, so bump
+// this whenever buildBlock() makes something different from the same spec.
+constexpr int kBlockMeshVersion = 1;
+
 struct BlockSpec {
     double start = 0.0, length = 25.0; // track positions
     double k = 0.0, pitch = 0.0;       // block geometry (as the route block: one arc, one grade)

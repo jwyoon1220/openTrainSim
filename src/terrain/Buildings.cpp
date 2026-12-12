@@ -85,6 +85,7 @@ Expected<std::vector<Building>> loadBuildings(const std::filesystem::path& file)
         bd.height = f32(v[0].number() / 10.0);
         bd.kind = BuildingKind(std::clamp(int(v[1].number()), 0, int(BuildingKind::Count) - 1));
         long long la = 0, lo = 0;
+        bd.ring.reserve((v.size() - 2) / 2); // (its size is known: one allocation, not a growing one)
         for (std::size_t i = 2; i + 1 < v.size(); i += 2) {
             la += static_cast<long long>(v[i].number()), lo += static_cast<long long>(v[i + 1].number());
             bd.ring.push_back({lat0 + double(la) * 1e-7, lon0 + double(lo) * 1e-7});

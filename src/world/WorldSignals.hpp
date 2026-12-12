@@ -81,6 +81,13 @@ private:
         std::size_t train; // index in update's list
     };
     std::vector<std::vector<Under>> under_; // per edge: the stretches under trains
+    // what the last update saw (nothing changed: the aspects stand)
+    std::vector<std::vector<Under>> next_;
+    std::vector<u8> seenSwitches_;
+    std::optional<std::size_t> seenOwn_;
+    bool updated_ = false;
+    std::vector<std::vector<u32>> routesFrom_; // per signal: the interlocking routes it is the entry of
+    std::vector<char> ownTouched_;             // per signal (last update): its evaluation met the own train
     std::vector<int> aspects_, ownAspects_;
     u32 blocks_ = 0;
 };

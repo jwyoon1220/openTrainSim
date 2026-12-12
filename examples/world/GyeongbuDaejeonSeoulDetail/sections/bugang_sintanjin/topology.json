@@ -100,10 +100,10 @@
     { "id": "w24", "toe": "e65.end", "normal": "e66.start", "reverse": "e68.end" }
   ],
   "transitions": [
-    { "from": "e9.start", "to": "e30.start" },
-    { "from": "e30.start", "to": "e9.start" },
-    { "from": "e29.end", "to": "e8.end" },
-    { "from": "e8.end", "to": "e29.end" },
+    { "from": "e29.end", "to": "e30.start" },
+    { "from": "e30.start", "to": "e29.end" },
+    { "from": "e8.end", "to": "e9.start" },
+    { "from": "e9.start", "to": "e8.end" },
     { "from": "e11.start", "to": "e10.end", "when": { "w18": 0 } },
     { "from": "e10.end", "to": "e11.start" },
     { "from": "e11.start", "to": "e61.start", "when": { "w18": 1 } },

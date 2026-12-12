@@ -58,6 +58,7 @@ private:
     std::map<u32, Remote> remotes_;
     mutable std::map<const TrainSim*, u32> lastRef_; // per train: the line reference its km post came from
     std::vector<std::unique_ptr<WorldDriver>> drivers_;
+    EdgeOccupancy startOccupancy_; // the edges under the trains, for the trains waiting to start
     std::vector<std::size_t> driverTraffic_; // per driver: its index in Simulation::traffic
 };
 

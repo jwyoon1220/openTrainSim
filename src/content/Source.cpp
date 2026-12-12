@@ -1,4 +1,5 @@
 #include "content/Source.hpp"
+#include "util/Text.hpp"
 
 #include <algorithm>
 #include <format>
@@ -55,9 +56,9 @@ Expected<std::string> DirSource::read(std::string_view path) const {
     // the resolved file must stay inside the package (a symbolic link may point anywhere)
     const auto [b, f] = std::ranges::mismatch(base, file);
     if (b != base.end()) return Unexpected(std::format("{}: '{}' leads outside the package", root_.string(), path));
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return Unexpected(std::format("{}: cannot read '{}'", root_.string(), path));
-    return std::string(std::istreambuf_iterator<char>(in), {});
+    auto bytes = readBinaryFile(file);
+    if (!bytes) return Unexpected(std::format("{}: cannot read '{}'", root_.string(), path));
+    return std::move(*bytes);
 }
 
 } // namespace ots::content

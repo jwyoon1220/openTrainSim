@@ -1,4 +1,5 @@
 #include "content/Zip.hpp"
+#include "util/Text.hpp"
 
 #include <miniz.h>
 
@@ -22,10 +23,9 @@ ZipSource::~ZipSource() {
 }
 
 Expected<std::unique_ptr<ZipSource>> ZipSource::open(const std::filesystem::path& file, const ZipLimits& limits) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return Unexpected(std::format("{}: cannot read", file.string()));
-    std::string bytes((std::istreambuf_iterator<char>(in)), {});
-    return fromBytes(std::move(bytes), file.string(), limits);
+    auto bytes = readBinaryFile(file);
+    if (!bytes) return Unexpected(std::format("{}: cannot read", file.string()));
+    return fromBytes(std::move(*bytes), file.string(), limits);
 }
 
 Expected<std::unique_ptr<ZipSource>> ZipSource::fromBytes(std::string bytes, std::string name, const ZipLimits& limits) {

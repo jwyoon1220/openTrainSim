@@ -15,6 +15,7 @@
 
 #include <optional>
 #include <string>
+#include <functional>
 #include <vector>
 
 namespace ots::rail {
@@ -35,6 +36,10 @@ struct PathRequest {
     VehicleProfile vehicle;
     double reversalCost = 600.0; // metres a reversal counts as
     std::vector<char> avoid;     // per edge, non-zero: not run (but for the goal's edge), e.g. a track a train stands on
+    // Extra metres a move through a node counts as (none: 0), e.g. taking a turnout's diverging
+    // track, so that a drive keeps to its line instead of crossing over wherever the other line
+    // is a few metres shorter. Not part of `Path::length`.
+    std::function<double(const Topology::Transition&)> transitionCost;
 };
 
 struct Path {
@@ -42,6 +47,8 @@ struct Path {
     std::vector<SwitchCond> switches; // states to set, in path order
     double length = 0.0;              // metres run (reversals add their edge twice)
     u32 reversals = 0;
+    u32 costlyTransitions = 0;        // moves `transitionCost` charged for
+    double cost = 0.0;                // what the search minimised: length + reversal and transition costs
     std::vector<std::string> warnings;
 };
 

@@ -1,4 +1,5 @@
 #include "rail/Cache.hpp"
+#include "util/Text.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -23,7 +24,7 @@ enum Kind : u32 {
     KindEnd
 };
 // bytes per record of each kind (0: the blob, any size)
-constexpr std::array<std::size_t, KindEnd> kRecord{0, 0, 4, 4, 24, 8, 16, 8, 24, 64, 32, 24, 16, 48, 12, 32, 32, 12, 4, 28, 8, 8, 40, 4, 28, 40, 32, 32, 24};
+constexpr std::array<std::size_t, KindEnd> kRecord{0, 0, 4, 4, 24, 8, 16, 8, 24, 64, 32, 24, 16, 48, 12, 32, 36, 12, 4, 28, 8, 8, 40, 4, 28, 40, 32, 32, 24};
 
 void put32(std::string& o, u32 v) {
     for (int i = 0; i < 4; ++i) o.push_back(char((v >> (8 * i)) & 0xFF));
@@ -112,7 +113,7 @@ void encode(const RailSnapshot& s, Writer& w) {
     w.count(Signals, s.signals.size());
     for (const PlatformDef& x : s.platforms) {
         std::string& o = w.sec(Platforms);
-        put32(o, w.str(x.id)), put32(o, x.edge.index()), put32(o, u32(i32(x.side))), put32(o, x.part), putf(o, x.from), putf(o, x.to);
+        put32(o, w.str(x.id)), put32(o, x.edge.index()), put32(o, u32(i32(x.side))), put32(o, x.part), put32(o, x.screenDoors ? 1u : 0u), putf(o, x.from), putf(o, x.to);
     }
     w.count(Platforms, s.platforms.size());
     for (const SignDef& x : s.signs) {
@@ -336,12 +337,9 @@ private:
 Expected<RailSnapshot> readCache(std::string_view bytes) { return readCacheImpl(bytes, nullptr); }
 
 Expected<RailSnapshot> openCacheLazy(const std::filesystem::path& file, std::size_t budget) {
-    std::string bytes;
-    {
-        std::ifstream in(file, std::ios::binary);
-        if (!in) return Unexpected(std::format("otscache: cannot open {}", file.string()));
-        bytes.assign(std::istreambuf_iterator<char>(in), {});
-    }
+    auto read = readBinaryFile(file);
+    if (!read) return Unexpected(std::format("otscache: cannot open {}", file.string()));
+    std::string bytes = std::move(*read);
     LazyInfo info;
     auto s = readCacheImpl(bytes, &info); // checked whole (hash, every range); the elements stay in the file
     if (!s) return s;
@@ -604,7 +602,7 @@ Expected<RailSnapshot> readCacheImpl(std::string_view bytes, LazyInfo* lazy) {
             x.id = addr(c.u()), x.edge = EdgeHandle(idx(c.u(), nEdges, "edge"));
             const i32 side = i32(c.u());
             if (side < -1 || side > 1) why = "platform side";
-            x.side = i8(side), x.part = idx(c.u(), count[Parts], "part"), x.from = c.f(), x.to = c.f();
+            x.side = i8(side), x.part = idx(c.u(), count[Parts], "part"), x.screenDoors = c.u() != 0, x.from = c.f(), x.to = c.f();
             offsetOn(x.edge.index(), x.from), offsetOn(x.edge.index(), x.to);
             s.platforms.push_back(std::move(x));
         }
@@ -746,9 +744,8 @@ CompileResult compileCached(const content::PackageSet& set, const content::Macro
     fs::path notes = file;
     notes.replace_extension(".warnings.txt"); // the compile's warnings, one per line, given back on a hit
     {
-        std::ifstream in(file, std::ios::binary);
-        if (in) {
-            const std::string bytes(std::istreambuf_iterator<char>(in), {});
+        if (const auto read = readBinaryFile(file)) {
+            const std::string& bytes = *read;
             if (auto s = readCache(bytes)) {
                 if (fromCache) *fromCache = true;
                 CompileResult r;

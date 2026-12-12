@@ -75,6 +75,8 @@ struct Station {
     StopMode mode = StopMode::AllStop;
     bool terminal = false;
     int doors = 0;           // -1 left, 1 right, 0 both / none
+    bool screenDoors = false; // platform screen doors (native routes: "screenDoors"); the platform's extent:
+    double platformFrom = 0.0, platformTo = 0.0;
     bool forcedRedSignal = false;
     double stopDuration = 15.0;
     std::vector<StopPoint> stops;

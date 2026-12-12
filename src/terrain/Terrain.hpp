@@ -16,6 +16,10 @@
 #include <vector>
 
 namespace ots {
+class ThreadPool;
+}
+
+namespace ots {
 
 struct TerrainSettings {
     struct Anchor {
@@ -72,6 +76,7 @@ struct TerrainStats {
 
 // Downloads / reads the DEM, analyses the track and appends terrain placements to the route
 // (route.placements is rebuilt: call before anything indexes placements).
-Expected<TerrainStats> buildTerrain(Route& route, ObjectLibrary& lib, const TerrainSettings& settings, const std::filesystem::path& settingsDir);
+// `pool`: the workers the tiles and buildings are laid out on (null: this thread alone).
+Expected<TerrainStats> buildTerrain(Route& route, ObjectLibrary& lib, const TerrainSettings& settings, const std::filesystem::path& settingsDir, ThreadPool* pool = nullptr);
 
 } // namespace ots

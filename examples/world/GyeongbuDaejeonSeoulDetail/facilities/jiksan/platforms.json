@@ -2,7 +2,7 @@
 {
   "platforms": [
     { "id": "p1", "edge": "e9", "from": 253.24, "to": 469.71, "side": "left" },
-    { "id": "p2", "edge": "e6", "from": 77.77, "to": 294.22, "side": "right" },
-    { "id": "p3", "edge": "e13", "from": 77.18, "to": 293.7, "side": "left" }
+    { "id": "p2", "edge": "e6", "from": 77.77, "to": 294.22, "side": "right", "screenDoors": true },
+    { "id": "p3", "edge": "e13", "from": 77.18, "to": 293.7, "side": "left", "screenDoors": true }
   ]
 }

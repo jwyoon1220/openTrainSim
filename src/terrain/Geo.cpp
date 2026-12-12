@@ -1,5 +1,7 @@
 #include "terrain/Geo.hpp"
 
+#include "phx/kernel/ThreadManager.hpp"
+
 #include "phx/core/Log.hpp"
 #include "util/Image.hpp"
 #include "util/Paths.hpp"
@@ -155,8 +157,9 @@ DemSource::FetchResult DemSource::fetchMissing(std::span<const TileId> tiles) co
         }
     };
     {
-        std::vector<std::jthread> threads;
-        for (int k = 0; k < 8; ++k) threads.emplace_back(worker);
+        // blocking downloads (curl processes): registered service threads, not scheduler workers
+        std::vector<phx::kernel::ServiceThread> threads;
+        for (int k = 0; k < 8; ++k) threads.emplace_back(std::format("phx-dem-{}", k), [&worker](std::stop_token) { worker(); });
     } // joined
     result.failed = failed;
     result.fetched = missing.size() - result.failed;
