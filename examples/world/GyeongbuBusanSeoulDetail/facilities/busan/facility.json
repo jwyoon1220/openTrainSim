@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.station.busan",
+  "uuid": "10893aa6-8b13-4b1d-a183-457b512c8e08",
+  "frame": { "origin": [35.1155532, 129.0425868, 33.969] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "platforms": "approximate" },
+  "verification": "unverified",
+  "existence": "existing"
+}

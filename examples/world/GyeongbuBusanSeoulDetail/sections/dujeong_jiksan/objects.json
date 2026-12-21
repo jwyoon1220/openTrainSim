@@ -1,0 +1,11 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "objects": [
+    { "id": "o1", "file": "assets/korail/indicators/dujeong_jiksan_prot13.animated", "edge": "e47", "offset": 45.54, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot13" },
+    { "id": "o2", "file": "assets/korail/indicators/dujeong_jiksan_prot19.animated", "edge": "e29", "offset": 194.79, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot19" },
+    { "id": "o3", "file": "assets/korail/indicators/dujeong_jiksan_prot23.animated", "edge": "e51", "offset": 20.22, "facing": "backward", "x": -2.8, "y": 0, "signal": "prot23" },
+    { "id": "o4", "file": "assets/korail/indicators/dujeong_jiksan_prot25.animated", "edge": "e46", "offset": 64.88, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot25" },
+    { "id": "o5", "file": "assets/korail/indicators/dujeong_jiksan_prot26.animated", "edge": "e20", "offset": 194.72, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot26" },
+    { "id": "o6", "file": "assets/korail/indicators/dujeong_jiksan_prot27.animated", "edge": "e28", "offset": 30, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot27" }
+  ]
+}

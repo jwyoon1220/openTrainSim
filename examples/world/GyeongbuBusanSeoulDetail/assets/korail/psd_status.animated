@@ -1,0 +1,7 @@
+; 스크린도어 상태표시반: 닫힘완료 / 열림완료 / 열림중·닫힘중
+[Object]
+States = psd_status_body.csv
+
+[Object]
+States = psd_status_closed.csv, psd_status_open.csv, psd_status_moving.csv
+StateFunction = if[platformdoors < 0.02, 0, if[platformdoors > 0.98, 1, 2]]

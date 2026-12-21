@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.station.mulgeum",
+  "uuid": "1de8910b-67fa-4535-8251-7317f1c7834c",
+  "frame": { "origin": [35.3066353, 128.9853853, 32.388] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic", "platforms": "approximate" },
+  "verification": "unverified",
+  "existence": "existing"
+}

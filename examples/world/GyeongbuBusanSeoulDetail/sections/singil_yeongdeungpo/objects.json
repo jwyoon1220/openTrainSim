@@ -1,0 +1,15 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "objects": [
+    { "id": "o1", "file": "assets/korail/indicators/singil_yeongdeungpo_prot3.animated", "edge": "e21", "offset": 3, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot3" },
+    { "id": "o2", "file": "assets/korail/indicators/singil_yeongdeungpo_prot5.animated", "edge": "e24", "offset": 50, "facing": "backward", "x": -2.8, "y": 0, "signal": "prot5" },
+    { "id": "o3", "file": "assets/korail/indicators/singil_yeongdeungpo_prot12.animated", "edge": "e8", "offset": 40.52, "facing": "backward", "x": -2.8, "y": 0, "signal": "prot12" },
+    { "id": "o4", "file": "assets/korail/indicators/singil_yeongdeungpo_prot13.animated", "edge": "e18", "offset": 3, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot13" },
+    { "id": "o5", "file": "assets/korail/indicators/singil_yeongdeungpo_prot16.animated", "edge": "e2", "offset": 3, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot16" },
+    { "id": "o6", "file": "assets/korail/indicators/singil_yeongdeungpo_prot17.animated", "edge": "e8", "offset": 3, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot17" },
+    { "id": "o7", "file": "assets/korail/indicators/singil_yeongdeungpo_prot20.animated", "edge": "e7", "offset": 40.06, "facing": "backward", "x": -2.8, "y": 0, "signal": "prot20" },
+    { "id": "o8", "file": "assets/korail/indicators/singil_yeongdeungpo_prot21.animated", "edge": "e27", "offset": 3, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot21" },
+    { "id": "o9", "file": "assets/korail/indicators/singil_yeongdeungpo_prot24.animated", "edge": "e7", "offset": 3, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot24" },
+    { "id": "o10", "file": "assets/korail/indicators/singil_yeongdeungpo_prot25.animated", "edge": "e12", "offset": 3, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot25" }
+  ]
+}

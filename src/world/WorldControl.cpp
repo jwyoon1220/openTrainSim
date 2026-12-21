@@ -78,7 +78,12 @@ std::string WorldControl::setRoute(u32 route) {
         markRoutes();
         return std::format("진로 {} 설정", name);
     case rail::Interlocking::Result::AlreadySet: return std::format("진로 {} 이미 설정", name);
-    case rail::Interlocking::Result::Conflict: return std::format("진로 {}: 경합 진로 설정 중", name);
+    case rail::Interlocking::Result::Conflict: {
+        std::string which;
+        for (const u32 c : s.routes[route].conflicts)
+            if (interlocking_.isSet(c)) which += (which.empty() ? "" : ", ") + s.routes[c].id.str();
+        return std::format("진로 {}: 경합 진로 설정 중 ({})", name, which);
+    }
     case rail::Interlocking::Result::Occupied: return std::format("진로 {}: 진로 위 선로 점유", name);
     case rail::Interlocking::Result::Locked: return std::format("진로 {}: 전철기 쇄정", name);
     case rail::Interlocking::Result::NoRoute: break;
@@ -144,7 +149,10 @@ void WorldControl::update() {
         if (!interlocking_.isSet(r)) continue;
         const bool on = signals_.routeOccupied(r);
         if (on) entered_[r] = 1;
-        else if (entered_[r]) interlocking_.release(r), entered_[r] = 0, changed = true; // run through
+        // released once the train that ran into it has cleared all of it but its last track
+        // (구분 해정: a train standing on the arrival track at the platform does not hold its
+        // arrival route, so its departure route from there can be set), or has left it
+        if (entered_[r] && (!on || signals_.routeClearBehindLast(r))) interlocking_.release(r), entered_[r] = 0, changed = true;
     }
     if (changed) markRoutes();
 }

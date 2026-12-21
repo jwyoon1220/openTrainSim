@@ -202,7 +202,11 @@ MemoryManager::MemoryManager(const PhxOsalApi* osal) : osal_(osal), table_(PHX_K
     general_.value = table_.create(std::make_unique<General>("general", "kernel", *this));
 }
 
-MemoryManager::~MemoryManager() = default;
+MemoryManager::~MemoryManager() {
+    // The general allocator is registry-owned. Leave outstanding allocations
+    // visible to the Executive's shutdown leak check.
+    if (auto* g = table_.get(general_.value); g && !(*g)->allocations.load()) table_.destroy(general_.value);
+}
 
 PhxResult MemoryManager::create(const std::string& name, PhxAllocatorKind kind, u64 blockSize, u64 capacity, const std::string& owner, HAllocator* out) {
     if (!out || name.empty()) return PHX_E_INVALID_ARGUMENT;

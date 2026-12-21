@@ -1,0 +1,59 @@
+; LED 시계 함 (양면)
+CreateMeshBuilder
+AddVertex, -0.04, 0, -0.04
+AddVertex, 0.04, 0, -0.04
+AddVertex, 0.04, 2.6, -0.04
+AddVertex, -0.04, 2.6, -0.04
+AddVertex, -0.04, 0, 0.04
+AddVertex, 0.04, 0, 0.04
+AddVertex, 0.04, 2.6, 0.04
+AddVertex, -0.04, 2.6, 0.04
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 206, 209, 213
+CreateMeshBuilder
+AddVertex, -0.62, 2.6, -0.09
+AddVertex, 0.62, 2.6, -0.09
+AddVertex, 0.62, 3.15, -0.09
+AddVertex, -0.62, 3.15, -0.09
+AddVertex, -0.62, 2.6, 0.09
+AddVertex, 0.62, 2.6, 0.09
+AddVertex, 0.62, 3.15, 0.09
+AddVertex, -0.62, 3.15, 0.09
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 60, 62, 66
+CreateMeshBuilder
+AddVertex, -0.58, 2.64, -0.092
+AddVertex, 0.58, 2.64, -0.092
+AddVertex, 0.58, 3.11, -0.092
+AddVertex, -0.58, 3.11, -0.092
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, textures/clock_face.png
+SetTextureCoordinates, 0, 0, 1
+SetTextureCoordinates, 1, 1, 1
+SetTextureCoordinates, 2, 1, 0
+SetTextureCoordinates, 3, 0, 0
+SetBlendMode, Additive
+CreateMeshBuilder
+AddVertex, 0.58, 2.64, 0.092
+AddVertex, -0.58, 2.64, 0.092
+AddVertex, -0.58, 3.11, 0.092
+AddVertex, 0.58, 3.11, 0.092
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, textures/clock_face.png
+SetTextureCoordinates, 0, 0, 1
+SetTextureCoordinates, 1, 1, 1
+SetTextureCoordinates, 2, 1, 0
+SetTextureCoordinates, 3, 0, 0
+SetBlendMode, Additive

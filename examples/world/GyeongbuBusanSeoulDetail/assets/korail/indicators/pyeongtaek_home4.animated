@@ -1,0 +1,4 @@
+; 진로표시기: 설정된 진로(signalroute)의 글자
+[Object]
+States = off.csv, 상2.csv, off.csv, off.csv
+StateFunction = signalroute

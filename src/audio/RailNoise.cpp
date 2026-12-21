@@ -16,6 +16,7 @@ constexpr double kPadStiff = 250e6, kPadDamp = 1.13e5;     // rail pad (its damp
 constexpr double kSleeperMass = 125.0;                      // half a sleeper
 constexpr double kBallastStiff = 80e6, kBallastDamp = 7.0e4; // ballast
 constexpr double kTreadStep = 0.002;  // m: the wheel tread table's resolution
+constexpr double kResync = 20.0, kDriftTau = 1.0; // m: farther than this from the game's axles, taken as they are; else s to drift there
 constexpr int kSubsteps = 2;          // per sample (64 kHz): the contact resonance is ~1 kHz, stiffer in an impact
 // a joint: the rail ends dip, the receiving rail sits a little higher, the gap
 constexpr double kDipDepth = 0.08e-3, kDipLength = 0.5;    // m (fitted: recordings of jointed lines)
@@ -44,6 +45,41 @@ constexpr std::array<double, 7> kRingHz{600.0, 850.0, 1200.0, 1700.0, 2400.0, 34
 // prominence over the running noise 11 dB as theirs) — the track's and the wheels' at once.
 constexpr double kAeroLowHz = 133.0, kAeroLow = 0.090, kAeroLowQ = 0.61;
 constexpr double kAeroMidHz = 1800.0, kAeroMid = 0.0136, kAeroMidQ = 0.55;
+// curve squeal and brake squeal, simulated (see SquealWheel). The leading wheel's modes: the axial
+// ones of a ~0.86 m wheel as ratios of the one that squeals (Thompson's sequence of nodal diameters)
+// and a dense set of higher (radial, one-nodal-circle) ones in 3-14 kHz. The squealing mode's
+// damping is the wheel's own (ζ 3·10⁻⁴); the rest are less mobile at the contact and damped more.
+constexpr std::array<double, 16> kSquealRatio{0.4, 1.0, 1.75, 2.55, 3.38, 4.22, 5.07, 5.93, 6.8, 7.68, 8.56, 9.45, 10.3, 11.2, 12.1, 13.0};
+constexpr double kSquealModeLo = 700.0, kSquealModeHi = 1100.0; // Hz: the squealing mode (each car's wheels; the recording: 700, 1070)
+constexpr double kSquealMass = 40.0;      // kg: its modal mass at the contact (the others 150-800)
+constexpr double kSquealZeta = 3e-4;
+constexpr double kRadiationHz = 4000.0;   // a wheel's axial modes radiate poorly below this (as f⁴: many nodal diameters, their sides cancel)
+// the tread on the rail: lateral creep force against creepage, saturating (Kalker) then falling with
+// the slip — the negative slope that feeds the squeal. Below the saturation creepage the contact
+// damps the wheel (no squeal). The leading axle's angle of attack: its semi-wheelbase / R less what
+// the wheels' conicity steers away (they roll round a curve wider than ~kFreeCurving freely); it
+// passes the saturation near R 400 m.
+constexpr double kFreeCurving = 600.0; // m
+// the friction's own roughness: the asperities in the patch catch and let go — a broadband
+// fluctuation of the friction (±5 %, up to ~6 kHz: what the patch's micro-slips pass) that
+// roughens the limit cycle into a screech (one clean line sounds like a dentist's drill); the
+// flange rubbing the gauge face: a small random force on the modes
+constexpr double kAsperity = 0.05, kAsperityHz = 6000.0, kFlangeRub = 0.0015;
+// the rail: the same contact force shakes it sideways too. Its lateral mobility is smooth (no
+// sharp modes: waves run away along it) and its radiation rises with frequency, so what it gives is
+// broadband — the continuous screech under the wheel's lines (the recording: every band from
+// 315 Hz to 16 kHz, rising ~3 dB per octave, the lines only ~9 dB over it)
+constexpr double kSlideRoughness = 0.6, kSlideRoughnessHz = 9000.0;
+constexpr double kRailLateral = 1e-4, kRailLateralHp = 2000.0;
+constexpr double kMuStatic = 0.45, kMuKinetic = 0.30, kCreepSat = 5e-4, kCreepFall = 0.006;
+// the brake shoe (cast iron) on the tread: its friction rises steeply as the sliding slows (below
+// ~3 m/s it outgrows the wheel's damping: it squeals just before the stop)
+constexpr double kShoeMu = 0.25, kShoeMuLow = 0.30, kShoeFall = 0.8, kShoeForce = 20e3; // m/s; N at full cylinder pressure
+constexpr double kShoeModeLo = 2200.0, kShoeModeHi = 3600.0; // Hz: the radial mode it makes squeal
+constexpr double kRadialRadiation = 0.02; // radial modes radiate from the tread only
+// what reaches the listener: the wheel's surface acceleration (×this), and the ground's reflection
+// (ballast: half), its path through the turbulent air wandering a little
+constexpr double kSquealGain = 0.09, kGroundReflection = 0.5, kWheelHeight = 0.45, kEarHeight = 1.6, kSoundSpeed = 343.0;
 constexpr double kRailHp = 125.0, kOutLp = 10000.0, kRollGain = 0.73, kSleeperLpHz = 1400.0;
 
 // a number in [0, 1) for an integer (each joint, each wheel its own)
@@ -75,8 +111,31 @@ void RailNoiseSynth::Resonator::tune(double hz, double decaySeconds, double fs) 
 }
 
 RailNoiseSynth::RailNoiseSynth(int sampleRate, std::uint32_t seed) : fs_(sampleRate), rng_(seed | 1u), seed_(seed) {
+    { // this car's leading wheel: axial modes (the tread's lateral force), radial ones (the shoe's)
+        const double f = kSquealModeLo + (kSquealModeHi - kSquealModeLo) * (0.5 + 0.5 * double(noise()));
+        const double fr = kShoeModeLo + (kShoeModeHi - kShoeModeLo) * (0.5 + 0.5 * double(noise()));
+        const double dt = 1.0 / fs_;
+        for (int m = 0; m < kSquealModes; ++m) {
+            const bool axial = m < kAxialModes;
+            const bool own = m == 1 || m == kAxialModes; // the one each contact makes squeal
+            const double u = std::abs(double(noise()));
+            double hz;
+            if (m < int(kSquealRatio.size())) hz = f * kSquealRatio[std::size_t(m)] * (1.0 + 0.02 * double(noise()));
+            else if (m == kAxialModes) hz = fr;
+            else hz = 3000.0 + 11000.0 * (0.5 + 0.5 * double(noise()));
+            const double mass = own ? kSquealMass : m < int(kSquealRatio.size()) ? 300.0 + 500.0 * u : 400.0 + 500.0 * u;
+            const double zeta = own ? kSquealZeta : 1.5e-3 + 1.5e-3 * std::abs(double(noise()));
+            // (the step, semi-implicit Euler, rings a mode at 2/dt·asin(ω·dt/2): ω set so that it
+            // rings at hz — unwarped, a 14 kHz mode would ring at 18.5 kHz)
+            const double w = 2.0 / dt * std::sin(kPi * hz * dt);
+            const double q = std::pow(hz / kRadiationHz, 4.0);
+            squeal_.w2[std::size_t(m)] = w * w, squeal_.damp[std::size_t(m)] = 2.0 * zeta * w;
+            squeal_.invMass[std::size_t(m)] = 1.0 / mass;
+            squeal_.rad[std::size_t(m)] = (axial ? 1.0 : kRadialRadiation) * q / (1.0 + q);
+            (axial ? squeal_.ymAxial : squeal_.ymRadial) += dt / mass;
+        }
+    }
     for (double& d : modeDetune_) d = 1.0 + 0.05 * double(noise()); // (each car's wheels a little different)
-    squealHz_ = 3200.0 + 1400.0 * (0.5 + 0.5 * double(noise()));
     for (std::size_t b = 0; b < ringEnv_.size(); ++b) {
         const double tau = kRingTau * std::pow(600.0 / kRingHz[b], 0.25); // (a high band dies a little sooner)
         ringDecay_[b] = float(std::exp(-1.0 / (tau * fs_)));
@@ -128,12 +187,14 @@ void RailNoiseSynth::set(const RailNoiseInput& in) {
     for (int i = 0; i < n; ++i) {
         const double s = in.jointSpacing > 0.0 ? in.jointSpacing : 1e9;
         // far from where the integration has it (a jump, the first frame): taken as it is;
-        // near: the integration's own position stays, pulled towards the true one
-        if (!positioned_ || i >= in_.axleCount || std::abs(in.axles[std::size_t(i)] - pos_[std::size_t(i)]) > 2.0) {
+        // near: the integration's own position stays and drifts towards it, sample by sample
+        // (the synthesis runs ~50 ms ahead of the game: stepping it back to the game's position
+        // every frame jumped the wheels over the rail's profile, a crackle like sand ground in a
+        // mortar)
+        aim_[std::size_t(i)] = in.axles[std::size_t(i)];
+        if (!positioned_ || i >= in_.axleCount || std::abs(in.axles[std::size_t(i)] - pos_[std::size_t(i)]) > kResync) {
             pos_[std::size_t(i)] = in.axles[std::size_t(i)];
             joint_[std::size_t(i)] = (long long)std::floor(pos_[std::size_t(i)] / s);
-        } else {
-            pos_[std::size_t(i)] += 0.25 * (in.axles[std::size_t(i)] - pos_[std::size_t(i)]);
         }
     }
     positioned_ = n > 0;
@@ -228,7 +289,10 @@ void RailNoiseSynth::render(std::span<std::int16_t> out) {
             // far below the shortest roughness wavelength, 2 cm)
             const double profile = railProfile(p + 0.5 * speed_ * dt, dir) + wheelProfile(ax, i);
             for (int k = 0; k < kSubsteps; ++k) stepAxle(ax, profile, h);
-            p += speed_ * dt;
+            // on at its speed, drifting towards where the game has it (at most 2 % of its speed or 5 cm/s: a pitch nobody hears)
+            aim_[std::size_t(i)] += target_.speed * dt;
+            const double drift = std::clamp((aim_[std::size_t(i)] - p) / kDriftTau, -(0.02 * v + 0.05), 0.02 * v + 0.05);
+            p += (speed_ + drift) * dt;
             ax.wheelArc += v * dt;
             railVel += ax.vr, sleeperVel += ax.vs, forceSum += ax.force;
             if (in_.jointSpacing > 0.0) { // (counted: tests)
@@ -292,41 +356,26 @@ void RailNoiseSynth::render(std::span<std::int16_t> out) {
             gear = float(g * (std::sin(2.0 * kPi * gearPhase_) + 0.35 * std::sin(4.0 * kPi * gearPhase_)));
         }
 
-        // flange squeal in tight curves: a gated, slightly wavering tone
-        float squeal = 0.0f;
         const double radius = std::abs(in_.curveRadius);
-        if (radius > 1.0 && radius < 450.0 && v > 1.5) {
-            if (--squealTimer_ <= 0) { // a new burst state every 0.1-0.6 s
-                squealTimer_ = int((0.1 + 0.5 * (0.5 + 0.5 * double(noise()))) * fs_);
-                squealTarget_ = noise() > -0.2f ? 1.0f : 0.0f;
-            }
-            squealGate_ += (squealTarget_ - squealGate_) * float(dt / 0.04);
-            vibratoPhase_ += 5.5 * dt;
-            squealPhase_ += squealHz_ * (1.0 + 0.012 * std::sin(2.0 * kPi * vibratoPhase_)) * dt;
-            squealPhase_ -= std::floor(squealPhase_);
-            const double amount = std::clamp((450.0 - radius) / 300.0, 0.0, 1.0) * std::min(1.0, v / 8.0);
-            squeal = float(0.05 * amount) * squealGate_ * float(std::sin(2.0 * kPi * squealPhase_));
-        } else {
-            squealGate_ *= 0.999f;
-        }
 
-        // brakes: shoes rubbing, and their squeal as the train comes to a stop
+        // brakes: the shoes rubbing the treads
         float brake = 0.0f;
         if (brake_ > 0.05 && v > 0.2) {
             brakeBand_.step(n, float(2.0 * std::sin(kPi * 2600.0 / fs_)), 0.8f);
             brake = float(0.03 * brake_ * std::min(1.0, v / 4.0)) * brakeBand_.band;
-            if (v < 3.0) { // the squeal just before the stop
-                brakePhase_ += squealHz_ * 0.55 * dt;
-                brakePhase_ -= std::floor(brakePhase_);
-                brake += float(0.03 * brake_ * (1.0 - v / 3.0) * std::sin(2.0 * kPi * brakePhase_));
-            }
         }
 
-        double s = (float(kRollGain) * rails + aero + gear + squeal + brake) * in_.level * in_.vehicle.level;
+        // squeal: the leading wheel's modes and its friction, in time (see SquealWheel)
+        const float squeal = float(stepSqueal(radius, v, axles, dt));
+
+        double s = (float(kRollGain) * rails + aero + gear + brake) * in_.level * in_.vehicle.level;
         // the air takes the high frequencies with distance; the car body around a listener inside
         const double airHz = std::min(kOutLp, 16000.0 / (1.0 + distance_ / 60.0));
         air_ += (float(s) - air_) * float(1.0 - std::exp(-2.0 * kPi * airHz * dt));
-        s = air_;
+        // (the curve's screech reaches higher than the rolling noise's 10 kHz top: up to 16 kHz close by)
+        const double curveHz = std::min(0.45 * fs_, 16000.0 / (1.0 + distance_ / 60.0));
+        airCurve_ += (float(squeal * in_.level * in_.vehicle.level) - airCurve_) * float(1.0 - std::exp(-2.0 * kPi * curveHz * dt));
+        s = air_ + airCurve_;
         if (interior_ > 0.001) {
             body_ += (float(s) - body_) * float(1.0 - std::exp(-2.0 * kPi * 650.0 * dt));
             s = s * (1.0 - interior_) + body_ * 0.45 * interior_;
@@ -334,6 +383,108 @@ void RailNoiseSynth::render(std::span<std::int16_t> out) {
         s = std::tanh(s * 1.4) / 1.4; // (a soft limit, no wrap-around)
         sample = std::int16_t(std::lround(std::clamp(s, -1.0, 1.0) * 32000.0));
     }
+}
+
+// One sample of the leading wheel: its modes, driven by the friction of the tread on the rail
+// (lateral creep: the angle of attack in a curve) and of the brake shoe on the tread. The contact
+// force is solved implicitly (the friction law and the modes' response to it at once), so it can
+// stick and slip without the step blowing up. Returns the pressure it radiates (after the ground's
+// reflection).
+double RailNoiseSynth::stepSqueal(double radius, double v, int axles, double dt) {
+    SquealWheel& w = squeal_;
+    travel_ += v * dt;
+    const bool curve = radius > 1.0 && radius < 600.0 && v > 0.5;
+    const bool shoe = brake_ > 0.05 && v > 0.05;
+    if (!curve && !shoe && w.energy < 1e-12) return 0.0;
+    // the leading axle (the train's direction) and its contact force: the vertical model's — the
+    // load the rail's roughness and sleepers modulate
+    const int lead = speed_ >= 0.0 || axles == 0 ? 0 : axles - 1;
+    const double load = axles > 0 ? std::max(0.0, axle_[std::size_t(lead)].force) : 0.5 * in_.vehicle.axleLoad * 9806.65;
+    // the rail's surface along the track: patches where it is dry (leaves, moisture and lubrication
+    // elsewhere: the falling friction weakens), the wheelset's lateral wandering (its angle of
+    // attack), the third body's short-scale variation
+    const double dry = std::clamp(0.55 + 0.9 * valueNoise(travel_ / 9.0, seed_ ^ 0x5A17u), 0.0, 1.0);
+    const double psi = curve ? 0.5 * in_.vehicle.axleSpacing * std::max(0.0, 1.0 / radius - 1.0 / kFreeCurving) * (1.0 + 0.25 * valueNoise(travel_ / 14.0, seed_ ^ 0x77Du)) : 0.0;
+    const float kc = float(std::min(1.0, v * dt / 0.2));
+    contact_ += (1.7f * noise() - contact_) * kc, contact2_ += (contact_ - contact2_) * kc;
+    asperity_ += (1.7f * noise() - asperity_) * float(1.0 - std::exp(-2.0 * kPi * kAsperityHz * dt));
+    const double mu = (1.0 + 0.1 * double(contact2_)) * (1.0 + kAsperity * double(asperity_));
+    const double V = std::max(v, 0.5);
+    const double fall = (kMuStatic - kMuKinetic) * dry;
+    const double shoeN = shoe ? kShoeForce * brake_ : 0.0;
+    // the modes without the contacts this sample, and each contact point's velocity
+    double velAxial = 0.0, velRadial = 0.0;
+    for (int m = 0; m < kSquealModes; ++m) {
+        const std::size_t i = std::size_t(m);
+        w.v[i] -= dt * (w.damp[i] * w.v[i] + w.w2[i] * w.x[i]);
+        (m < kAxialModes ? velAxial : velRadial) += w.v[i];
+    }
+    // each contact's force F: the friction at the slip that F leaves (Newton, kept inside a bracket:
+    // the residual F - friction(F) rises with F)
+    auto solve = [](auto&& residual, double start, double bound) {
+        double lo = -bound, hi = bound, F = std::clamp(start, lo, hi);
+        for (int it = 0; it < 12; ++it) {
+            const double r = residual(F);
+            if (std::abs(r) < 0.5) break;
+            (r > 0.0 ? hi : lo) = F;
+            const double d = residual(F + 1.0) - r;
+            double next = d > 1e-9 ? F - r / d : 0.5 * (lo + hi);
+            if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
+            F = next;
+        }
+        return F;
+    };
+    double F = 0.0, Fs = 0.0;
+    if (curve) { // the tread: lateral creep at the angle of attack
+        F = solve([&](double f) {
+            const double g = (V * psi - (velAxial + w.ymAxial * f)) / V;
+            return f - load * mu * std::tanh(g / kCreepSat) * (kMuKinetic + fall * std::exp(-std::abs(g) / kCreepFall));
+        }, w.force, 2.0 * load * kMuStatic + 1.0);
+    }
+    if (shoeN > 0.0) { // the shoe: sliding at the train's speed
+        Fs = solve([&](double f) {
+            const double slip = v - (velRadial + w.ymRadial * f);
+            return f - shoeN * std::tanh(slip / 1e-3) * (kShoeMu + kShoeMuLow * std::exp(-std::abs(slip) / kShoeFall));
+        }, w.shoeForce, 2.0 * shoeN * (kShoeMu + kShoeMuLow) + 1.0);
+    }
+    w.force = F, w.shoeForce = Fs;
+    // the flange rubbing the gauge face (the modes ring in its noise)
+    const double rub = curve ? kFlangeRub * load * std::clamp((600.0 - radius) / 450.0, 0.0, 1.0) * double(noise()) : 0.0;
+    double p = 0.0, energy = 0.0;
+    for (int m = 0; m < kSquealModes; ++m) {
+        const std::size_t i = std::size_t(m);
+        w.v[i] += dt * (m < kAxialModes ? F + rub : Fs) * w.invMass[i];
+        w.x[i] += dt * w.v[i];
+        p += w.rad[i] * w.v[i];
+        energy += w.v[i] * w.v[i];
+    }
+    w.energy = energy;
+    // the sound: the surface's acceleration; then the ground's reflection, its path a little longer
+    // (wheel and ear heights over the listener's distance) and wandering with the air's turbulence
+    // the rail's lateral response to the contact's broadband force (the stick-slip's harmonics go
+    // into the wheel: through the rail they stood as fixed whining lines at 1.6-3 kHz): its velocity (the force over a
+    // smooth mobility), radiating with an efficiency that rises ~6 dB per octave to kRailLateralHp
+    // what drives it: the sliding's roughness noise — the surfaces'
+    // asperities striking as they slide across each other (lateral slip at Vψ): broadband, in
+    // proportion to the friction and how fast it slides (Akay's roughness noise)
+    const double slide = curve ? std::min(1.0, V * psi / 0.05) : 0.0;
+    roughness_ += (double(noise()) - roughness_) * (1.0 - std::exp(-2.0 * kPi * kSlideRoughnessHz * dt)); // (an asperity's strike lasts ~15 µs)
+    const double fluct = rub + kSlideRoughness * load * kMuKinetic * slide * roughness_;
+    const double ra = std::exp(-2.0 * kPi * kRailLateralHp * dt);
+    railLatHp_ = ra * (railLatHp_ + fluct - railLatIn_), railLatIn_ = fluct;
+    const double direct = ((p - w.lastP) / dt * 1e-3 + kRailLateral * railLatHp_) * kSquealGain;
+    w.lastP = p;
+    echo_[std::size_t(echoAt_)] = float(direct);
+    turbulence_ += (double(noise()) * 1.7 - turbulence_) * dt * 12.0;
+    const double r = std::max(distance_, 1.0);
+    const double extra = std::sqrt(r * r + (kWheelHeight + kEarHeight) * (kWheelHeight + kEarHeight)) - std::sqrt(r * r + (kEarHeight - kWheelHeight) * (kEarHeight - kWheelHeight));
+    const double delay = std::clamp(extra / kSoundSpeed * (1.0 + 0.08 * turbulence_) * fs_, 1.0, double(echo_.size() - 2));
+    const double at = double(echoAt_) - delay + double(echo_.size());
+    const int i0 = int(at) % int(echo_.size());
+    const double fr = at - std::floor(at);
+    const double reflected = (1.0 - fr) * echo_[std::size_t(i0)] + fr * echo_[std::size_t((i0 + 1) % int(echo_.size()))];
+    echoAt_ = (echoAt_ + 1) % int(echo_.size());
+    return (direct + kGroundReflection * reflected) * std::min(1.0, v / 2.0 + double(shoe));
 }
 
 int railAxles(const RailVehicle& v, double carCentre, double carLength, double frontAxle, double rearAxle, bool firstCar, std::array<double, 8>& out) {

@@ -29,7 +29,7 @@ const std::unordered_map<std::string, Var>& variableNames() {
         {"constspeed", Var::ConstSpeed}, {"hasconstspeed", Var::HasConstSpeed}, {"hasplugin", Var::HasPlugin},
         {"pluginstate", Var::PluginState}, {"safety", Var::Safety}, {"mainreservoir", Var::MainReservoir}, {"emergencyreservoir", Var::EmergencyReservoir},
         {"brakepipe", Var::BrakePipe}, {"brakecylinder", Var::BrakeCylinder}, {"straightairpipe", Var::StraightAirPipe},
-        {"equalizingreservoir", Var::EqualizingReservoir}, {"section", Var::Section}, {"switchposition", Var::SwitchPosition}, {"klaxon", Var::Klaxon},
+        {"equalizingreservoir", Var::EqualizingReservoir}, {"section", Var::Section}, {"platformdoors", Var::PlatformDoors}, {"signalroute", Var::SignalRoute}, {"boarddest", Var::BoardDest}, {"boardkind", Var::BoardKind}, {"boardwhere", Var::BoardWhere}, {"boardstate", Var::BoardState}, {"boardplace", Var::BoardPlace}, {"boardmode", Var::BoardMode}, {"boardmodedest", Var::BoardModeDest}, {"boardmodekind", Var::BoardModeKind}, {"boardmodenext", Var::BoardModeNext}, {"switchposition", Var::SwitchPosition}, {"klaxon", Var::Klaxon},
         {"primaryklaxon", Var::PrimaryKlaxon}, {"secondaryklaxon", Var::SecondaryKlaxon}, {"musicklaxon", Var::MusicKlaxon},
         {"passalarm", Var::PassAlarm}, {"pilotlamp", Var::PilotLamp}, {"stationadjustalarm", Var::StationAdjustAlarm},
         {"headlights", Var::Headlights}, {"wiperposition", Var::WiperPosition}, {"routelimit", Var::RouteLimit},
@@ -295,6 +295,17 @@ std::shared_ptr<Function> Function::compile(std::string_view infix, std::string*
         if (error) *error = err.empty() ? "empty expression" : err;
         return nullptr;
     }
+    fn->constant_ = fn->code_.size() == 1 && fn->code_[0].op == Op::Const;
+    return fn;
+}
+
+std::shared_ptr<Function> Function::fromCode(std::vector<Instr> code, std::string source) {
+    if (code.empty()) return nullptr;
+    for (const Instr& in : code)
+        if (in.op > Op::RandomInt || ((in.op == Op::Var || in.op == Op::VarIdx) && in.var >= unsigned(Var::Count))) return nullptr;
+    auto fn = std::make_shared<Function>();
+    fn->code_ = std::move(code);
+    fn->source_ = std::move(source);
     fn->constant_ = fn->code_.size() == 1 && fn->code_[0].op == Op::Const;
     return fn;
 }

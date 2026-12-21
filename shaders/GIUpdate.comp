@@ -41,7 +41,7 @@ void main() {
     if (lane < rays) {
         uvec2 r = GIRayRef(c.rays).r[probe * rays + lane];
         vec2 a = unpackHalf2x16(r.x), b = unpackHalf2x16(r.y);
-        sRay[lane] = vec4(a, b);
+        sRay[lane] = vec4(a, b.x, min(abs(b.y), c.camFrac.w * 24.0));
         sDir[lane] = giRayDirection(mat3(vol.v.rotation), rays, lane);
         if (b.y < 0.0) atomicAdd(sBack, 1u);
     }
@@ -76,7 +76,7 @@ void main() {
             if (c1 <= 0.0) continue;
             float c2 = c1 * c1, c4 = c2 * c2, c8 = c4 * c4, c16 = c8 * c8, c32 = c16 * c16;
             float w = c32 * c16 * c2; // cos^50
-            float r = min(abs(sRay[i].a), maxDist);
+            float r = sRay[i].a;
             sum += w * vec2(r, r * r), ws += w;
         }
         vec2 m = ws > 1e-6 ? sum / ws : vec2(maxDist, maxDist * maxDist);

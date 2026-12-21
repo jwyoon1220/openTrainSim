@@ -5,7 +5,8 @@
 //
 //  * Setting a route: no conflicting route set, its edges clear, no switch it needs locked the
 //    other way; its switches are thrown and locked. A set route releases itself once a train has
-//    run into it and left it again (all its edges clear after one was occupied).
+//    run into it and left it again (all its edges clear after one was occupied), or stands on its
+//    last track only (sectional release: an arrival route at the platform).
 //  * Throwing a switch: refused while a set route locks it or a train stands on it (within
 //    50 m of it on the edges meeting there).
 //  * The AI trains and the player's `K` throw only switches that are not locked (WorldTrack).

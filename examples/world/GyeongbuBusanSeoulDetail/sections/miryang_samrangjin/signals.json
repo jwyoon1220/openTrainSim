@@ -1,0 +1,26 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signals": [
+    { "id": "s1", "edge": "e2", "offset": 1037.13, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s2", "edge": "e4", "offset": 296.84, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s3", "edge": "e5", "offset": 26.67, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s4", "edge": "e7", "offset": 902.65, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s5", "edge": "e10", "offset": 156.7, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s6", "edge": "e12", "offset": 510.61, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s7", "edge": "e14", "offset": 788.17, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s8", "edge": "e19", "offset": 56.54, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s9", "edge": "e20", "offset": 990.38, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s10", "edge": "e23", "offset": 59.28, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s11", "edge": "e24", "offset": 208.8, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s12", "edge": "e27", "offset": 1226.12, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s13", "edge": "e27", "offset": 26.18, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s14", "edge": "e30", "offset": 420.89, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s15", "edge": "e30", "offset": 1620.87, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s16", "edge": "e33", "offset": 739.22, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s17", "edge": "e34", "offset": 55.31, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s18", "edge": "e35", "offset": 180.68, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "d1", "edge": "e6", "offset": 283.1, "facing": "forward", "kind": "distant", "aspects": 3 },
+    { "id": "d2", "edge": "e14", "offset": 1024.81, "facing": "forward", "kind": "distant", "aspects": 3 },
+    { "id": "r2", "edge": "e14", "offset": 1574.81, "facing": "forward", "kind": "repeating", "aspects": 3 }
+  ]
+}

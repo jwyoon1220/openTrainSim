@@ -1,0 +1,25 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "objects": [
+    { "id": "o1", "file": "assets/korail/psd_frame.csv", "edge": "e1", "offset": 281.71, "facing": "backward", "x": 1.7, "y": 1.15, "to": 471.71, "every": 10 },
+    { "id": "o2", "file": "assets/korail/psd_leaves.animated", "edge": "e1", "offset": 281.71, "facing": "backward", "x": 1.7, "y": 1.15, "to": 471.71, "every": 10, "platform": "p1" },
+    { "id": "o3", "file": "assets/korail/stations/pyeongtaekjije/header_up_l.animated", "edge": "e1", "offset": 281.71, "facing": "backward", "x": 1.7, "y": 1.15, "to": 471.71, "every": 10 },
+    { "id": "o4", "file": "assets/korail/psd_status.animated", "edge": "e1", "offset": 472.71, "facing": "forward", "x": -2.15, "y": 1.15, "platform": "p1" },
+    { "id": "o5", "file": "assets/korail/control_box.csv", "edge": "e1", "offset": 464.71, "facing": "backward", "x": 2.9, "y": 1.15 },
+    { "id": "o6", "file": "assets/korail/clock.animated", "edge": "e1", "offset": 367.85, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o7", "file": "assets/korail/train_info.animated", "edge": "e1", "offset": 342.85, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p1" },
+    { "id": "o8", "file": "assets/korail/train_info.animated", "edge": "e1", "offset": 392.85, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p1" },
+    { "id": "o9", "file": "assets/korail/stations/pyeongtaekjije/pillar.csv", "edge": "e1", "offset": 322.85, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o10", "file": "assets/korail/stations/pyeongtaekjije/pillar.csv", "edge": "e1", "offset": 412.85, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o11", "file": "assets/korail/psd_frame.csv", "edge": "e4", "offset": 246.69, "facing": "backward", "x": 1.7, "y": 1.15, "to": 436.69, "every": 10 },
+    { "id": "o12", "file": "assets/korail/psd_leaves.animated", "edge": "e4", "offset": 246.69, "facing": "backward", "x": 1.7, "y": 1.15, "to": 436.69, "every": 10, "platform": "p2" },
+    { "id": "o13", "file": "assets/korail/stations/pyeongtaekjije/header_down_l.animated", "edge": "e4", "offset": 246.69, "facing": "backward", "x": 1.7, "y": 1.15, "to": 436.69, "every": 10 },
+    { "id": "o14", "file": "assets/korail/psd_status.animated", "edge": "e4", "offset": 437.69, "facing": "forward", "x": -2.15, "y": 1.15, "platform": "p2" },
+    { "id": "o15", "file": "assets/korail/control_box.csv", "edge": "e4", "offset": 429.69, "facing": "backward", "x": 2.9, "y": 1.15 },
+    { "id": "o16", "file": "assets/korail/clock.animated", "edge": "e4", "offset": 332.76, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o17", "file": "assets/korail/train_info.animated", "edge": "e4", "offset": 307.76, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p2" },
+    { "id": "o18", "file": "assets/korail/train_info.animated", "edge": "e4", "offset": 357.76, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p2" },
+    { "id": "o19", "file": "assets/korail/stations/pyeongtaekjije/pillar.csv", "edge": "e4", "offset": 287.76, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o20", "file": "assets/korail/stations/pyeongtaekjije/pillar.csv", "edge": "e4", "offset": 377.76, "facing": "forward", "x": -3.7, "y": 1.15 }
+  ]
+}

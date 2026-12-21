@@ -1,0 +1,32 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "routes": [
+    { "id": "r1", "entry": "home1", "path": ["e1", "e2", "e3"] },
+    { "id": "r2", "entry": "home2", "path": ["e6", "e7", "e12", "e20", "e21"] },
+    { "id": "r3", "entry": "home2", "exit": "start6", "path": ["e6", "e7", "e12", "e20", "e4", "e5"] },
+    { "id": "r4", "entry": "home2", "path": ["e6", "e7", "e8"] },
+    { "id": "r5", "entry": "home3", "exit": "start5", "path": ["e18"] },
+    { "id": "r6", "entry": "home4", "path": ["e19", "e20", "e21"] },
+    { "id": "r7", "entry": "home4", "exit": "start6", "path": ["e19", "e20", "e4", "e5"] },
+    { "id": "r8", "entry": "start5", "path": ["e18", "e15", "e11"] },
+    { "id": "r9", "entry": "start5", "path": ["e18", "e15", "e16", "e13", "e2", "e3"] },
+    { "id": "r10", "entry": "start5", "path": ["e18", "e15", "e16", "e17"] },
+    { "id": "r11", "entry": "start6", "path": ["e5"] },
+    { "id": "r12", "entry": "shunt7", "exit": "start6", "path": ["e9", "e5"] },
+    { "id": "r13", "entry": "shunt8", "path": ["e10", "e15", "e11"] },
+    { "id": "r14", "entry": "shunt8", "path": ["e10", "e15", "e16", "e13", "e2", "e3"] },
+    { "id": "r15", "entry": "shunt8", "path": ["e10", "e15", "e16", "e17"] },
+    { "id": "r16", "entry": "shunt9", "path": ["e11", "e15", "e10"] },
+    { "id": "r17", "entry": "shunt9", "path": ["e11", "e15", "e18"] },
+    { "id": "r18", "entry": "shunt10", "path": ["e21", "e20", "e12", "e7", "e14", "e3"] },
+    { "id": "r19", "entry": "shunt10", "path": ["e21", "e20", "e12", "e7", "e6"] },
+    { "id": "r20", "entry": "shunt10", "path": ["e21", "e20", "e19"] },
+    { "id": "r21", "entry": "call11", "path": ["e1", "e2", "e3"] },
+    { "id": "r22", "entry": "call13", "path": ["e6", "e7", "e12", "e20", "e21"] },
+    { "id": "r23", "entry": "call13", "exit": "start6", "path": ["e6", "e7", "e12", "e20", "e4", "e5"] },
+    { "id": "r24", "entry": "call13", "path": ["e6", "e7", "e8"] },
+    { "id": "r25", "entry": "call15", "exit": "start5", "path": ["e18"] },
+    { "id": "r26", "entry": "call17", "path": ["e19", "e20", "e21"] },
+    { "id": "r27", "entry": "call17", "exit": "start6", "path": ["e19", "e20", "e4", "e5"] }
+  ]
+}

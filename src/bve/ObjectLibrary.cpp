@@ -1,5 +1,6 @@
 #include "bve/ObjectLibrary.hpp"
 
+#include "bve/AssetPack.hpp"
 #include "bve/GLTF.hpp"
 #include "bve/MeshBuilder.hpp"
 #include "phx/core/Log.hpp"
@@ -39,6 +40,18 @@ ObjectId ObjectLibrary::intern(const std::filesystem::path& path, const ObjectVa
     return id;
 }
 
+void ObjectLibrary::addPack(std::shared_ptr<const AssetPack> pack) {
+    std::lock_guard lock(mutex_);
+    packs_.push_back(std::move(pack));
+}
+
+const AssetPack* ObjectLibrary::packOf(const std::filesystem::path& path) const {
+    std::lock_guard lock(mutex_);
+    for (const auto& p : packs_)
+        if (p->has(path)) return p.get();
+    return nullptr;
+}
+
 bool ObjectLibrary::load(ObjectId id) {
     ObjectRecord& r = (*this)[id];
     LoadState expected = LoadState::Unloaded;
@@ -46,8 +59,10 @@ bool ObjectLibrary::load(ObjectId id) {
     ++parseCount;
     std::string err;
     bool ok = false;
+    const AssetPack* pack = r.build || r.generated ? nullptr : packOf(r.path);
+    if (pack) ++packLoads_;
     if (r.kind == ObjectKind::Animated) {
-        if (auto def = loadAnimated(r.path, *this)) {
+        if (auto def = pack ? pack->animated(r.path, *this) : loadAnimated(r.path, *this)) {
             r.anim = std::make_shared<AnimatedDef>(std::move(*def));
             r.radius = 0.0f;
             ok = true;
@@ -58,6 +73,7 @@ bool ObjectLibrary::load(ObjectId id) {
         const std::string ext = lower(r.path.extension().string());
         auto loaded = [&]() -> Expected<StaticMesh> {
             if (r.build) return r.build();
+            if (pack) return pack->mesh(r.path);
             if (ext == ".glb" || ext == ".gltf") { // whole scene as one static object
                 const auto scene = loadGltf(r.path);
                 if (!scene) return Unexpected(scene.error());

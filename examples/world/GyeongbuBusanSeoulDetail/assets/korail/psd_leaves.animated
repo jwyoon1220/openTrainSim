@@ -1,0 +1,21 @@
+; 스크린도어 문짝 네 짝: 승강장의 스크린도어가 열리는 만큼(platformdoors, 0 … 1) 옆으로 밀립니다
+[Object]
+States = psd_leaf_l.csv
+Position = 0, 0, 2.5
+TranslateZFunction = -0.95 * platformdoors
+
+[Object]
+States = psd_leaf_r.csv
+Position = 0, 0, 2.5
+TranslateZFunction = 0.95 * platformdoors
+
+[Object]
+States = psd_leaf_l.csv
+Position = 0, 0, 7.5
+TranslateZFunction = -0.95 * platformdoors
+
+[Object]
+States = psd_leaf_r.csv
+Position = 0, 0, 7.5
+TranslateZFunction = 0.95 * platformdoors
+

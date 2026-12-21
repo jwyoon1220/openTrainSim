@@ -9,6 +9,7 @@
 #include "util/Expected.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +24,8 @@ public:
     [[nodiscard]] virtual Expected<std::string> read(std::string_view path) const = 0;
     // For messages: the directory or archive.
     [[nodiscard]] virtual std::string describe() const = 0;
+    // A directory package: where it is (its files are read from there as they are); else none.
+    [[nodiscard]] virtual std::optional<std::filesystem::path> directory() const { return std::nullopt; }
 };
 
 // A package-relative path is well formed (see above).
@@ -34,6 +37,7 @@ public:
     [[nodiscard]] Expected<std::vector<std::string>> list() const override;
     [[nodiscard]] Expected<std::string> read(std::string_view path) const override;
     [[nodiscard]] std::string describe() const override { return root_.string(); }
+    [[nodiscard]] std::optional<std::filesystem::path> directory() const override { return root_; }
 
 private:
     std::filesystem::path root_;

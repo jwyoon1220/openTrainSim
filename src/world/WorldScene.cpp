@@ -1,8 +1,8 @@
 #include "world/WorldScene.hpp"
 
 #include "phx/core/Log.hpp"
+#include "util/JSON.hpp"
 #include "route/NativeRoute.hpp"
-#include "route/ScreenDoors.hpp"
 #include "world/WorldCatenary.hpp"
 #include "world/WorldTurnouts.hpp"
 #include "world/WorldTerrain.hpp"
@@ -30,6 +30,7 @@ constexpr double kKmPostSide = -2.5; // 거리표: left of growing chainage (m f
 } // namespace
 
 WorldScene::WorldScene(const WorldTrack& track, ObjectLibrary& lib) : track_(track), lib_(lib), registry_(lib) {
+    railCuts_ = turnoutRailCuts(track);
     const rail::RailSnapshot& s = track.snapshot;
     // every partition's bounds from its edges' ends and middles (the skeleton: always resident)
     parts_.resize(s.parts.size());
@@ -47,11 +48,20 @@ WorldScene::WorldScene(const WorldTrack& track, ObjectLibrary& lib) : track_(tra
         for (const glm::dvec3& q : pts) r = std::max(r, glm::length(q - c));
         parts_[p].centre = c, parts_[p].radius = r;
     }
-    for (int a = 0; a <= 4; ++a)
-        signalHeads_[std::size_t(a)] = lib.addProcedural(std::format("world-signal-{}", a), [a] { return nativeSignalMesh(a); });
-    for (int a = 0; a < 2; ++a) shuntHeads_[std::size_t(a)] = lib.addProcedural(std::format("world-shunt-signal-{}", a), [a] { return nativeShuntSignalMesh(a == 1); });
+    for (int a = 0; a <= 5; ++a)
+        signalHeads_[std::size_t(a)] = lib.addProcedural(std::format("world-signal-v2-{}", a), [a] { return nativeSignalMesh(a); });
+    for (int a = 0; a < 2; ++a) shuntHeads_[std::size_t(a)] = lib.addProcedural(std::format("world-shunt-signal-v2-{}", a), [a] { return nativeShuntSignalMesh(a == 1); });
+    for (int a = 0; a <= 5; ++a) homeHeads_[std::size_t(a)] = lib.addProcedural(std::format("world-home-signal-{}", a), [a] { return nativeSignalMesh(a, true); });
+    for (int a = 0; a < 3; ++a) startingHeads_[std::size_t(a)] = lib.addProcedural(std::format("world-starting-signal-v2-{}", a), [a] { return nativeStartingSignalMesh(a); });
+    for (int a = 0; a < 2; ++a) callingHeads_[std::size_t(a)] = lib.addProcedural(std::format("world-calling-on-signal-{}", a), [a] { return nativeCallingOnSignalMesh(a == 1); });
+    for (int a = 0; a < 4; ++a) repeatingHeads_[std::size_t(a)] = lib.addProcedural(std::format("world-repeating-signal-{}", a), [a] { return nativeRepeatingSignalMesh(a); });
     shunt_.resize(s.signals.size());
-    for (u32 i = 0; i < s.signals.size(); ++i) shunt_[i] = s.signals[i].kind == "shunt";
+    calling_.resize(s.signals.size());
+    repeating_.resize(s.signals.size());
+    starting_.resize(s.signals.size());
+    home_.resize(s.signals.size());
+    for (u32 i = 0; i < s.signals.size(); ++i) shunt_[i] = s.signals[i].kind == "shunt", starting_[i] = s.signals[i].kind == "starting", home_[i] = s.signals[i].kind == "home" || s.signals[i].kind == "protecting", // (엄호신호기: the home signal's head)
+        calling_[i] = s.signals[i].kind == "calling_on", repeating_[i] = s.signals[i].kind == "repeating";
 }
 
 std::size_t WorldScene::loadedParts() const { return std::size_t(std::ranges::count_if(parts_, &Partition::loaded)); }
@@ -61,7 +71,7 @@ void WorldScene::update(const glm::dvec3& camera, double load, double drop) {
         Partition& part = parts_[p];
         const double d = glm::length(part.centre - camera) - part.radius;
         if (!part.loaded && d < load) build(p), part.loaded = true;
-        else if (part.loaded && d > drop) part.loaded = false, part.placements.clear(), part.placements.shrink_to_fit();
+        else if (part.loaded && d > drop) part.loaded = false, part.placements.clear(), part.placements.shrink_to_fit(), part.dynamic.clear();
     }
 }
 
@@ -72,6 +82,14 @@ void WorldScene::setTerrain(const WorldTerrain* terrain) {
 }
 
 void WorldScene::build(u32 p) {
+    buildPlacements(p);
+    Partition& part = parts_[p];
+    part.dynamic.clear();
+    for (u32 i = 0; i < part.placements.size(); ++i)
+        if (part.placements[i].animated || part.placements[i].signal) part.dynamic.push_back(i);
+}
+
+void WorldScene::buildPlacements(u32 p) {
     const rail::RailSnapshot& s = track_.snapshot;
     std::vector<ScenePlacement>& out = parts_[p].placements;
     out.clear();
@@ -122,6 +140,12 @@ void WorldScene::build(u32 p) {
             spec.start = 0.0, spec.length = glm::length(p1 - p0), spec.gauge = gaugeM, spec.ground = false;
             spec.length = std::round(spec.length * 100.0) / 100.0;
             spec.strands.push_back({});
+            if (const auto c = railCuts_.find(ei); c != railCuts_.end()) // the crossings' inner rails are the turnout's
+                for (const RailCut& rc : c->second)
+                    if (rc.s1 > a && rc.s0 < a + spec.length) {
+                        if (rc.side == 0) spec.noSleepers.emplace_back(std::max(0.0, rc.s0 - a), std::min(spec.length, rc.s1 - a));
+                        else spec.gaps.push_back({0.0, rc.side, rc.s0 - a, rc.s1 - a});
+                    }
             out.push_back({registry_.get(spec), p0, glm::dmat3(right, upT, fwd), std::nullopt});
             a += l;
         }
@@ -143,17 +167,6 @@ void WorldScene::build(u32 p) {
         for (double a = std::max(0.0, pf.from); a < std::min(len, pf.to) - 1e-6; a += kPlatformPiece) {
             const auto [pos, rot] = frame(pf.edge, a, true);
             out.push_back({piece, pos + rot[0] * (side * kPlatformEdge), rot, std::nullopt});
-            if (!pf.screenDoors) continue;
-            // screen doors: the fixed frame, and the leaves the renderer slides with the doors' opening
-            out.push_back({psd::frameObject(lib_, side, kPlatformHeight), pos + rot[0] * (side * kPlatformEdge), rot, std::nullopt});
-            for (const double c : psd::kDoorways) {
-                const auto [lp, lr] = frame(pf.edge, std::min(len, a + c), true);
-                for (const int dir : {-1, 1}) {
-                    ScenePlacement leaf{psd::leafObject(lib_, side, kPlatformHeight, dir), lp + lr[0] * (side * kPlatformEdge), lr, std::nullopt};
-                    leaf.door = ScenePlacement::DoorLeaf{pi, f32(dir)};
-                    out.push_back(leaf);
-                }
-            }
         }
         // lamp posts down the platform's middle, every 20 m, their arms over the platform edge
         const ObjectId lamp = lib_.addProcedural(std::format("world-platform-lamp-{}", side), [side] { return nativePlatformLamp(side); });
@@ -188,9 +201,48 @@ void WorldScene::build(u32 p) {
         const rail::SignalDef& sg = s.signals[i];
         if (s.edgePart[sg.at.edge.index()] != p) continue;
         const auto [pos, rot] = frame(sg.at.edge, sg.at.offset, sg.facing == rail::Direction::Forward);
-        out.push_back({signalObject(i, 0), pos + rot[0] * (shunt_[i] ? kShuntSide : kSignalSide), rot, i});
-        if (!sg.track.empty() && !shunt_[i]) // 선번호표지 under the head
-            out.push_back({lib_.addProcedural("world-track-number/" + sg.track, [t = sg.track] { return nativeTrackNumberMesh(t); }), pos + rot[0] * kSignalSide, rot, std::nullopt});
+        out.push_back({signalObject(i, 0), pos + rot[0] * (shunt_[i] || calling_[i] || repeating_[i] ? kShuntSide : kSignalSide), rot, i}); // (the dwarfs closer in)
+    }
+    // the route's own objects (objects.json: screen doors, their panels, signal plates, clocks …),
+    // models from the package's assets/
+    for (u32 oi = 0; oi < s.objects.size(); ++oi) {
+        const rail::ObjectDef& o = s.objects[oi];
+        if (o.part != p) continue;
+        const auto root = assetRoots_.find(s.parts[o.part].package.str());
+        if (root == assetRoots_.end()) continue;
+        const ObjectId id = lib_.intern(root->second / std::filesystem::path(o.file));
+        const bool animated = lib_[id].kind == ObjectKind::Animated;
+        // a train information board: <model>.board.json lists its destinations ({"destinations": [...]})
+        std::shared_ptr<const ScenePlacement::Animated::Names> destinations;
+        if (animated) {
+            const std::filesystem::path side = (root->second / std::filesystem::path(o.file)).replace_extension(".board.json");
+            const auto it = boards_.find(side.string());
+            if (it != boards_.end()) destinations = it->second;
+            else {
+                if (const auto j = JSON::parseFile(side)) {
+                    auto names = std::make_shared<ScenePlacement::Animated::Names>();
+                    for (const JSON& d : (*j)["destinations"].items()) names->destinations.push_back(d.string());
+                    for (const JSON& d : (*j)["stations"].items()) names->stations.push_back(d.string());
+                    destinations = names;
+                }
+                boards_[side.string()] = destinations;
+            }
+        }
+        if (static const bool debug = std::getenv("OTS_WORLD_DEBUG") != nullptr; debug && k0Logged_.insert(id).second) {
+            const bool ok = lib_.load(id);
+            phx::log::info("world object {}: {} ({} triangles){}", o.file, ok ? "ready" : "failed", lib_[id].triangles, lib_[id].error.empty() ? "" : ": " + lib_[id].error);
+        }
+        const double len = s.topology.edge(o.at.edge).length, c = std::cos(o.yaw * 0.017453292519943295), sn = std::sin(o.yaw * 0.017453292519943295);
+        u32 k = 0;
+        for (double at = o.at.offset; at <= std::min(len, std::max(o.to, o.at.offset)) + 1e-6; at += o.every, ++k) {
+            const auto [pos, rot] = frame(o.at.edge, std::min(at, len), o.facing == rail::Direction::Forward);
+            // yaw: clockwise from above about the local up
+            const glm::dmat3 r(rot[0] * c - rot[2] * sn, rot[1], rot[2] * c + rot[0] * sn);
+            ScenePlacement q{id, pos + rot[0] * o.x + rot[1] * o.y, r, std::nullopt};
+            if (animated) q.animated = ScenePlacement::Animated{(u64(oi) << 20) | k, o.signal, o.platform, destinations};
+            out.push_back(q);
+            if (o.every <= 0.0) break;
+        }
     }
     // signs (표지): beside the track on the left of their way, as the signals; the buffer stop on it
     for (const rail::SignDef& sg : s.signs) {

@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.section.gupo_mora",
+  "uuid": "7e00f603-b653-4345-b1d0-ebef55bee4d0",
+  "frame": { "origin": [35.1973367, 128.99129269, 34.725] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic" },
+  "verification": "unverified",
+  "existence": "existing"
+}

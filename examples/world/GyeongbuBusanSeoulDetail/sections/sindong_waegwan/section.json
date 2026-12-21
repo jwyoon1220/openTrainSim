@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.section.sindong_waegwan",
+  "uuid": "8c5862d4-fa96-4677-94e8-b461c2c2bad5",
+  "frame": { "origin": [35.96943637, 128.44218185, 73.133] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic", "platforms": "approximate" },
+  "verification": "unverified",
+  "existence": "existing"
+}

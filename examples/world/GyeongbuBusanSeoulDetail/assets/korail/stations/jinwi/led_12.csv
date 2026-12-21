@@ -1,0 +1,14 @@
+; 진위 출입문 위 LED 12쪽
+CreateMeshBuilder
+AddVertex, 0.677, 2.3117, -0.65
+AddVertex, 0.677, 2.3117, 0.65
+AddVertex, 0.677, 2.5283, 0.65
+AddVertex, 0.677, 2.5283, -0.65
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, ../../textures/st_jinwi_led.png
+SetTextureCoordinates, 0, 0, 1
+SetTextureCoordinates, 1, 1, 1
+SetTextureCoordinates, 2, 1, 0.9231
+SetTextureCoordinates, 3, 0, 0.9231
+SetBlendMode, Additive

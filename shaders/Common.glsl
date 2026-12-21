@@ -35,7 +35,7 @@ struct Frame {
     vec4 routeSun;
     vec4 routeAmbient;
     vec4 weather;              // x: cloud cover, y: wetness, z: snow, w: fog density (1/m)
-    vec4 precipitation;        // xyz: camera position modulo the particle box, w: rain
+    vec4 precipitation;        // xyz: camera minus particle drift modulo the particle box, w: rain
     uint64_t envLight;
     uint64_t lights;
     vec4 clouds;               // x: base (m), y: thickness, z: coverage, w: darkness
@@ -44,6 +44,8 @@ struct Frame {
     uint64_t tlas;             // this frame's TLAS (RayScene.glsl), 0: no ray queries
     uint64_t exposure;         // Exposure* (the eye's adaptation), 0: none
     uint64_t rayGeometries;    // the TLAS's hit records
+    vec2 precipWind;           // horizontal velocity near the ground (m/s)
+    vec2 cloudVolume;          // x: the clouds' 3D noise atlas slot (Clouds.glsl), 0: none yet
 };
 // the GPU-driven scene (src/render/GPUTypes.hpp)
 struct SceneInstance { vec4 row0; vec4 row1; vec4 row2; uint object; uint lod; float lodDistance; float maxDistance; uint flags; float brightness; uint pad0; uint pad1; };
@@ -118,6 +120,7 @@ float sunShadow(Frame fr, vec3 pos, vec3 n, float ndl) {
     if (cascades == 0) return 1.0;
     float size = fr.shadowParams.y;
     uint slot = uint(fr.shadowParams.z);
+    float visibility = 0.0, remaining = 1.0;
     for (int k = 0; k < cascades; ++k) {
         // normal offset grows at grazing angles
         vec3 p = pos + n * fr.shadowCascade[k].x * (1.5 + 2.0 * (1.0 - ndl));
@@ -140,9 +143,14 @@ float sunShadow(Frame fr, vec3 pos, vec3 n, float ndl) {
         float lit = sum / 9.0;
         // fade out towards the end of the shadowed range
         if (k == cascades - 1) lit = mix(lit, 1.0, smoothstep(0.85, 1.0, length(pos) / fr.shadowCascade[k].y));
-        return mix(1.0, lit, fr.shadowParams.w);
+        // Cross-fade only in the outer strip of each tile, inside the PCF guard.
+        float edge = max(abs(c.x), abs(c.y));
+        float blend = smoothstep(0.90, 1.0 - margin, edge);
+        visibility += remaining * (1.0 - blend) * lit;
+        remaining *= blend;
+        if (remaining == 0.0) break;
     }
-    return 1.0;
+    return mix(1.0, visibility + remaining, fr.shadowParams.w);
 }
 
 // Motion vector (previous − current) in UV units from unjittered clip positions.

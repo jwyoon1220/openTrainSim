@@ -23,6 +23,7 @@ struct HUDOptions {
     std::string message; // transient message (e.g. "Paused")
     std::string audio;   // sound statistics line (stats panel)
     std::vector<std::string> runtime; // the PHX runtime monitor panel (empty: hidden; drawn by buildRuntimeMonitor)
+    std::vector<std::pair<std::string, u32>> serviceLines; // 운행 모드: the service's timetable lines (text, colour)
     std::string tooltip; // cab element under the mouse
     f32 tooltipX = 0, tooltipY = 0;
 };

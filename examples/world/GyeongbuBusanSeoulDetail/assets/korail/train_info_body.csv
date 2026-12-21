@@ -1,0 +1,137 @@
+; 열차 안내 LED 함 (사진: 3줄, 양면)
+CreateMeshBuilder
+AddVertex, -0.05, 0, -0.05
+AddVertex, 0.05, 0, -0.05
+AddVertex, 0.05, 3.75, -0.05
+AddVertex, -0.05, 3.75, -0.05
+AddVertex, -0.05, 0, 0.05
+AddVertex, 0.05, 0, 0.05
+AddVertex, 0.05, 3.75, 0.05
+AddVertex, -0.05, 3.75, 0.05
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 206, 209, 213
+CreateMeshBuilder
+AddVertex, -0.8, 3.7, -0.04
+AddVertex, 0.8, 3.7, -0.04
+AddVertex, 0.8, 3.77, -0.04
+AddVertex, -0.8, 3.77, -0.04
+AddVertex, -0.8, 3.7, 0.04
+AddVertex, 0.8, 3.7, 0.04
+AddVertex, 0.8, 3.77, 0.04
+AddVertex, -0.8, 3.77, 0.04
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 206, 209, 213
+CreateMeshBuilder
+AddVertex, -0.58, 3.2, -0.03
+AddVertex, -0.52, 3.2, -0.03
+AddVertex, -0.52, 3.71, -0.03
+AddVertex, -0.58, 3.71, -0.03
+AddVertex, -0.58, 3.2, 0.03
+AddVertex, -0.52, 3.2, 0.03
+AddVertex, -0.52, 3.71, 0.03
+AddVertex, -0.58, 3.71, 0.03
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 150, 152, 150
+CreateMeshBuilder
+AddVertex, 0.52, 3.2, -0.03
+AddVertex, 0.58, 3.2, -0.03
+AddVertex, 0.58, 3.71, -0.03
+AddVertex, 0.52, 3.71, -0.03
+AddVertex, 0.52, 3.2, 0.03
+AddVertex, 0.58, 3.2, 0.03
+AddVertex, 0.58, 3.71, 0.03
+AddVertex, 0.52, 3.71, 0.03
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 150, 152, 150
+CreateMeshBuilder
+AddVertex, -1.02, 2.4, -0.13
+AddVertex, 1.02, 2.4, -0.13
+AddVertex, 1.02, 3.2, -0.13
+AddVertex, -1.02, 3.2, -0.13
+AddVertex, -1.02, 2.4, 0.13
+AddVertex, 1.02, 2.4, 0.13
+AddVertex, 1.02, 3.2, 0.13
+AddVertex, -1.02, 3.2, 0.13
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 96, 98, 100
+CreateMeshBuilder
+AddVertex, -0.75, 2.39, -0.08
+AddVertex, -0.25, 2.39, -0.08
+AddVertex, -0.25, 2.4, -0.08
+AddVertex, -0.75, 2.4, -0.08
+AddVertex, -0.75, 2.39, 0.08
+AddVertex, -0.25, 2.39, 0.08
+AddVertex, -0.25, 2.4, 0.08
+AddVertex, -0.75, 2.4, 0.08
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 40, 40, 42
+CreateMeshBuilder
+AddVertex, 0.25, 2.39, -0.08
+AddVertex, 0.75, 2.39, -0.08
+AddVertex, 0.75, 2.4, -0.08
+AddVertex, 0.25, 2.4, -0.08
+AddVertex, 0.25, 2.39, 0.08
+AddVertex, 0.75, 2.39, 0.08
+AddVertex, 0.75, 2.4, 0.08
+AddVertex, 0.25, 2.4, 0.08
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 40, 40, 42
+CreateMeshBuilder
+AddVertex, -0.92, 2.49, -0.131
+AddVertex, 0.92, 2.49, -0.131
+AddVertex, 0.92, 3.11, -0.131
+AddVertex, -0.92, 3.11, -0.131
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, textures/ti_panel.png
+SetTextureCoordinates, 0, 0, 1
+SetTextureCoordinates, 1, 1, 1
+SetTextureCoordinates, 2, 1, 0
+SetTextureCoordinates, 3, 0, 0
+CreateMeshBuilder
+AddVertex, 0.92, 2.49, 0.131
+AddVertex, -0.92, 2.49, 0.131
+AddVertex, -0.92, 3.11, 0.131
+AddVertex, 0.92, 3.11, 0.131
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, textures/ti_panel.png
+SetTextureCoordinates, 0, 0, 1
+SetTextureCoordinates, 1, 1, 1
+SetTextureCoordinates, 2, 1, 0
+SetTextureCoordinates, 3, 0, 0

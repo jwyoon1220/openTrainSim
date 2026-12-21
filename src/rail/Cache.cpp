@@ -20,11 +20,11 @@ constexpr std::size_t kAlign = 64, kHeaderSize = 40, kSectionEntry = 32;
 
 enum Kind : u32 {
     StrBlob = 1, StrOffsets, Nodes, Edges, Switches, Transitions, Conditions, Frames, Geometry, HElems, VElems, Cant, Attributes,
-    Ports, Signals, Platforms, Blocks, BlockEdges, Routes, RouteSteps, RouteSwitches, Parts, EdgeParts, LrsRefs, LrsIntervals, LrsEquations, Signs, Neutrals,
+    Ports, Signals, Platforms, Blocks, BlockEdges, Routes, RouteSteps, RouteSwitches, Parts, EdgeParts, LrsRefs, LrsIntervals, LrsEquations, Signs, Neutrals, Objects,
     KindEnd
 };
 // bytes per record of each kind (0: the blob, any size)
-constexpr std::array<std::size_t, KindEnd> kRecord{0, 0, 4, 4, 24, 8, 16, 8, 24, 64, 32, 24, 16, 48, 12, 32, 36, 12, 4, 28, 8, 8, 40, 4, 28, 40, 32, 32, 24};
+constexpr std::array<std::size_t, KindEnd> kRecord{0, 0, 4, 4, 24, 8, 16, 8, 24, 64, 32, 24, 16, 48, 12, 32, 36, 12, 4, 28, 8, 8, 40, 4, 28, 40, 32, 32, 24, 80};
 
 void put32(std::string& o, u32 v) {
     for (int i = 0; i < 4; ++i) o.push_back(char((v >> (8 * i)) & 0xFF));
@@ -102,6 +102,7 @@ void encode(const RailSnapshot& s, Writer& w) {
         std::string& o = w.sec(Attributes);
         put32(o, u32(a.gauges[0]) | (u32(a.gauges[1]) << 16)), put32(o, w.str(a.electrification)), put32(o, w.str(a.signalling)), put32(o, u32(a.allowed));
         putf(o, a.maxSpeed), putf(o, a.axleLoad), putf(o, a.maxHeight), putf(o, a.maxWidth);
+        put32(o, a.track), put32(o, a.main ? 1u : 0u);
     }
     w.count(Attributes, s.attributes.size());
     for (const NamedPort& p : s.ports) put32(w.sec(Ports), w.str(p.id)), put32(w.sec(Ports), p.port.index()), put32(w.sec(Ports), p.joined.v);
@@ -113,7 +114,7 @@ void encode(const RailSnapshot& s, Writer& w) {
     w.count(Signals, s.signals.size());
     for (const PlatformDef& x : s.platforms) {
         std::string& o = w.sec(Platforms);
-        put32(o, w.str(x.id)), put32(o, x.edge.index()), put32(o, u32(i32(x.side))), put32(o, x.part), put32(o, x.screenDoors ? 1u : 0u), putf(o, x.from), putf(o, x.to);
+        put32(o, w.str(x.id)), put32(o, x.edge.index()), put32(o, u32(i32(x.side))), put32(o, x.part), put32(o, x.screenDoors ? 1u : 0u), put32(o, x.number), putf(o, x.from), putf(o, x.to);
     }
     w.count(Platforms, s.platforms.size());
     for (const SignDef& x : s.signs) {
@@ -126,6 +127,12 @@ void encode(const RailSnapshot& s, Writer& w) {
         put32(o, w.str(x.id)), put32(o, x.edge.index()), putf(o, x.from), putf(o, x.to);
     }
     w.count(Neutrals, s.neutralSections.size());
+    for (const ObjectDef& x : s.objects) {
+        std::string& o = w.sec(Objects);
+        put32(o, w.str(x.id)), put32(o, x.at.edge.index()), put32(o, u32(x.facing)), put32(o, w.str(x.file)), put32(o, x.part), put32(o, x.signal), put32(o, x.platform), put32(o, 0);
+        putf(o, x.at.offset), putf(o, x.x), putf(o, x.y), putf(o, x.yaw), putf(o, x.to), putf(o, x.every);
+    }
+    w.count(Objects, s.objects.size());
     u64 nbe = 0;
     for (const BlockDef& x : s.blocks) {
         put32(w.sec(Blocks), w.str(x.id)), put32(w.sec(Blocks), u32(nbe)), put32(w.sec(Blocks), u32(x.edges.size()));
@@ -526,6 +533,7 @@ Expected<RailSnapshot> readCacheImpl(std::string_view bytes, LazyInfo* lazy) {
             if (d > 2) why = "direction";
             a.allowed = AllowedDirection(d);
             a.maxSpeed = c.f(), a.axleLoad = c.f(), a.maxHeight = c.f(), a.maxWidth = c.f();
+            a.track = c.u(), a.main = c.u() != 0;
             s.attributes.push_back(std::move(a));
         }
     }
@@ -587,6 +595,23 @@ Expected<RailSnapshot> readCacheImpl(std::string_view bytes, LazyInfo* lazy) {
         }
     }
     {
+        Cursor c(data[Objects]);
+        for (u64 i = 0; i < count[Objects]; ++i) {
+            ObjectDef x;
+            x.id = addr(c.u());
+            const u32 e = idx(c.u(), nEdges, "edge"), d = c.u();
+            if (d > 1) why = "direction";
+            x.facing = Direction(d), x.file = str(c.u()), x.part = idx(c.u(), count[Parts], "part"), x.signal = c.u(), x.platform = c.u();
+            if (x.signal != 0xFFFFFFFFu) idx(x.signal, count[Signals], "signal");
+            if (x.platform != 0xFFFFFFFFu) idx(x.platform, count[Platforms], "platform");
+            c.u();
+            x.at = {EdgeHandle(e), c.f()};
+            x.x = c.f(), x.y = c.f(), x.yaw = c.f(), x.to = c.f(), x.every = c.f();
+            offsetOn(e, x.at.offset), offsetOn(e, x.to);
+            s.objects.push_back(std::move(x));
+        }
+    }
+    {
         Cursor c(data[Neutrals]);
         for (u64 i = 0; i < count[Neutrals]; ++i) {
             NeutralSectionDef x;
@@ -602,7 +627,7 @@ Expected<RailSnapshot> readCacheImpl(std::string_view bytes, LazyInfo* lazy) {
             x.id = addr(c.u()), x.edge = EdgeHandle(idx(c.u(), nEdges, "edge"));
             const i32 side = i32(c.u());
             if (side < -1 || side > 1) why = "platform side";
-            x.side = i8(side), x.part = idx(c.u(), count[Parts], "part"), x.screenDoors = c.u() != 0, x.from = c.f(), x.to = c.f();
+            x.side = i8(side), x.part = idx(c.u(), count[Parts], "part"), x.screenDoors = c.u() != 0, x.number = c.u(), x.from = c.f(), x.to = c.f();
             offsetOn(x.edge.index(), x.from), offsetOn(x.edge.index(), x.to);
             s.platforms.push_back(std::move(x));
         }

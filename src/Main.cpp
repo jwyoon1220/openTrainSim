@@ -82,8 +82,12 @@ contrast = 0.2
 vignette = 0.12
 ; DLSS frame generation: generated frames per rendered frame (0 = off, 1-3), single-sample modes
 frameGeneration = 0
-; metres; objects farther away are neither drawn nor kept in memory
-viewDistance = 1500
+; metres; objects farther away are neither drawn nor kept in memory (the far view: up to 32 km)
+viewDistance = 32000
+; far view (LOD): static objects smaller on screen than this radius (px) are not drawn
+lodMinPixels = 0.6
+; animated objects and signal heads only this near (m); trains' animations freeze beyond
+detailDistance = 3000
 ; the Earth's curvature (with refraction): far ground sinks below the horizon, 7 m at 10 km
 earthCurvature = 1
 ; textures larger than this are downscaled (VRAM)
@@ -93,8 +97,8 @@ textureCompression = 1
 ; keep prepared (mip-mapped, compressed) textures in the user cache: faster later loads
 textureDiskCache = 1
 ; geometry heaps (MB), shared by every object; LRU-evicted when full
-vertexHeapMB = 512
-indexHeapMB = 128
+vertexHeapMB = 384
+indexHeapMB = 96
 ; seconds an unused object stays resident
 keepSeconds = 30
 ; upload budget per frame (MB): spreads loading over frames
@@ -118,6 +122,10 @@ railSynthesis = 1
 railJoints = 25
 ; its volume
 railVolume = 1
+; the place's sound around you (wind by the [weather], rain, leaves, grass, birds by the hour,
+; crickets at night; docs/ambience.md): 0 = off
+ambience = 1
+ambienceVolume = 1
 ; synthesised VVVF inverter sound (docs/vvvf.md). Empty = <train>/vvvf.json if present, none = off
 ; vvvf = /path/to/preset.json
 
@@ -178,7 +186,7 @@ int otsAppMain(int argc, const char* const* argv) {
     bool menu = false; // --menu: the main menu even with a route given (it is preselected)
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     constexpr std::string_view usage = "usage: openTrainSim [<route.csv>] [--menu] [--train <folder>] [--station <n>] [--time <HH:MM[:SS]>] [--safety <safety.json|none>] [--config <file>] [--frames <n>] "
-                                       "[--record <file.mp4>] [--record-fps <1..120>] [--cab <cab.json|none>] [--vvvf <preset.json|none>] [--traffic <file.json|none>] [--terrain <file.json|none>] [--lang <ko_kr|en_us…>]\n";
+                                       "[--record <file.mp4>] [--record-fps <1..120>] [--cab <cab.json|none>] [--vvvf <preset.json|none>] [--traffic <file.json|none>] [--terrain <file.json|none>] [--lang <ko_kr|en_us…>] [--world-start <facility>] [--service <열차번호>]\n";
     for (auto it = args.begin(); it != args.end(); ++it) {
         const std::string_view a = *it;
         auto value = [&]() -> std::string_view { return std::next(it) != args.end() ? *++it : std::string_view(); };
@@ -195,6 +203,7 @@ int otsAppMain(int argc, const char* const* argv) {
             opt.videoFps = unsigned(*n);
         }
         else if (a == "--world-start") opt.worldStart = value();
+        else if (a == "--service") opt.service = value();
         else if (a == "--load") opt.load = value();
         else if (a == "--weather") opt.weather = value();
         else if (a == "--trace") opt.trace = value();

@@ -1,4 +1,6 @@
 #version 460
+// (invariant: the depth pre-pass and the opaque pass must give the same depth for one vertex)
+invariant gl_Position;
 #include "Common.glsl"
 layout(location = 0) out vec2 vUv;
 layout(location = 1) out vec3 vNormal;

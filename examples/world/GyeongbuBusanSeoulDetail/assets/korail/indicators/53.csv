@@ -1,0 +1,33 @@
+; 진로표시기 53
+CreateMeshBuilder
+Cube, 0.36, 0.35, 0.1
+Translate, 0, 3.9, -0.2
+SetColor, 20, 20, 22
+CreateMeshBuilder
+Cube, 0.03, 0.35, 0.06
+Translate, 0, 3.9, -0.07
+SetColor, 120, 122, 126
+CreateMeshBuilder
+AddVertex, -0.3, 3.64, -0.302
+AddVertex, 0, 3.64, -0.302
+AddVertex, 0, 4.16, -0.302
+AddVertex, -0.3, 4.16, -0.302
+AddFace2, 0, 1, 2, 3
+LoadTexture, ../textures/indicator_glyphs.png
+SetTextureCoordinates, 0, 0.5833, 1
+SetTextureCoordinates, 1, 0.6667, 1
+SetTextureCoordinates, 2, 0.6667, 0
+SetTextureCoordinates, 3, 0.5833, 0
+SetBlendMode, Additive
+CreateMeshBuilder
+AddVertex, 0, 3.64, -0.302
+AddVertex, 0.3, 3.64, -0.302
+AddVertex, 0.3, 4.16, -0.302
+AddVertex, 0, 4.16, -0.302
+AddFace2, 0, 1, 2, 3
+LoadTexture, ../textures/indicator_glyphs.png
+SetTextureCoordinates, 0, 0.4167, 1
+SetTextureCoordinates, 1, 0.5, 1
+SetTextureCoordinates, 2, 0.5, 0
+SetTextureCoordinates, 3, 0.4167, 0
+SetBlendMode, Additive

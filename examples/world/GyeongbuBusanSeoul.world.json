@@ -1,0 +1,31 @@
+// 경부선 부산 ~ 서울: OpenStreetMap에서 만든 거시 선로망(GyeongbuBusanSeoul, ots_osm_import)과
+// 상세 선로(GyeongbuBusanSeoulDetail, ots_world_export). docs/world-export.md
+// openTrainSim examples/world/GyeongbuBusanSeoul.world.json
+{
+  "format": "ots-world",
+  "formatVersion": 1,
+  "packages": ["GyeongbuBusanSeoul", "GyeongbuBusanSeoulDetail"],
+  // 운영 기관(코레일)의 규칙과 소리 (docs/world-compile.md "운영 규칙"). 녹음은 재배포 금지라
+  // tools/FetchAssets.sh가 data/assets/sounds/에 받습니다(없으면 게임의 합성음, 통과 방송 없음)
+  "operator": {
+    "aspectSpeeds": [0, 25, 45, 65, null],
+    "permit": { "wait": 20, "distance": 600, "speed": 25 },
+    "screenDoors": { "open": "../../data/assets/sounds/psd-open.wav", "close": "../../data/assets/sounds/psd-close.wav",
+                     "chime": "../../data/assets/sounds/psd-chime.wav" },
+    // 전철(traffic.json 차종 "commuter") 출입문 닫힘 안내: 서울교통공사 차임·"출입문 닫습니다"·경고음
+    "doorChime": "../../data/assets/sounds/psd-chime.wav",
+    "passingAnnouncement": { "up": "../../data/assets/sounds/pass-up.wav", "down": "../../data/assets/sounds/pass-down.wav" }
+  },
+  "drive": {
+    "name": "경부선 부산 → 서울",
+    "from": "kr.national.station.busan:edge.e6@100",
+    "to": "kr.national.station.seoul:edge.e136@100",
+    "via": ["kr.national.station.gupo", "kr.national.station.miryang", "kr.national.station.dongdaegu", "kr.national.station.gimcheon", "kr.national.station.daejeon",
+            "kr.national.station.cheonan", "kr.national.station.suwon", "kr.national.station.yeongdeungpo"],
+    "train": "../trains/test-emu",
+    "startTime": "06:00",
+    "utcOffset": 9,
+    "geoidHeight": 25.0,
+    "vehicle": { "electrification": ["ac25k"], "signalling": ["ats"] }
+  }
+}

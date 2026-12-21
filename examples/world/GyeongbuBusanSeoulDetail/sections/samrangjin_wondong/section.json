@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.section.samrangjin_wondong",
+  "uuid": "c58348f9-13f8-4bd7-b89f-a1ac6df57a66",
+  "frame": { "origin": [35.37801667, 128.87724861, 40.612] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic" },
+  "verification": "unverified",
+  "existence": "existing"
+}

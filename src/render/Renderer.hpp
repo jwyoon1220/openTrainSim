@@ -1,4 +1,5 @@
 #pragma once
+#include "world/WorldScene.hpp"
 // The renderer (docs/architecture.md "렌더러 구조"): what the game sees is this class — settings,
 // the objects to keep, render(), statistics. Inside, the frame is the work of small modules,
 // each owning its own state:
@@ -77,9 +78,11 @@ public:
     // The world runtime's scene (null: none): streamed by partition around the camera and drawn
     // with the route; `aspect` gives a signal head's aspect (RailSnapshot signal index).
     // `doors`: a platform's screen door opening (0 … 1) for the leaves (world/WorldScene ScenePlacement::door).
-    void setWorldScene(world::WorldScene* scene, std::function<int(u32)> aspect = {}, std::function<double(u32)> doors = {});
+    // `route`: the route set from a signal, its number among the signal's routes (1 …), 0 none.
+    void setWorldScene(world::WorldScene* scene, std::function<int(u32)> aspect = {}, std::function<double(u32)> doors = {}, std::function<int(u32)> route = {},
+                       std::function<BoardContent(u32)> board = {}, std::function<double(u32)> switchThrow = {});
     // Requests everything around a camera without drawing (loading screen).
-    void prefetch(const Route& route, double trackPosition) { streamer_->prefetch(route, trackPosition, settings_.viewDistance); }
+    void prefetch(const Route& route, double trackPosition, const glm::dvec3& camera) { streamer_->prefetch(route, trackPosition, camera, settings_.viewDistance); }
     // Anything still loading at `upTo` or more urgent (Idle = anything at all).
     [[nodiscard]] bool streaming(JobPriority upTo = JobPriority::Idle) const;
     // Uploads of new textures and meshes per frame: within [render] streamBudgetMs (false: as

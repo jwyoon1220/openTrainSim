@@ -1,9 +1,0 @@
-// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
-{
-  "id": "kr.national.station.geumcheon_gu_office",
-  "uuid": "040dcab6-5ff1-48f4-b7be-74d015b836f0",
-  "frame": { "origin": [37.4558132, 126.8939002, 39.987] },
-  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic", "platforms": "approximate" },
-  "verification": "unverified",
-  "existence": "existing"
-}

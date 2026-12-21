@@ -1,0 +1,65 @@
+; 스크린도어 상태표시반 함 (앞면 −z)
+CreateMeshBuilder
+AddVertex, -0.05, 0, -0.05
+AddVertex, 0.05, 0, -0.05
+AddVertex, 0.05, 2, -0.05
+AddVertex, -0.05, 2, -0.05
+AddVertex, -0.05, 0, 0.05
+AddVertex, 0.05, 0, 0.05
+AddVertex, 0.05, 2, 0.05
+AddVertex, -0.05, 2, 0.05
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 206, 209, 213
+CreateMeshBuilder
+AddVertex, -0.42, 1.95, -0.04
+AddVertex, 0.42, 1.95, -0.04
+AddVertex, 0.42, 2.6, -0.04
+AddVertex, -0.42, 2.6, -0.04
+AddVertex, -0.42, 1.95, 0.18
+AddVertex, 0.42, 1.95, 0.18
+AddVertex, 0.42, 2.6, 0.18
+AddVertex, -0.42, 2.6, 0.18
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 214, 216, 212
+CreateMeshBuilder
+AddVertex, -0.38, 2, -0.06
+AddVertex, 0.38, 2, -0.06
+AddVertex, 0.38, 2.55, -0.06
+AddVertex, -0.38, 2.55, -0.06
+AddVertex, -0.38, 2, -0.04
+AddVertex, 0.38, 2, -0.04
+AddVertex, 0.38, 2.55, -0.04
+AddVertex, -0.38, 2.55, -0.04
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 30, 30, 30
+CreateMeshBuilder
+AddVertex, -0.44, 2.6, -0.12
+AddVertex, 0.44, 2.6, -0.12
+AddVertex, 0.44, 2.65, -0.12
+AddVertex, -0.44, 2.65, -0.12
+AddVertex, -0.44, 2.6, 0.2
+AddVertex, 0.44, 2.6, 0.2
+AddVertex, 0.44, 2.65, 0.2
+AddVertex, -0.44, 2.65, 0.2
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 40, 40, 42

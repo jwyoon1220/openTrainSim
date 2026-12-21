@@ -1,0 +1,25 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "default": { "gauge": 1435, "electrification": "ac25k", "signalling": "ats", "maxSpeedKmh": 150, "axleLoadT": 22 },
+  "edges": {
+    "e1": { "maxSpeedKmh": 45, "track": 9 },
+    "e2": { "maxSpeedKmh": 45, "track": 3 },
+    "e3": { "direction": "forward", "main": true, "track": 5 },
+    "e4": { "direction": "forward", "main": true, "track": 5 },
+    "e5": { "maxSpeedKmh": 45, "track": 8 },
+    "e6": { "maxSpeedKmh": 45, "track": 4 },
+    "e7": { "maxSpeedKmh": 45, "track": 7 },
+    "e8": { "direction": "forward", "main": true, "track": 6 },
+    "e9": { "direction": "forward", "main": true, "track": 6 },
+    "e10": { "direction": "forward", "main": true, "track": 6 },
+    "e11": { "direction": "forward", "main": true, "track": 5 },
+    "e12": { "direction": "forward", "main": true, "track": 5 },
+    "e13": { "direction": "forward", "main": true, "track": 6 },
+    "e14": { "direction": "forward", "main": true, "track": 6 },
+    "e15": { "maxSpeedKmh": 45, "track": 2 },
+    "e16": { "maxSpeedKmh": 45, "track": 10 },
+    "e17": { "direction": "forward", "main": true, "track": 5 },
+    "e18": { "maxSpeedKmh": 45, "track": 11 },
+    "e19": { "maxSpeedKmh": 45, "track": 1 }
+  }
+}

@@ -27,8 +27,9 @@ void main() {
     float z = viewZ(d);
 
     if (pc.mode == 1u) {
+        // The distance fade makes the multiplier exactly one beyond its end.
+        if (d <= 0.0 || z >= pc.maxDistance) return;
         vec4 c = imageLoad(gStorage[STOR_AO_TARGET], p);
-        if (d <= 0.0) return; // sky / background
         float sum = 0.0, wsum = 0.0;
         for (int j = -2; j < 2; ++j)
             for (int i = -2; i < 2; ++i) {

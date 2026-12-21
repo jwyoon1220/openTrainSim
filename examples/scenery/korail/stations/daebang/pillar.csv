@@ -1,0 +1,41 @@
+; 대방 기둥 역명판
+CreateMeshBuilder
+AddVertex, -0.08, 0, -0.08
+AddVertex, 0.08, 0, -0.08
+AddVertex, 0.08, 3, -0.08
+AddVertex, -0.08, 3, -0.08
+AddVertex, -0.08, 0, 0.08
+AddVertex, 0.08, 0, 0.08
+AddVertex, 0.08, 3, 0.08
+AddVertex, -0.08, 3, 0.08
+AddFace, 0, 3, 2, 1
+AddFace, 4, 5, 6, 7
+AddFace, 0, 4, 7, 3
+AddFace, 1, 2, 6, 5
+AddFace, 3, 7, 6, 2
+AddFace, 0, 1, 5, 4
+SetColor, 150, 165, 160
+CreateMeshBuilder
+AddVertex, -0.2, 1.11, -0.085
+AddVertex, 0.2, 1.11, -0.085
+AddVertex, 0.2, 2.39, -0.085
+AddVertex, -0.2, 2.39, -0.085
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, ../../textures/st_daebang_pillar.png
+SetTextureCoordinates, 0, 0, 1
+SetTextureCoordinates, 1, 1, 1
+SetTextureCoordinates, 2, 1, 0
+SetTextureCoordinates, 3, 0, 0
+CreateMeshBuilder
+AddVertex, 0.2, 1.11, 0.085
+AddVertex, -0.2, 1.11, 0.085
+AddVertex, -0.2, 2.39, 0.085
+AddVertex, 0.2, 2.39, 0.085
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, ../../textures/st_daebang_pillar.png
+SetTextureCoordinates, 0, 0, 1
+SetTextureCoordinates, 1, 1, 1
+SetTextureCoordinates, 2, 1, 0
+SetTextureCoordinates, 3, 0, 0

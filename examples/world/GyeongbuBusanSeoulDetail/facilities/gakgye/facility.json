@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.station.gakgye",
+  "uuid": "ef86bf26-b069-4cc7-8c4f-a2866ef61f29",
+  "frame": { "origin": [36.2081587, 127.7254469, 133.21] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "platforms": "approximate" },
+  "verification": "unverified",
+  "existence": "existing"
+}

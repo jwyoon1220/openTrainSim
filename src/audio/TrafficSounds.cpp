@@ -53,14 +53,15 @@ void TrafficSounds::update(const Simulation& sim, double dt, const glm::dvec3& l
     listener_ = listener;
     frames.resize(std::size_t(base_ + kSlots * kCars), phx::AudioFrame{glm::dvec3(1e7)});
     // the nearest trains within hearing
-    std::vector<std::pair<double, int>> near;
+    auto& near = nearest_;
+    near.clear();
     for (std::size_t i = 0; i < sim.traffic.size(); ++i) {
         const TrafficTrain& tt = sim.traffic[i];
         if (!tt.active() || tt.train().cars.empty()) continue;
         const double d = glm::length(tt.train().cars[tt.train().cars.size() / 2].position - listener) - 0.5 * tt.train().length();
         if (d < kHearing) near.emplace_back(d, int(i));
     }
-    std::ranges::sort(near);
+    std::ranges::partial_sort(near, near.begin() + std::min(near.size(), std::size_t(kSlots)));
     if (near.size() > std::size_t(kSlots)) near.resize(std::size_t(kSlots));
     // slots of trains no longer near: their loops stop
     for (Slot& s : slots_)

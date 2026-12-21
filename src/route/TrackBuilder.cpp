@@ -26,6 +26,7 @@ std::string BlockSpec::key(bool withCatenary) const {
                                 cant1, slack0, slack1, k0, k1, gauge, ground);
     for (const Strand& s : strands) k += std::format("_{:.3f}", s.offset);
     for (const RailGap& g : gaps) k += std::format("|gap{:.3f},{},{:.3f},{:.3f}", g.offset, g.side, g.s0, g.s1);
+    for (const auto& [a, b] : noSleepers) k += std::format("|nosl{:.3f},{:.3f}", a, b);
     if (withCatenary && catenary.on)
         k += std::format("|ocs{:.2f},{:.2f},{:.1f},{:.2f},{:.1f}", catenary.height, catenary.system, catenary.span, catenary.stagger,
                          std::fmod(start, 2.0 * catenary.span)); // the zigzag repeats every two spans
@@ -422,6 +423,7 @@ private:
         const double first = std::ceil((b_.start - kSleeperFirst) / kSleeperPitch) * kSleeperPitch + kSleeperFirst;
         for (double s = first; s < b_.start + b_.length; s += kSleeperPitch) {
             const double d = s - b_.start;
+            if (std::ranges::any_of(b_.noSleepers, [&](const auto& r) { return d >= r.first && d <= r.second; })) continue;
             struct Track {
                 double o;
                 const Strand* s;
@@ -849,5 +851,63 @@ StaticMesh buildMast(const std::vector<double>& offsets, const Catenary& c, doub
 }
 
 // ---------------------------------------------------------------- far chunk
+
+// ---------------------------------------------------------------- track parts outside blocks
+
+void sweepRail(MeshMaker& m, const std::vector<glm::dvec3>& centre, const std::vector<glm::dvec2>& scale) {
+    const std::vector<glm::vec2> ring = railRing(true);
+    SubMesh& head = m.part(rgb(196, 198, 202));
+    SubMesh& sideP = m.part(rgb(138, 92, 62));
+    SubMesh& rust = m.part(rgb(104, 60, 38));
+    auto at = [&](std::size_t i, glm::vec2 c) {
+        const glm::dvec2 k = i < scale.size() ? scale[i] : glm::dvec2(1.0);
+        return glm::vec3(f32(centre[i].x + c.x * k.x), f32(centre[i].y + c.y * k.y), f32(centre[i].z));
+    };
+    for (std::size_t i = 0; i + 1 < centre.size(); ++i)
+        for (std::size_t r = 0; r < ring.size(); ++r) {
+            const glm::vec2 p = ring[r], q = ring[(r + 1) % ring.size()];
+            SubMesh& part = (p.y > -0.006f && q.y > -0.006f) ? head : (p.y > -0.05f && q.y > -0.05f) ? sideP : rust;
+            m.quad(part, at(i, p), at(i + 1, p), at(i + 1, q), at(i, q));
+        }
+}
+
+void railFastening(MeshMaker& m, double x, double y, double z) {
+    SubMesh& pad = m.part(rgb(30, 30, 32));
+    SubMesh& shoulderP = m.part(rgb(120, 118, 112));
+    SubMesh& clip = m.part(rgb(112, 58, 36));
+    auto box = [&](SubMesh& p, double x0, double x1, double y0, double y1, double z0, double z1) {
+        m.box8(p, {{{f32(x0), f32(y + y0), f32(z + z0)}, {f32(x1), f32(y + y0), f32(z + z0)}, {f32(x1), f32(y + y1), f32(z + z0)}, {f32(x0), f32(y + y1), f32(z + z0)},
+                    {f32(x0), f32(y + y0), f32(z + z1)}, {f32(x1), f32(y + y0), f32(z + z1)}, {f32(x1), f32(y + y1), f32(z + z1)}, {f32(x0), f32(y + y1), f32(z + z1)}}});
+    };
+    box(pad, x - 0.09, x + 0.09, kSleeperTop, kRailBase, -0.09, 0.09);
+    for (const double sg : {-1.0, 1.0}) {
+        const double xs = x + sg * 0.12, xt = x + sg * 0.062;
+        box(shoulderP, xs - 0.022, xs + 0.022, kSleeperTop, kSleeperTop + 0.045, -0.04, 0.04);
+        // the e-clip (as BlockBuilder::eClip): up from the shoulder, over, down onto the foot's toe
+        constexpr int kArc = 8, kRound = 5;
+        constexpr double r = 0.010;
+        const double y0 = kSleeperTop + 0.03, top = kRailBase + 0.075;
+        std::vector<glm::dvec3> line;
+        for (int i = 0; i <= kArc; ++i) {
+            const double a = 3.14159265 * i / kArc;
+            const double cx = xs + (xt - xs) * 0.5 * (1.0 - std::cos(a));
+            const double cy = y0 + (top - y0) * std::sin(a) + (kRailBase + 0.012 - y0) * (0.5 * (1.0 - std::cos(a))) * (1.0 - std::sin(a));
+            line.push_back({cx, cy, -0.022 + 0.044 * double(i) / kArc});
+        }
+        line.push_back({xs, y0 - 0.005, 0.03});
+        for (std::size_t i = 0; i + 1 < line.size(); ++i) {
+            const glm::dvec3 a = line[i], b = line[i + 1];
+            const glm::dvec3 t = glm::normalize(b - a);
+            const glm::dvec3 u = glm::normalize(glm::cross(t, glm::dvec3(0.0, 0.0, 1.0) * sg + glm::dvec3(1e-4)));
+            const glm::dvec3 v = glm::cross(t, u);
+            auto P = [&](const glm::dvec3& c, int k) {
+                const double ang = 6.2831853 * k / kRound;
+                const glm::dvec3 q = c + (u * std::cos(ang) + v * std::sin(ang)) * r;
+                return glm::vec3(f32(q.x), f32(y + q.y), f32(z + q.z));
+            };
+            for (int k = 0; k < kRound; ++k) m.quad(clip, P(a, k), P(b, k), P(b, k + 1), P(a, k + 1));
+        }
+    }
+}
 
 } // namespace ots::track

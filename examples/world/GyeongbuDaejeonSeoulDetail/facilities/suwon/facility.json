@@ -1,9 +1,0 @@
-// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
-{
-  "id": "kr.national.station.suwon",
-  "uuid": "b9762771-9029-4b6e-9459-b098bad25790",
-  "frame": { "origin": [37.2660436, 127.00016, 60.499] },
-  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic", "platforms": "approximate" },
-  "verification": "unverified",
-  "existence": "existing"
-}

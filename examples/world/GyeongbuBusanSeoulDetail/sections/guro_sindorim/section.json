@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.section.guro_sindorim",
+  "uuid": "dfcb3edb-2127-4e8e-87db-697602413f4d",
+  "frame": { "origin": [37.50580649, 126.88626013, 42.974] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate" },
+  "verification": "unverified",
+  "existence": "existing"
+}

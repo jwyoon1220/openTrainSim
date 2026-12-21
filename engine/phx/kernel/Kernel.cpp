@@ -291,13 +291,12 @@ bool Kernel::start() {
         Ipc::get().publish("phx.memory.pressure", m);
     });
     { // the general-purpose heap (the process's malloc) in the registry: its bytes in use and calls
-        HAllocator h{};
         memory_->registerExternal("heap", [](void*, uint64_t* bytes, uint64_t* allocations) {
             PhxHeapStats s;
             phxHeapStats(&s);
             *bytes = s.smallAllocated + s.largeAllocated + s.hugeAllocated;
             *allocations = s.allocations - s.frees;
-        }, nullptr, "kernel", &h);
+        }, nullptr, "kernel", &heapProbe_);
     }
     api_.memory = memoryApi();
     // the managed heap and its GC-role thread (idle until there is something to collect)
@@ -352,15 +351,18 @@ void Kernel::stop() {
             PHX_KLOG(PHX_LOG_WARN, "heap", "  {} x{} {} B: {}", phxHeapTagName(sites[i].tag), sites[i].count, sites[i].bytes, where);
         }
     }
-    for (const auto& t : executive::ObjectManager::get().leaks())
-        PHX_KLOG(PHX_LOG_WARN, "objects", "{} {} object(s) of type {} ({}) still alive at shutdown", t.live, t.owner.empty() ? "" : t.owner, t.name, t.kind);
     gc_.reset(); // (stops the GC thread before the heap goes)
     profile::removeSampler(kernelSampler, nullptr);
+    // Stop memory and GC diagnostics before removing the objects they query.
+    api_.diagnostics = nullptr;
+    diagnostics_.reset();
     api_.gc = nullptr, api_.memory = nullptr;
     heap_.reset();
+    if (memory_ && heapProbe_.value) memory_->destroy(heapProbe_);
+    heapProbe_ = {};
     memory_.reset();
-        api_.diagnostics = nullptr;
-    diagnostics_.reset(); // (stops its endpoint; after the modules, which may still report)
+    for (const auto& t : executive::ObjectManager::get().leaks())
+        PHX_KLOG(PHX_LOG_WARN, "objects", "{} {} object(s) of type {} ({}) still alive at shutdown", t.live, t.owner.empty() ? "" : t.owner, t.name, t.kind);
     api_.objects = nullptr, api_.modules = nullptr, api_.services = nullptr, api_.ipc = nullptr;
     api_.scheduler = nullptr, api_.threads = nullptr;
     if (scheduler_) {

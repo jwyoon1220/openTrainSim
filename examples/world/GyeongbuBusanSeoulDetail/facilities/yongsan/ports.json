@@ -1,0 +1,27 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "ports": [
+    { "name": "c146_70", "at": "e1.start" },
+    { "name": "c147_80", "at": "e3.start" },
+    { "name": "c146_107", "at": "e6.end" },
+    { "name": "c147_115", "at": "e13.start" },
+    { "name": "c147_116", "at": "e16.end" },
+    { "name": "c147_122", "at": "e17.start" },
+    { "name": "c147_123", "at": "e19.end" },
+    { "name": "c147_124", "at": "e21.end" },
+    { "name": "c147_125", "at": "e22.start" },
+    { "name": "c147_126", "at": "e24.start" },
+    { "name": "c146_127", "at": "e25.start" },
+    { "name": "c146_135", "at": "e26.start" },
+    { "name": "c147_136", "at": "e30.end" },
+    { "name": "c146_137", "at": "e33.end" },
+    { "name": "c147_148", "at": "e40.end" },
+    { "name": "c147_149", "at": "e42.end" },
+    { "name": "c146_150", "at": "e47.end" },
+    { "name": "c147_271", "at": "e51.end" },
+    { "name": "c147_403", "at": "e61.start" },
+    { "name": "c147_404", "at": "e62.start" },
+    { "name": "c147_494", "at": "e81.end" },
+    { "name": "c147_495", "at": "e85.start" }
+  ]
+}

@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "objects": [
+    { "id": "o1", "file": "assets/korail/indicators/sungkyunkwan_univ_uiwang_prot4.animated", "edge": "e6", "offset": 3, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot4" },
+    { "id": "o2", "file": "assets/korail/indicators/sungkyunkwan_univ_uiwang_prot5.animated", "edge": "e17", "offset": 55, "facing": "backward", "x": -2.8, "y": 0, "signal": "prot5" },
+    { "id": "o3", "file": "assets/korail/indicators/sungkyunkwan_univ_uiwang_prot14.animated", "edge": "e12", "offset": 3, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot14" },
+    { "id": "o4", "file": "assets/korail/indicators/sungkyunkwan_univ_uiwang_prot15.animated", "edge": "e18", "offset": 50, "facing": "backward", "x": -2.8, "y": 0, "signal": "prot15" }
+  ]
+}

@@ -79,6 +79,7 @@ set(OTS_CORE_SOURCES
     src/bve/AnimatedParser.cpp
     src/bve/GLTF.cpp
     src/bve/ObjectLibrary.cpp
+    src/bve/AssetPack.cpp
     src/bve/RouteParser.cpp
     src/bve/TrainParser.cpp
     src/bve/Controls.cpp
@@ -96,10 +97,13 @@ set(OTS_CORE_SOURCES
     src/world/WorldFollower.cpp
     src/world/WorldScene.cpp
     src/world/WorldCatenary.cpp
+    src/bve/MeshSimplify.cpp
     src/world/WorldTurnouts.cpp
     src/world/WorldRun.cpp
     src/world/WorldSignals.cpp
     src/world/WorldDriver.cpp
+    src/world/WorldDispatcher.cpp
+    src/world/WorldService.cpp
     src/world/WorldSession.cpp
     src/world/WorldControl.cpp
     src/world/WorldSave.cpp
@@ -107,7 +111,6 @@ set(OTS_CORE_SOURCES
     src/route/TrackBuilder.cpp
     src/route/BallastTexture.cpp
     src/route/ExternalAssets.cpp
-    src/route/ScreenDoors.cpp
     src/route/DesignRules.cpp
     src/bve/TrackNetwork.cpp
     src/bve/LegacyRouteAdapter.cpp
@@ -142,9 +145,10 @@ set(OTS_CORE_SOURCES
     src/audio/VVVF.cpp
     src/audio/RailNoise.cpp
     src/audio/TrackSound.cpp
+    src/audio/Ambience.cpp
 )
 # the running-sound synthesis runs per car on the audio thread: optimised in every build
-set_source_files_properties(src/audio/RailNoise.cpp src/audio/TrackSound.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
+set_source_files_properties(src/audio/RailNoise.cpp src/audio/TrackSound.cpp src/audio/Ambience.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
 add_library(ots_core STATIC ${OTS_CORE_SOURCES})
 target_include_directories(ots_core PUBLIC src)
 target_include_directories(ots_core SYSTEM PRIVATE third_party/cgltf)
@@ -246,11 +250,12 @@ else ()
     add_library(ots_opus INTERFACE)
     target_link_libraries(ots_opus INTERFACE opus)
 endif ()
-# Mesh simplification for automatic LOD (render/MeshCache): meshoptimizer.
+# Mesh simplification for automatic LOD (render/MeshCache) and far stand-ins (bve/MeshSimplify): meshoptimizer.
 include(FetchContent)
 FetchContent_Declare(meshoptimizer URL https://github.com/zeux/meshoptimizer/archive/refs/tags/v0.22.tar.gz EXCLUDE_FROM_ALL SYSTEM)
 FetchContent_MakeAvailable(meshoptimizer)
 target_link_libraries(ots_game PRIVATE meshoptimizer)
+target_link_libraries(ots_core PRIVATE meshoptimizer)
 
 add_library(ots_net STATIC src/net/TLS.cpp src/net/QUIC.cpp src/net/Protocol.cpp src/net/Session.cpp src/net/Voice.cpp src/net/HTTPServer.cpp src/ctc/CTCWeb.cpp)
 target_link_libraries(ots_net PUBLIC ots_core ots_ngtcp2 PRIVATE ots_opus)
@@ -338,6 +343,9 @@ endif ()
 # Browser route editor (docs/route-format.md "브라우저 편집기").
 add_executable(ots_editor tools/Editor.cpp)
 target_link_libraries(ots_editor PRIVATE ots_core ots_net)
+# the world (facility / section) editor: its page is tools/WorldEditorPage.inc
+add_executable(ots_world_editor tools/WorldEditor.cpp)
+target_link_libraries(ots_world_editor PRIVATE ots_core ots_net)
 if (MINGW)
     target_link_options(ots_editor PRIVATE -static)
 endif ()
@@ -392,6 +400,11 @@ endif ()
 
 # ---------------------------------------------------------------- unit tests (GPU-free; ctest --test-dir build)
 if (OTS_BUILD_TESTS)
+    add_executable(ots_mesh_streaming_tests EXCLUDE_FROM_ALL tests/MeshStreamingTests.cpp)
+    target_link_libraries(ots_mesh_streaming_tests PRIVATE ots_game)
+    add_executable(ots_tile_coverage_tests tests/TileCoverageTests.cpp)
+    target_include_directories(ots_tile_coverage_tests PRIVATE src)
+    add_test(NAME tile_coverage COMMAND ots_tile_coverage_tests)
     add_executable(ots_thread_pool_tests tests/ThreadPoolTests.cpp)
     target_link_libraries(ots_thread_pool_tests PRIVATE ots_core)
     target_compile_options(ots_thread_pool_tests PRIVATE ${OTS_WARNINGS})
@@ -400,6 +413,10 @@ if (OTS_BUILD_TESTS)
     target_link_libraries(ots_rail_noise_tests PRIVATE ots_core)
     target_compile_options(ots_rail_noise_tests PRIVATE ${OTS_WARNINGS})
     add_test(NAME rail_noise COMMAND ots_rail_noise_tests)
+    add_executable(ots_asset_pack_tests tests/AssetPackTests.cpp)
+    target_link_libraries(ots_asset_pack_tests PRIVATE ots_core)
+    target_compile_options(ots_asset_pack_tests PRIVATE ${OTS_WARNINGS})
+    add_test(NAME asset_pack COMMAND ots_asset_pack_tests)
     # the same contract on the runtime kernel's scheduler (the pool as a module under phxboot)
     phx_runtime_library(ots_thread_pool_test_app MODULE tests/ThreadPoolTests.cpp)
     target_link_libraries(ots_thread_pool_test_app PRIVATE ots_core)

@@ -378,6 +378,11 @@ void VulkanContext::createDevice() {
     }
 
     Features f; // request exactly what supportsRequired() checked
+    VkPhysicalDeviceFeatures supported{};
+    vkGetPhysicalDeviceFeatures(physicalDevice, &supported);
+    caps.sparseBuffers = supported.sparseBinding && supported.sparseResidencyBuffer &&
+                         (families[*gfx].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT) && !std::getenv("PHX_NO_SPARSE_BUFFERS");
+    f.core.features.sparseBinding = f.core.features.sparseResidencyBuffer = caps.sparseBuffers;
     f.core.features.multiDrawIndirect = VK_TRUE;
     f.core.features.samplerAnisotropy = VK_TRUE;
     f.core.features.textureCompressionBC = VK_TRUE;

@@ -131,6 +131,7 @@ struct GraphicsPipelineDesc {
     bool alphaToCoverage = false;
     VkFrontFace frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     BlendMode blend = BlendMode::Opaque; // used when neither additiveBlend nor alphaBlend is set
+    VkColorComponentFlags colorWriteMask = 0xF;  // first attachment (0: a depth-only pass inside a colour rendering)
     VkColorComponentFlags colorWriteMask2 = 0xF; // second attachment (e.g. 0 = keep motion vectors)
 };
 VkPipeline createGraphicsPipeline(VulkanContext& ctx, const Bindless& bl, const GraphicsPipelineDesc& desc);

@@ -11,6 +11,7 @@
 #include <array>
 #include <deque>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace ots {
@@ -21,8 +22,8 @@ struct GPUDraw {
     bool doubleSided = false;
     // automatic LOD (meshoptimizer, big draws only): simplified index ranges of the same vertices
     // and their geometric error (m, object space); count 0: none
-    std::array<u32, 2> lodFirst{}, lodCount{};
-    std::array<f32, 2> lodError{};
+    std::array<u32, kLodLevels> lodFirst{}, lodCount{};
+    std::array<f32, kLodLevels> lodError{};
 };
 
 struct GPUMesh {
@@ -37,6 +38,7 @@ struct GeometrySettings {
     u32 vertexHeapMB = 64, indexHeapMB = 16;
     f32 keepSeconds = 30.0f; // evict objects unused for this long
     bool diskCache = true;   // packed meshes kept on disk (MeshCache::meshCacheFile)
+    f32 denseTrackMetres = 0.0f; // longest combined stretch of wide track in one view
 };
 
 class MeshCache {
@@ -55,8 +57,17 @@ public:
     // disk cache now (no GPU), and lists the textures its materials use. False: nothing to cook
     // (animated, procedural, unreadable).
     static bool cook(ObjectLibrary& lib, ObjectId id, std::vector<Material>& materials);
-    // Keeps a static object resident (LRU) and loading at `priority`, without drawing it now.
-    void keep(ObjectId id, u64 frame, JobPriority priority) { (void)drawable(id, frame, priority); }
+    // Keeps a static object resident (LRU) and loading at `priority`, without drawing it now, as
+    // used at `used` (≤ frame: an older one is evicted sooner — the far view's objects before the
+    // near ones when the heaps fill).
+    void keep(ObjectId id, u64 frame, JobPriority priority, u64 used);
+    void keep(ObjectId id, u64 frame, JobPriority priority) { keep(id, frame, priority, frame); }
+    // Evicts the resident static objects not used since `before` (what the streamer stopped
+    // keeping: the far view's tiny objects, track detail out of range), freeing heap space ahead
+    // of need instead of on a full heap. Returns how many.
+    std::size_t evictIdle(u64 before);
+    // Its bounding radius (m) once it has been resident (it stays known after eviction); < 0: not yet.
+    [[nodiscard]] f32 knownRadius(ObjectId id) const { return id < radii_.size() ? radii_[id] : -1.0f; }
 
     MeshCache(phx::VulkanContext& ctx, phx::UploadQueue& upload, ThreadPool& pool, ObjectLibrary& lib, MaterialTable& materials,
               GeometrySettings settings);
@@ -81,7 +92,7 @@ public:
     [[nodiscard]] const phx::GPUHeap& indexHeap() const { return indices_; }
     [[nodiscard]] std::size_t residentCount() const { return resident_; }
     [[nodiscard]] std::size_t pendingCount() const { return inFlight_; }
-    // Loads still pending at `upTo` or more urgent (a scan: for the loading screen).
+    // Loads still pending at `upTo` or more urgent (including requests not yet admitted).
     [[nodiscard]] std::size_t pendingCount(JobPriority upTo) const;
 
 private:
@@ -95,7 +106,7 @@ private:
         bool pinned = false;
         bool animated = false;
         JobPriority priority = JobPriority::Idle; // most urgent request so far (this load)
-        JobTicket job;
+        bool queued = false; // waiting for admission, without packed buffers
         u64 lastUsed = 0;
         u64 readyVersion = 0; // MaterialTable::version() when `ready` was computed (0 = never)
         bool ready = false;
@@ -107,8 +118,8 @@ private:
     struct PackedDraw {
         u32 vertexBase, indexBase, indexCount, material;
         bool doubleSided;
-        std::array<u32, 2> lodBase{}, lodCount{};
-        std::array<f32, 2> lodError{};
+        std::array<u32, kLodLevels> lodBase{}, lodCount{};
+        std::array<f32, kLodLevels> lodError{};
     };
     struct Packed {
         ObjectId id;
@@ -127,7 +138,8 @@ private:
     static void simplify(Packed& out, PackedDraw& d);
     static std::filesystem::path meshCacheFile(const ObjectRecord& r);
     static bool loadCachedMesh(const std::filesystem::path& file, Packed& p);
-    static bool parseCachedMesh(std::string_view bytes, Packed& p);
+    void dispatchLoads();
+    void startLoad(ObjectId id, JobPriority priority);
     static void saveCachedMesh(const std::filesystem::path& file, const Packed& p);
     static std::string serializeMesh(const Packed& p);
     void build(ObjectId id, const std::filesystem::path& cacheFile); // a worker's: parsed and packed
@@ -139,7 +151,12 @@ private:
     MaterialTable& materials_;
     GeometrySettings settings_;
     phx::GPUHeap vertices_, indices_;
-    std::deque<Entry> entries_; // deque: growing keeps references (draw lists hold GPUDraw*)
+    // Rehashing preserves references. Only the radius survives a static mesh eviction.
+    std::unordered_map<ObjectId, Entry> entries_;
+    std::vector<f32> radii_;
+    std::array<std::deque<ObjectId>, kJobLevels> requests_;
+    std::array<std::size_t, kJobLevels> pending_{};
+    std::size_t active_ = 0;
     std::mutex doneMutex_;
     std::vector<Packed> done_, waiting_;
     std::size_t resident_ = 0, inFlight_ = 0;

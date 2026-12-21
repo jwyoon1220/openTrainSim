@@ -18,6 +18,7 @@
 //   ots_check --safety <route> <train folder> <obey|ack|ignore|redpass> [traffic.json|none] [minutes] [safety.json]
 #include "audio/RailNoise.hpp"
 #include "audio/TrackSound.hpp"
+#include "audio/Ambience.hpp"
 #include "util/Image.hpp"
 #include "util/Platform.hpp"
 #include "audio/SoundCFG.hpp"
@@ -1958,13 +1959,107 @@ int netSession(Args a) {
 // sound heard with the audio system's distance gain, delayed by the sound's travel (the Doppler
 // shift comes from that), panned by where the car is. Prints the levels.
 //   ots_check --rail-sound <out.wav> [km/h] [distance m] [cars] [joint spacing m] [train folder]
+//   (OTS_RAIL_CURVE=<m>: the track a curve of that radius — curve squeal)
 // (train folder: its cars' running gear from its opentrainsim.json, docs/train-sound.md)
+// The place's sound (audio/Ambience): a stereo WAV of its two voices.
+int ambienceSound(Args a) {
+    AmbienceInput in;
+    // the weather (render Weather's presets: wind at the clouds' height, rain, snow), or a wind (m/s)
+    double wind = 8.0, rain = 0.0, snow = 0.0;
+    if (a.size() > 1) {
+        if (a[1] == "rain") rain = 0.6;
+        else if (a[1] == "storm") wind = 20.0, rain = 1.0;
+        else if (a[1] == "snow") snow = 0.7;
+        else if (const auto v = parseDouble(a[1])) wind = *v;
+    }
+    in.wind = 0.5 * wind, in.rain = rain, in.snow = snow; // (as the game: the ground's wind half the clouds')
+    in.hour = a.size() > 2 ? parseDouble(a[2]).value_or(12.0) : 12.0;
+    AmbienceMap map;
+    if (a.size() > 3) {
+        AmbienceMap::Zone z{.from = -1e9, .to = 1e9};
+        if (!habitatPreset(a[3], z.habitat)) return phx::log::error("habitat: country, forest, field, town or water"), 1;
+        map.zones.push_back(z);
+    }
+    in.habitat = map.at(0.0);
+    const double seconds = a.size() > 4 ? parseDouble(a[4]).value_or(20.0) : 20.0;
+    in.month = a.size() > 5 ? std::atoi(std::string(a[5]).c_str()) : 0;
+    constexpr int fs = 32000;
+    // the game's voices: the recordings in data/assets/sounds/ambience if there are any (loaded
+    // as asked for), else the synthesis alone
+    const auto clips = std::make_shared<AmbienceClips>(AmbienceClips::installed(), true);
+    phx::log::info("ambience: {}", clips->empty() ? "synthesised (no recordings)" : "recordings");
+    AmbienceVoice l(clips, fs, 0x6A09E667u), r(clips, fs, 0x6A09E667u * 2u);
+    l.set(in), r.set(in);
+    const std::size_t n = std::size_t(seconds * fs);
+    std::vector<std::int16_t> left(n), right(n), pcm(2 * n);
+    for (std::size_t at = 0; at < n; at += 512) { // (in the game's blocks)
+        const std::size_t m = std::min<std::size_t>(512, n - at);
+        l.render(std::span(left.data() + at, m)), r.render(std::span(right.data() + at, m));
+    }
+    double sum = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        // each ear mostly its own side (the voices stand 5 m to either side)
+        pcm[2 * i] = std::int16_t((3 * left[i] + right[i]) / 4), pcm[2 * i + 1] = std::int16_t((left[i] + 3 * right[i]) / 4);
+        sum += double(left[i]) * left[i];
+    }
+    std::ofstream f(pathOf(a[0]), std::ios::binary);
+    auto u32le = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+    auto u16le = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+    f.write("RIFF", 4), u32le(36 + std::uint32_t(pcm.size() * 2)), f.write("WAVEfmt ", 8), u32le(16), u16le(1), u16le(2), u32le(fs), u32le(fs * 4), u16le(4), u16le(16);
+    f.write("data", 4), u32le(std::uint32_t(pcm.size() * 2)), f.write(reinterpret_cast<const char*>(pcm.data()), std::streamsize(pcm.size() * 2));
+    phx::log::info("ambience: wind {:.1f} m/s, rain {:.1f}, snow {:.1f}, {:.1f} h, {}: {:.0f} s, rms {:.1f} dBFS → {}", in.wind, in.rain, in.snow, in.hour,
+                   a.size() > 3 ? std::string(a[3]) : "country", seconds, 10.0 * std::log10(sum / double(n) / (32768.0 * 32768.0) + 1e-12), a[0]);
+    return f ? 0 : 1;
+}
+
+// The trackside signs and the km post as meshes (route/NativeRoute): each made, finite and about
+// the size a sign is (the catalog's: discs 0.6 m across, plates, the post a few metres high).
+int signMeshes(Args) {
+    struct Item {
+        std::string name;
+        StaticMesh mesh;
+        double minHeight, maxHeight;
+    };
+    std::vector<Item> items;
+    items.push_back({"starting signal, stop", nativeStartingSignalMesh(0), 5.7, 6.2});
+    items.push_back({"starting signal, proceed", nativeStartingSignalMesh(1), 5.7, 6.2});
+    items.push_back({"starting signal, extinguished", nativeStartingSignalMesh(2), 5.7, 6.2});
+    items.push_back({"calling-on, cleared", nativeCallingOnSignalMesh(true), 1.0, 1.4});
+    items.push_back({"calling-on, no indication", nativeCallingOnSignalMesh(false), 1.0, 1.4});
+    for (int st = 0; st < 4; ++st) items.push_back({std::format("repeating {}", st), nativeRepeatingSignalMesh(st), 1.0, 1.4});
+    items.push_back({"colour-light, extinguished", nativeSignalMesh(5), 5.7, 6.2});
+    items.push_back({"home signal, extinguished", nativeSignalMesh(5, true), 5.7, 6.2});
+    items.push_back({"stop 10", nativeSignMesh("stop", "10"), 2.5, 3.6});
+    items.push_back({"stop 16", nativeSignMesh("stop", "16"), 2.5, 3.6});
+    items.push_back({"speed 120", nativeSignMesh("speed", "120"), 2.0, 3.2});
+    items.push_back({"speed 45", nativeSignMesh("speed", "45"), 2.0, 3.2});
+    items.push_back({"buffer", nativeSignMesh("buffer", ""), 1.4, 2.0});
+    for (const char* k : {"neutral_warning", "neutral_off", "neutral_start", "neutral_on"}) items.push_back({k, nativeSignMesh(k, ""), 2.0, 3.4});
+    items.push_back({"km post 32 + 0.4 (major)", nativeKmPostMesh(32, 4, true), 1.6, 3.2});
+    items.push_back({"km post 441 + 0.2", nativeKmPostMesh(441, 2, false), 1.6, 3.2});
+    int bad = 0;
+    for (Item& it : items) {
+        it.mesh.computeBounds();
+        bool finite = true;
+        for (const SubMesh& p : it.mesh.parts)
+            for (const auto& v : p.vertices) finite = finite && std::isfinite(v.pos.x) && std::isfinite(v.pos.y) && std::isfinite(v.pos.z);
+        const double top = it.mesh.bmax.y;
+        const bool ok = !it.mesh.empty() && finite && it.mesh.triangleCount() > 10 && top >= it.minHeight && top <= it.maxHeight;
+        bad += !ok;
+        phx::log::info("{:<28} {} {:4} triangles in {} parts, x {:.2f}…{:.2f}, y {:.2f}…{:.2f}, z {:.2f}…{:.2f}", it.name, ok ? "ok  " : "FAIL", it.mesh.triangleCount(), it.mesh.parts.size(),
+                       it.mesh.bmin.x, it.mesh.bmax.x, it.mesh.bmin.y, it.mesh.bmax.y, it.mesh.bmin.z, it.mesh.bmax.z);
+    }
+    return bad ? 1 : 0;
+}
+
 int railSound(Args a) {
     constexpr double kPi = 3.14159265358979323846;
     const double kmh = a.size() > 1 ? parseDouble(a[1]).value_or(100.0) : 100.0;
     const double dist = a.size() > 2 ? parseDouble(a[2]).value_or(10.0) : 10.0;
     const int cars = a.size() > 3 ? std::max(1, std::atoi(std::string(a[3]).c_str())) : 10;
     const double spacing = a.size() > 4 ? parseDouble(a[4]).value_or(25.0) : 25.0;
+    const char* curveEnv = std::getenv("OTS_RAIL_CURVE");
+    const double curve = curveEnv ? std::atof(curveEnv) : 0.0;
     std::vector<RailVehicle> vehicles; // (per car of the train given, repeated past its last)
     std::vector<CarDef> trainCars;
     std::vector<bool> motors;
@@ -2016,6 +2111,7 @@ int railSound(Args a) {
             in.aero = c == 0 || c == cars - 1 ? 2.0 : 1.0;
             in.distance = std::hypot(centre, dist);
             in.jointSpacing = spacing;
+            in.curveRadius = curve;
             synth.set(in);
             const std::size_t m = std::min(block.size(), src[std::size_t(c)].size() - at);
             synth.render(std::span(block.data(), m));
@@ -2800,13 +2896,16 @@ int main(int argc, char** argv) {
         {"--stt", {1, "--stt <file.wav> [prompt]", sttCheck}},
         {"--determinism", {2, "--determinism <route> <train folder>", determinism}},
         {"--roll-probe", {2, "--roll-probe <route> <train folder> [seconds]", rollProbe}},
+        {"--ambience", {1, "--ambience <out.wav> [weather preset | wind m/s] [hour] [country|forest|field|town|water] [seconds] [month]", ambienceSound}},
+        {"--sign-meshes", {0, "--sign-meshes: the trackside signs and the km post as meshes (made, finite, sized as the catalog)", signMeshes}},
         {"--rail-sound", {1, "--rail-sound <out.wav> [km/h] [distance m] [cars] [joint spacing m] [train folder]", railSound}},
         {"--geometry-selftest", {0, "--geometry-selftest", geometrySelftest}},
         {"--pack", {2, "--pack <package dir> <out.otspkg>", pack}},
         {"--georef", {2, "--georef <route> <terrain.json> [package dir...] [--lang ko_kr] [--tolerance 300] [--geojson out.json]", georefCheck}},
         {"--macro", {1, "--macro <package dir>... [--lang ko_kr] [--geojson out.json]", macroCheck}},
-        {"--compile", {1, "--compile <world.json | package...> [--select res=pkg] [--cache dir] [--geojson out] [--schematic out.svg [--ref line/ref]] [--lang ko_kr] [--path from to [--electric sys] [--dual] [--gauge mm] [--signalling sys] [--one-cab]]", ots::check::compileCheck}},
-        {"--world-traffic", {3, "--world-traffic <world.json> <train folder> <traffic.json> [minutes] [start]", ots::check::worldTraffic}},
+        {"--compile", {1, "--compile <world.json | package...> [--select res=pkg] [--cache dir] [--pack] [--geojson out] [--schematic out.svg [--ref line/ref]] [--lang ko_kr] [--path from to [--electric sys] [--dual] [--gauge mm] [--signalling sys] [--one-cab]]", ots::check::compileCheck}},
+        {"--world-signals", {1, "--world-signals <world.json> [start] [reach m]: the switches no interlocking route sets, and those with no signal guarding them", ots::check::worldSignals}},
+        {"--world-traffic", {3, "--world-traffic <world.json> <train folder> <traffic.json> [minutes] [start] [HH:MM]", ots::check::worldTraffic}},
         {"--world-route", {1, "--world-route <world.json> [out.route.json]", ots::check::worldRoute}},
         {"--world-selftest", {0, "--world-selftest [examples/world]", ots::check::worldSelftest}},
         {"--content-selftest", {0, "--content-selftest", contentSelftest}},

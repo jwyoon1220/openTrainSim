@@ -104,6 +104,41 @@ Expected<WorldConfig> parseWorld(const JSON& j, const std::filesystem::path& bas
         if (!a || a->type != "package") return Unexpected(std::format("scenarios: '{}' is not a package address", s.string()));
         w.scenarios.push_back(*a);
     }
+    if (const JSON& o = j["operator"]; o.isObject()) {
+        OperatorRules& r = w.rules;
+        const JSON& as = o["aspectSpeeds"]; // km/h by aspect, null: the line's speed
+        if (!as.isNull()) {
+            if (as.size() != 5) return Unexpected(std::string("operator.aspectSpeeds: five speeds (km/h, aspect 0 … 4; null: the line's)"));
+            for (std::size_t i = 0; i < 5; ++i) r.aspectSpeed[i] = as[i].isNumber() ? as[i].number() / 3.6 : std::numeric_limits<double>::infinity();
+        }
+        const JSON& byKinds = o["aspectSpeedsByKinds"];
+        if (!byKinds.isNull()) {
+            if (!byKinds.isObject()) return Unexpected(std::string("operator.aspectSpeedsByKinds: expected an object"));
+            for (const auto& [key, table] : byKinds.members()) {
+                if (key != "2" && key != "3" && key != "4" && key != "5") return Unexpected(std::string("operator.aspectSpeedsByKinds: expected keys 2, 3, 4 or 5"));
+                if (!table.isObject()) return Unexpected(std::string("operator.aspectSpeedsByKinds: expected aspect objects"));
+                for (const auto& [aspect, speed] : table.members()) {
+                    if (aspect.size() != 1 || aspect[0] < '0' || aspect[0] > '4' || (!speed.isNumber() && !speed.isNull()) || (speed.isNumber() && speed.number() < 0))
+                        return Unexpected(std::string("operator.aspectSpeedsByKinds: aspect 0 … 4 requires a nonnegative speed or null"));
+                    r.aspectSpeedByKinds[key[0] - '0'][aspect[0] - '0'] = speed.isNull() ? std::numeric_limits<double>::infinity() : speed.number() / 3.6;
+                }
+            }
+        }
+        const JSON& pm = o["permit"];
+        r.permitWait = std::max(0.0, pm.num("wait", r.permitWait));
+        r.permitDistance = std::max(0.0, pm.num("distance", r.permitDistance));
+        r.permitSpeed = std::max(1.0, pm.num("speed", r.permitSpeed * 3.6)) / 3.6;
+        auto file = [&](const JSON& v) -> std::filesystem::path {
+            if (!v.isString() || v.string().empty()) return {};
+            const std::filesystem::path f(v.string());
+            return f.is_absolute() ? f : base / f;
+        };
+        const JSON& sd = o["screenDoors"];
+        r.screenDoorOpen = file(sd["open"]), r.screenDoorClose = file(sd["close"]), r.screenDoorChime = file(sd["chime"]);
+        r.doorChime = file(o["doorChime"]);
+        const JSON& pa = o["passingAnnouncement"];
+        r.passingUp = file(pa["up"]), r.passingDown = file(pa["down"]);
+    }
     return w;
 }
 

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <functional>
 #include <cmath>
 #include <cstdlib>
 #include <format>
@@ -492,10 +493,15 @@ namespace {
 // A vehicle type of the timetable: its train folder (the first of the candidates that exists;
 // none: the player's train), top speed and least stop.
 struct Vehicle {
+    std::string name;                         // shown name ("전동차"; empty: its key)
     std::filesystem::path folder;
+    // trains mixed in ("mix": the ones there): each run takes one of them by its name, so not
+    // every run of a line is the same train (empty: `folder`)
+    std::vector<std::filesystem::path> mix;
     double maxSpeed = std::numeric_limits<double>::infinity(); // m/s
     std::optional<double> dwell;
     bool doors = true;
+    bool commuter = false; // 전철 (TrafficOptions::commuter)
 };
 
 Expected<Vehicle> parseVehicle(const std::filesystem::path& file, const JSON& j) {
@@ -509,10 +515,15 @@ Expected<Vehicle> parseVehicle(const std::filesystem::path& file, const JSON& j)
             v.folder = p;
             break;
         }
-    if (!candidates.empty() && v.folder.empty()) return Unexpected("none of its train folders is there: " + candidates.front());
+    for (const JSON& c : j["mix"].items())
+        if (c.isString())
+            if (const auto p = resolvePath(file.parent_path(), c.string()); !p.empty()) v.mix.push_back(p);
+    if (!candidates.empty() && v.folder.empty() && v.mix.empty()) return Unexpected("none of its train folders is there: " + candidates.front());
+    v.name = j.str("name");
     if (j.has("maxSpeed")) v.maxSpeed = j.num("maxSpeed", 0.0) / 3.6;
     if (j["dwell"].isNumber()) v.dwell = j["dwell"].number();
     v.doors = j.flag("doors", true);
+    v.commuter = j.flag("commuter", false);
     return v;
 }
 
@@ -524,15 +535,21 @@ Expected<std::optional<double>> clockOrNull(const JSON& j, std::string_view what
     return std::optional<double>(*t);
 }
 
-// A kind of service (운행 종류, "types"): its name ("1호선 인천급행"), vehicle and stopping pattern,
-// written for one direction (`direction`, default up); the times at its stops are minutes after
-// leaving the first (none: it keeps only its stops, no times between).
+// A kind of service (운행 종류, "types"): its name ("1호선 인천급행"), vehicle and direction
+// (default up); its stopping pattern comes from the stations ("stations": each station lists the
+// kinds that stop there), in its direction; the times at its stops are minutes after leaving the
+// first (none: it keeps only its stops, no times between).
 struct ServiceType {
+    std::string name; // shown name ("1호선 급행"; empty: its key)
     std::string vehicle, approach;
     int direction = 1;
     struct Stop {
         std::string station;
         std::optional<double> arrival, departure; // seconds after leaving the first stop
+        std::string platform, platformDown;       // world mode: the platform it stops at (its number), up / down
+        bool siding = false;                      // takes the side track there (대피)
+        bool pass = false;                        // runs through it (on `track`), not a stop
+        std::string track, trackDown;             // world mode: the station track it runs through on, up / down
     };
     std::vector<Stop> stops;
     std::optional<double> maxSpeed, dwell;
@@ -553,39 +570,90 @@ Expected<std::optional<double>> offsetOrNull(const JSON& j, std::string_view wha
 Expected<ServiceType> parseType(const JSON& j, const std::map<std::string, Vehicle>& vehicles) {
     ServiceType t;
     t.vehicle = j.str("vehicle");
+    t.name = j.str("name");
     t.approach = j.str("approach");
     if (!t.vehicle.empty() && !vehicles.contains(t.vehicle)) return Unexpected(std::format("no vehicle '{}' in \"vehicles\"", t.vehicle));
     t.direction = j.str("direction", "up") == "down" ? -1 : 1;
     if (j.has("maxSpeed")) t.maxSpeed = j.num("maxSpeed", 0.0) / 3.6;
     if (j["dwell"].isNumber()) t.dwell = j["dwell"].number();
-    // stops: "역", ["역", 분] (its arrival; the first stop leaves at 0), ["역", 도착, 출발]
-    const JSON& pattern = j["stops"];
-    for (std::size_t k = 0; k < pattern.size(); ++k) {
-        const JSON& x = pattern[k];
-        const std::string where = std::format("stops[{}]", k);
-        ServiceType::Stop st;
-        if (x.isString()) {
-            st.station = x.string();
-        } else if (x.isArray() && x.size() >= 1 && x[0].isString()) {
-            st.station = x[0].string();
-            if (x.size() >= 2) {
-                auto a = offsetOrNull(x[1], where);
-                if (!a) return Unexpected(a.error());
-                st.arrival = *a;
-            }
-            if (x.size() >= 3) {
-                auto d = offsetOrNull(x[2], where);
-                if (!d) return Unexpected(d.error());
-                st.departure = *d;
-            }
-        }
-        if (st.station.empty()) return Unexpected(where + ": a station name");
-        t.stops.push_back(std::move(st));
-    }
-    if (t.stops.size() < 2) return Unexpected("\"stops\": at least two stations");
-    t.stops.front().departure = 0.0, t.stops.front().arrival.reset();
+    if (j.has("stops")) return Unexpected("\"stops\" moved to the stations: list this kind under each station it stops at in \"stations\"");
     return t;
 }
+
+// A stop's platform: its number in the station (platforms.json "number"), an id ("p3"), or
+// { "up": n, "down": m } (each way its own; one left out: the nearest that way)
+Expected<void> platformOf(const JSON& j, const std::string& where, std::string& up, std::string& down) {
+    auto one = [&](const JSON& v, std::string& out) -> Expected<void> {
+        if (v.isNull()) return {};
+        if (v.isNumber() && v.number() >= 1) out = std::to_string(int(v.number()));
+        else if (v.isString()) out = v.string();
+        else return Unexpected(where + ".platform: a platform number, an id or { \"up\", \"down\" }");
+        return {};
+    };
+    if (j.isObject()) {
+        if (auto ok = one(j["up"], up); !ok) return ok;
+        return one(j["down"], down);
+    }
+    if (auto ok = one(j, up); !ok) return ok;
+    down = up;
+    return {};
+}
+
+// The stations (운행 정보는 역에, "stations"): in the up order of the line, each with the kinds of
+// service that stop there and how — `true` / {} (a stop, no time), a number (its arrival, minutes
+// after leaving the first stop), [도착, 출발], or { "arr", "dep", "platform", "siding" }. Fills
+// each kind's stops in its own direction.
+Expected<void> parseStations(const JSON& stations, std::map<std::string, ServiceType>& types) {
+    for (const auto& [station, kinds] : stations.members()) {
+        if (!kinds.isObject()) return Unexpected(std::format("stations.{}: an object of the kinds of service that stop there", station));
+        for (const auto& [kind, x] : kinds.members()) {
+            const std::string where = std::format("stations.{}.{}", station, kind);
+            const auto it = types.find(kind);
+            if (it == types.end()) return Unexpected(std::format("{}: no type '{}' in \"types\"", where, kind));
+            ServiceType::Stop st;
+            st.station = station;
+            if (x.isBool()) {
+                if (!x.boolean(false)) continue; // false: runs through
+            } else if (x.isNumber()) {
+                st.arrival = x.number() * 60.0;
+            } else if (x.isArray()) {
+                if (x.size() >= 1) {
+                    auto a = offsetOrNull(x[0], where);
+                    if (!a) return Unexpected(a.error());
+                    st.arrival = *a;
+                }
+                if (x.size() >= 2) {
+                    auto d = offsetOrNull(x[1], where);
+                    if (!d) return Unexpected(d.error());
+                    st.departure = *d;
+                }
+            } else if (x.isObject()) {
+                auto a = offsetOrNull(x["arr"], where + ".arr"), d = offsetOrNull(x["dep"], where + ".dep");
+                if (!a) return Unexpected(a.error());
+                if (!d) return Unexpected(d.error());
+                st.arrival = *a, st.departure = *d;
+                auto ok = platformOf(x["platform"], where, st.platform, st.platformDown);
+                if (!ok) return Unexpected(ok.error());
+                st.siding = x.flag("siding", false);
+                st.pass = x.flag("pass", false);
+                if (auto tk = platformOf(x["track"], where, st.track, st.trackDown); !tk) return Unexpected(tk.error());
+                if (st.pass) st.arrival.reset(), st.departure.reset();
+            } else {
+                return Unexpected(where + ": true, minutes, [arrival, departure] or { \"arr\", \"dep\", \"platform\", \"siding\" }");
+            }
+            it->second.stops.push_back(std::move(st));
+        }
+    }
+    for (auto& [name, t] : types) {
+        if (t.direction < 0) std::ranges::reverse(t.stops); // the stations are written in the up order
+        if (std::ranges::count_if(t.stops, [](const ServiceType::Stop& x) { return !x.pass; }) < 2)
+            return Unexpected(std::format("types.{}: stops at fewer than two stations (list it under them in \"stations\")", name));
+        if (t.stops.front().pass || t.stops.back().pass) return Unexpected(std::format("types.{}: its first and last station are stops, not \"pass\"", name));
+        t.stops.front().departure = 0.0, t.stops.front().arrival.reset();
+    }
+    return {};
+}
+
 
 // One service (운행시간표 한 줄): a run of one vehicle type through timed stops, perhaps repeated —
 // its own stops, or a type's ("type") from its departure time.
@@ -600,6 +668,7 @@ Expected<std::vector<TrafficEntry>> parseService(const std::filesystem::path& fi
     TrafficEntry base;
     TrafficOptions& o = base.options;
     const ServiceType* type = nullptr;
+    const Vehicle* veh = nullptr;
     if (const std::string tn = j.str("type"); !tn.empty()) {
         const auto it = types.find(tn);
         if (it == types.end()) return Unexpected(std::format("no type '{}' in \"types\"", tn));
@@ -609,7 +678,8 @@ Expected<std::vector<TrafficEntry>> parseService(const std::filesystem::path& fi
     if (!vehicle.empty()) {
         const auto it = vehicles.find(vehicle);
         if (it == vehicles.end()) return Unexpected(std::format("no vehicle '{}' in \"vehicles\"", vehicle));
-        base.trainFolder = it->second.folder, o.maxSpeed = it->second.maxSpeed, o.dwell = it->second.dwell, o.doors = it->second.doors;
+        veh = &it->second;
+        base.trainFolder = it->second.folder, o.maxSpeed = it->second.maxSpeed, o.dwell = it->second.dwell, o.doors = it->second.doors, o.commuter = it->second.commuter;
     }
     if (type && type->maxSpeed) o.maxSpeed = *type->maxSpeed;
     if (type && type->dwell) o.dwell = type->dwell;
@@ -637,13 +707,15 @@ Expected<std::vector<TrafficEntry>> parseService(const std::filesystem::path& fi
         for (const ServiceType::Stop& x : st) {
             TimedStop t;
             t.station = x.station;
+            t.platform = o.direction < 0 ? x.platformDown : x.platform;
+            t.pass = x.pass, t.track = o.direction < 0 ? x.trackDown : x.track;
+            if (x.siding) o.sidings.push_back(x.station);
             if (x.arrival) t.arrival = **dep + *x.arrival;
             if (x.departure) t.departure = **dep + *x.departure;
             o.timetable.push_back(std::move(t));
         }
     }
-    for (const JSON& x : j["sidings"].items())
-        if (x.isString()) o.sidings.push_back(x.string());
+    if (j.has("sidings")) return Unexpected("\"sidings\" moved to the stations: \"siding\": true under the station in \"stations\"");
     // stops: "역", ["역", 시각] (the first: its departure, else its arrival), ["역", 도착, 출발], or
     // { "station", "arr", "dep" } (a type's service: the type's, above)
     const JSON& stops = type ? JSON() : j["stops"];
@@ -671,6 +743,10 @@ Expected<std::vector<TrafficEntry>> parseService(const std::filesystem::path& fi
             if (!a) return Unexpected(a.error());
             if (!d) return Unexpected(d.error());
             t.arrival = *a, t.departure = *d;
+            std::string up, down;
+            if (auto ok = platformOf(x["platform"], where, up, down); !ok) return Unexpected(ok.error());
+            t.platform = j.str("direction", "up") == "down" ? down : up;
+            if (x.flag("siding", false)) o.sidings.push_back(t.station);
         }
         if (t.station.empty()) return Unexpected(where + ": a station name");
         o.timetable.push_back(std::move(t));
@@ -679,13 +755,16 @@ Expected<std::vector<TrafficEntry>> parseService(const std::filesystem::path& fi
     if (!o.timetable.front().departure) return Unexpected("the first stop needs its departure time");
     // its announcement by key (the service's, else its type's)
     if (const std::string key = j.str("approach", type ? type->approach : std::string()); !key.empty()) {
+        o.boardName = key;
         const auto it = ann.approach.find(key);
         if (it == ann.approach.end()) return Unexpected(std::format("no approach announcement '{}' in \"announcements\"", key));
         o.approachSound = it->second;
     }
     // the train number: digits counted on per repeat (numberStep, default 2: one way's numbers are all odd or all even)
     const std::string number = j.str("number");
-    const std::string label = j.str("name", type ? j.str("type") : vehicle.empty() ? std::string("열차") : vehicle);
+    // its shown name: the service's, else its type's or vehicle's shown name, else that key
+    const std::string label = j.str("name", type ? (type->name.empty() ? j.str("type") : type->name)
+                                            : veh && !veh->name.empty() ? veh->name : vehicle.empty() ? std::string("열차") : vehicle);
     // repeat: { "every": "00:30", "until": "22:00" } or { "every": ..., "count": n }
     int count = 1;
     double every = 0.0;
@@ -710,6 +789,8 @@ Expected<std::vector<TrafficEntry>> parseService(const std::filesystem::path& fi
             if (long v = 0; std::from_chars(number.data(), number.data() + number.size(), v).ec == std::errc()) num = std::to_string(v + long(n) * step);
         e.options.name = num.empty() ? std::format("{} {}", label, n + 1) : std::format("{} {}", label, num);
         e.options.departure = e.options.timetable.front().departure;
+        if (veh && !veh->mix.empty()) // one of the mixed trains, the same one for the same run
+            e.trainFolder = veh->mix[std::hash<std::string>{}(e.options.name) % veh->mix.size()];
         out.push_back(std::move(e));
     }
     return out;
@@ -741,6 +822,8 @@ Expected<TrafficConfig> loadTrafficConfig(const std::filesystem::path& file) {
         if (!parsed) return Unexpected(std::format("types.{}: {}", name, parsed.error()));
         types[name] = std::move(*parsed);
     }
+    if (!types.empty())
+        if (auto ok = parseStations((*root)["stations"], types); !ok) return Unexpected(ok.error());
     // the platform announcements (sound files beside each other; missing ones: no sound, logged)
     Announcements ann;
     if (const JSON& a = (*root)["announcements"]; a.isObject()) {

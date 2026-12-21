@@ -1,0 +1,26 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signs": [
+    { "id": "g1", "edge": "e1", "offset": 134.02, "facing": "backward", "kind": "speed", "text": "60" },
+    { "id": "g2", "edge": "e3", "offset": 74.1, "facing": "forward", "kind": "buffer" },
+    { "id": "g3", "edge": "e4", "offset": 2, "facing": "backward", "kind": "buffer" },
+    { "id": "g4", "edge": "e6", "offset": 2, "facing": "backward", "kind": "buffer" },
+    { "id": "g5", "edge": "e7", "offset": 48.53, "facing": "forward", "kind": "buffer" },
+    { "id": "g6", "edge": "e9", "offset": 5, "facing": "forward", "kind": "speed", "text": "60" },
+    { "id": "g7", "edge": "e10", "offset": 5, "facing": "forward", "kind": "speed", "text": "25" },
+    { "id": "g8", "edge": "e14", "offset": 2, "facing": "backward", "kind": "buffer" },
+    { "id": "g9", "edge": "e15", "offset": 119.85, "facing": "forward", "kind": "buffer" },
+    { "id": "g10", "edge": "e16", "offset": 5, "facing": "forward", "kind": "speed", "text": "120" },
+    { "id": "g11", "edge": "e17", "offset": 5, "facing": "forward", "kind": "speed", "text": "80" },
+    { "id": "g12", "edge": "e19", "offset": 5, "facing": "forward", "kind": "speed", "text": "80" },
+    { "id": "g13", "edge": "e29", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g14", "edge": "e19", "offset": 396.65, "facing": "forward", "kind": "stop", "text": "12" },
+    { "id": "g15", "edge": "e31", "offset": 114.1, "facing": "forward", "kind": "stop", "text": "4" },
+    { "id": "g16", "edge": "e31", "offset": 83.36, "facing": "backward", "kind": "stop", "text": "4" },
+    { "id": "g17", "edge": "e17", "offset": 335.33, "facing": "forward", "kind": "stop", "text": "10" },
+    { "id": "g18", "edge": "e19", "offset": 391.2, "facing": "forward", "kind": "stop", "text": "12" },
+    { "id": "g19", "edge": "e23", "offset": 232.48, "facing": "forward", "kind": "stop", "text": "10" },
+    { "id": "g20", "edge": "e22", "offset": 144.93, "facing": "forward", "kind": "stop", "text": "4" },
+    { "id": "g21", "edge": "e22", "offset": 127.17, "facing": "backward", "kind": "stop", "text": "4" }
+  ]
+}

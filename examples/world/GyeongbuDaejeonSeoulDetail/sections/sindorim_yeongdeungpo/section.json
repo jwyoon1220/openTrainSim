@@ -1,9 +1,0 @@
-// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
-{
-  "id": "kr.national.section.sindorim_yeongdeungpo",
-  "uuid": "0c434848-ace6-4b0d-9942-7c59517b1b3c",
-  "frame": { "origin": [37.51055458, 126.89555344, 41.308] },
-  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate" },
-  "verification": "unverified",
-  "existence": "existing"
-}

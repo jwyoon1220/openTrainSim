@@ -7,6 +7,7 @@
 #include "terrain/Mesh.hpp"
 #include "terrain/Model.hpp"
 #include "terrain/Track.hpp"
+#include "terrain/TileCoverage.hpp"
 #include "util/JSON.hpp"
 #include "util/Paths.hpp"
 #include "util/Text.hpp"
@@ -137,20 +138,14 @@ std::size_t addTiles(ObjectLibrary& lib, PlacementBuilder& out, const ModelPtr& 
     const TrackIndex& track = model->track();
     const double ts = s.tileSize;
     // tiles within `width` of the track (sampled every 50 m), in a stable order
-    std::vector<std::pair<std::int64_t, std::int64_t>> tiles;
-    const int r = int(std::ceil(s.width / ts)) + 1;
-    for (std::size_t i = 0; i < track.size(); i += 5) {
-        const glm::dvec2 p = TrackIndex::plan(track[i].position);
-        const std::int64_t cx = std::int64_t(std::floor(p.x / ts)), cz = std::int64_t(std::floor(p.y / ts));
-        for (std::int64_t x = cx - r; x <= cx + r; ++x)
-            for (std::int64_t z = cz - r; z <= cz + r; ++z) {
-                const glm::dvec2 lo(double(x) * ts, double(z) * ts);
-                const glm::dvec2 gap = glm::max(glm::max(lo - p, p - (lo + ts)), glm::dvec2(0.0)); // point → square
-                if (glm::dot(gap, gap) < s.width * s.width) tiles.emplace_back(x, z);
-            }
-    }
-    std::ranges::sort(tiles);
-    tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+    const auto tiles = [&] {
+        TileCoverage coverage;
+        for (std::size_t i = 0; i < track.size(); i += 5) {
+            const glm::dvec2 p = TrackIndex::plan(track[i].position);
+            coverage.add(p.x, p.y, ts, s.width);
+        }
+        return coverage.tiles();
+    }();
     // each tile against the track on every thread, then registered in order
     struct Tile {
         TileSpec spec;

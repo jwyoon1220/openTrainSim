@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.section.seodaegu_sindong",
+  "uuid": "6639e16d-7ae8-49bb-ba4c-5bb6af6a42cf",
+  "frame": { "origin": [35.90890838, 128.49446197, 52.879] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic", "platforms": "approximate" },
+  "verification": "unverified",
+  "existence": "existing"
+}

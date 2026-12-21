@@ -56,9 +56,19 @@ public:
     // Placements → a batch (uploaded as the frames' budgets allow). kNoBatch: the pool is full.
     BatchId addBatch(const glm::dvec3& origin, std::span<const Placement> placements);
     void removeBatch(BatchId id);
-    // The distinct objects a batch draws (streaming requests, LRU).
-    [[nodiscard]] std::span<const ObjectId> batchObjects(BatchId id) const { return batches_[id].objects; }
     [[nodiscard]] const glm::dvec3& batchOrigin(BatchId id) const { return batches_[id].origin; }
+    // Each placement: its object, its LOD stand-in (drawn beyond lodDistance) and its position
+    // from the batch origin.
+    struct Place {
+        ObjectId object = kNoObject, lod = kNoObject;
+        f32 lodDistance = 0.0f;
+        f32 maxDistance = 0.0f; // drawn only this near (0: the view distance)
+        glm::vec3 at{0.0f};
+    };
+    [[nodiscard]] std::span<const Place> batchPlaces(BatchId id) const { return batches_[id].places; }
+    // Marks (out[id] = 1, out grown as needed) the objects placed within `range` m of `camera`
+    // (the ray tracing scene builds acceleration structures only for those).
+    void objectsNear(const glm::dvec3& camera, f64 range, std::vector<u8>& out) const;
 
     // MeshCache::Listener
     void objectReady(ObjectId id, const GPUMesh& mesh) override;
@@ -79,6 +89,7 @@ public:
         u32 hizSlot = 0, hizLevels = 0; // levels 0: no occlusion test
         VkExtent2D hizSize{};
         f32 pixelsPerMetre = 500.0f; // at 1 m (render height / 2 × the projection's y scale): LOD choice
+        f32 minPixels = 0.0f;        // smaller on screen than this radius (px): not drawn in the view
     };
     // Writes this frame's batch table and cull inputs (slot: the frame in flight).
     void prepare(u32 slot, const View& view);
@@ -111,7 +122,10 @@ private:
         glm::dvec3 origin{0.0};
         phx::GPUHeap::Range range;
         std::vector<GPUSceneInstance> pending; // not uploaded yet
-        std::vector<ObjectId> objects;
+        // where each placement is (object, position from the origin) and how far they spread:
+        // which objects are near the camera (objectsNear)
+        std::vector<Place> places;
+        f32 radius = 0.0f;
         bool live = false;
     };
     struct Published {

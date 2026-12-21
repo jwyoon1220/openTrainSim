@@ -1,0 +1,30 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signals": [
+    { "id": "s1", "edge": "e1", "offset": 312.62, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s2", "edge": "e7", "offset": 827.65, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s3", "edge": "e12", "offset": 626.34, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s4", "edge": "e19", "offset": 167.93, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s5", "edge": "e21", "offset": 304.36, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s6", "edge": "e22", "offset": 23.88, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s7", "edge": "e23", "offset": 82.69, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s8", "edge": "e24", "offset": 894.31, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s9", "edge": "e25", "offset": 312.33, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s10", "edge": "e26", "offset": 596.41, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s11", "edge": "e27", "offset": 936.44, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s12", "edge": "e28", "offset": 213.27, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s13", "edge": "e29", "offset": 201.08, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "d1", "edge": "e16", "offset": 5, "facing": "forward", "kind": "distant", "aspects": 3 },
+    { "id": "d2", "edge": "e21", "offset": 5, "facing": "forward", "kind": "distant", "aspects": 3 },
+    { "id": "shunt1", "edge": "e2", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt2", "edge": "e9", "offset": 377.99, "facing": "forward", "kind": "shunt", "aspects": 2 },
+    { "id": "prot3", "edge": "e3", "offset": 70, "facing": "backward", "kind": "protecting", "aspects": 5 },
+    { "id": "prot4", "edge": "e17", "offset": 278.86, "facing": "forward", "kind": "protecting", "aspects": 5 },
+    { "id": "prot5", "edge": "e9", "offset": 340, "facing": "forward", "kind": "protecting", "aspects": 5 },
+    { "id": "prot6", "edge": "e18", "offset": 15, "facing": "forward", "kind": "protecting", "aspects": 5 },
+    { "id": "prot7", "edge": "e2", "offset": 70, "facing": "backward", "kind": "protecting", "aspects": 5 },
+    { "id": "prot8", "edge": "e15", "offset": 19.6, "facing": "forward", "kind": "protecting", "aspects": 5 },
+    { "id": "prot9", "edge": "e3", "offset": 70, "facing": "forward", "kind": "protecting", "aspects": 5 },
+    { "id": "prot10", "edge": "e14", "offset": 101.9, "facing": "forward", "kind": "protecting", "aspects": 5 }
+  ]
+}

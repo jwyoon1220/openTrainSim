@@ -1,0 +1,26 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signals": [
+    { "id": "home1", "edge": "e1", "offset": 60, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "home2", "edge": "e2", "offset": 30.8, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "home3", "edge": "e5", "offset": 30.28, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "home4", "edge": "e8", "offset": 60, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "start5", "edge": "e3", "offset": 536.82, "facing": "forward", "kind": "starting", "aspects": 5, "track": "1" },
+    { "id": "start6", "edge": "e6", "offset": 396.03, "facing": "forward", "kind": "starting", "aspects": 5, "track": "2" },
+    { "id": "shunt7", "edge": "e9", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt8", "edge": "e10", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt9", "edge": "e11", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt10", "edge": "e12", "offset": 71.01, "facing": "forward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt11", "edge": "e12", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt12", "edge": "e13", "offset": 56.07, "facing": "forward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt13", "edge": "e14", "offset": 111.52, "facing": "forward", "kind": "shunt", "aspects": 2 },
+    { "id": "call14", "edge": "e1", "offset": 61.5, "facing": "forward", "kind": "calling_on", "aspects": 2 },
+    { "id": "pass15", "edge": "e1", "offset": 54, "facing": "forward", "kind": "passing", "aspects": 3 },
+    { "id": "call16", "edge": "e2", "offset": 32.3, "facing": "forward", "kind": "calling_on", "aspects": 2 },
+    { "id": "pass17", "edge": "e2", "offset": 24.8, "facing": "forward", "kind": "passing", "aspects": 3 },
+    { "id": "call18", "edge": "e5", "offset": 31.78, "facing": "forward", "kind": "calling_on", "aspects": 2 },
+    { "id": "pass19", "edge": "e5", "offset": 24.28, "facing": "forward", "kind": "passing", "aspects": 3 },
+    { "id": "call20", "edge": "e8", "offset": 61.5, "facing": "forward", "kind": "calling_on", "aspects": 2 },
+    { "id": "pass21", "edge": "e8", "offset": 54, "facing": "forward", "kind": "passing", "aspects": 3 }
+  ]
+}

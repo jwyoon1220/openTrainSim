@@ -147,6 +147,9 @@ public:
     // target speed with the train's top acceleration and service deceleration, without the
     // traction and brake model. 0: off (every train in full).
     double mesoDistance = 0.0;
+    // Meso trains nearer the camera than this (the view distance) have their cars posed from where
+    // their front is each frame (no physics), so the far view (to 32 km) still shows them.
+    double poseDistance = 0.0;
     // Changes whenever the trains may have moved or one appeared (each traffic update, each spawn):
     // what is worked out from where all the trains are can be kept while it stays the same.
     u64 trafficEpoch = 0;
@@ -274,9 +277,9 @@ private:
     // (its "sidings", a stretch ahead held by the other way, the main platform taken, a faster
     // train close behind) and put it back once it has passed.
     void grantStretches();
-    [[nodiscard]] std::vector<int> heldStretches() const; // per stretch: bit 1 up, bit 2 down
+    void heldStretches(std::vector<int>& held) const; // per stretch: bit 1 up, bit 2 down
     [[nodiscard]] std::optional<std::size_t> stretchAt(double s) const; // none: at a passing place
-    [[nodiscard]] std::vector<int> placeLoad() const; // per passing place: trains at it or bound for it
+    void placeLoad(std::vector<int>& load) const; // per passing place: trains at it or bound for it
     void lockStretchSignals(); // rail 0's signals into a stretch the other way holds show danger
     void routeSidings();
     struct StretchNeed {
@@ -319,7 +322,8 @@ private:
     std::vector<std::pair<u32, u32>> onEdge_; // separateTrains(): (edge, index in order_) for the fouling points
     std::vector<std::vector<u32>> foulingsOnA_; // per edge: the fouling points whose `a` it is (built once)
     std::vector<u32> foulingsHere_;            // separateTrains(): those under a train this step
-    std::vector<char> meso_; // per traffic entry: moved kinematically this step (out of sight, not posed)
+    std::vector<char> meso_; // per traffic entry: moved kinematically this step (posed only within poseDistance)
+    u64 poseFrame_ = 0;      // interpolate() calls (far meso trains are posed every 4th)
     // updateSections() scratch: the trains once per update, the lines each can be on (row per train)
     struct SectionTrain {
         const TrainSim* t;
@@ -344,12 +348,13 @@ private:
     std::vector<char> sectionsIdle_;
     std::vector<u64> sectionsVersion_;
     u64 dispatchVersion_ = 0; // dispatch() count
+    std::vector<int> grantHeld_, grantLoad_;
     std::vector<int> heldNow_, heldBefore_; // heldStretches() this update and the last
     bool heldSame_ = false;
     std::optional<int> lastRev_, lastPow_, lastBrk_; // handles last sent to the plugin
     int lastDoors_ = 0;
     std::optional<std::size_t> lastSection_; // plugin signal list sent for this section
-    std::vector<std::pair<int, double>> lastSignals_;
+    std::vector<std::pair<int, double>> lastSignals_, signalScratch_;
     std::optional<double> pluginPrevFront_; // rail 0's track position of the front a step ago (none: on another line)
     std::optional<int> lastSafetyBrake_, lastSafetyPower_; // plugin output last logged
     std::vector<int> tracePanel_;
@@ -370,6 +375,13 @@ public:
     double trackPosition = 0.0;  // object's track position (route objects)
     glm::dvec3 position{0.0};    // object's world position
     std::optional<u32> section;  // section driving a signal
+    std::optional<double> aspect;        // world route objects: the bound signal's aspect (read as `section`)
+    std::optional<double> platformDoors; // world route objects: the bound platform's screen door opening
+    std::optional<double> switchThrow;   // world turnouts: the bound switch's throw (read as `switchposition`)
+    int signalRoute = 0;                 // world route objects: the route set from the bound signal (1 …), 0 none
+    int boardMode = 0, boardModeDest = 0; // world boards: the whole-board message and its destination
+    int boardModeKind = 0, boardModeNext = 0; // and its train's kind (1 행, 2 급행) and next stop (stations + 1)
+    const std::array<std::array<int, 5>, 3>* board = nullptr; // world boards: per row dest, kind, where, state, place (0: blank)
     bool trainObject = false;
     const TrainSim* train = nullptr; // the train whose objects are evaluated (null = player)
     double variable(Var v, int index) const override;

@@ -1,0 +1,9 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "id": "kr.national.section.daegu_dongdaegu",
+  "uuid": "8ef33a85-8cea-43ee-8121-f47d20944cf3",
+  "frame": { "origin": [35.87429591, 128.60907745, 72.923] },
+  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic" },
+  "verification": "unverified",
+  "existence": "existing"
+}

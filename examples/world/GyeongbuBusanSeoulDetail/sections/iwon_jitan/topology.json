@@ -1,0 +1,27 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "edges": [
+    { "id": "e1", "from": "n2", "to": "n1" },
+    { "id": "e2", "from": "n3", "to": "n2" },
+    { "id": "e3", "from": "n5", "to": "n4" },
+    { "id": "e4", "from": "n7", "to": "n6" },
+    { "id": "e5", "from": "n8", "to": "n5" },
+    { "id": "e6", "from": "n6", "to": "n9" },
+    { "id": "e7", "from": "n10", "to": "n7" },
+    { "id": "e8", "from": "n9", "to": "n8" },
+    { "id": "e9", "from": "n11", "to": "n3" },
+    { "id": "e10", "from": "n13", "to": "n12" },
+    { "id": "e11", "from": "n12", "to": "n14" },
+    { "id": "e12", "from": "n16", "to": "n15" },
+    { "id": "e13", "from": "n4", "to": "n11" },
+    { "id": "e14", "from": "n17", "to": "n16" },
+    { "id": "e15", "from": "n19", "to": "n18" },
+    { "id": "e16", "from": "n18", "to": "n17" },
+    { "id": "e17", "from": "n15", "to": "n20" },
+    { "id": "e18", "from": "n14", "to": "n19" },
+    { "id": "e19", "from": "n21", "to": "n10" },
+    { "id": "e20", "from": "n23", "to": "n22" },
+    { "id": "e21", "from": "n22", "to": "n13" },
+    { "id": "e22", "from": "n24", "to": "n23" }
+  ]
+}

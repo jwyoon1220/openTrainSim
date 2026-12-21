@@ -1,0 +1,11 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "references": [
+    { "line": "kr.national.line.gyeongbu", "ref": "main", "intervals": [
+        { "edge": "e1", "c0": 26.442694, "c1": 27.152839, "track": "급행 하행" },
+        { "edge": "e2", "c0": 26.443467, "c1": 27.152825, "track": "완행 하행" },
+        { "edge": "e3", "c0": 27.152879, "c1": 26.442694, "track": "완행 상행" },
+        { "edge": "e4", "c0": 27.152889, "c1": 26.442689, "track": "급행 상행" }
+      ] }
+  ]
+}

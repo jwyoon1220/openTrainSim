@@ -362,6 +362,8 @@ struct ControlCenter::Impl {
     const Route& route;
     ObjectLibrary& lib;
     std::string name = "철도교통관제센터", title;
+    std::string operatorName; // the railway that runs it (the screens' corner: "<it> CTC"), route content (.ctc.json "operator")
+    std::string clockZone;    // the board clock's time zone label (.ctc.json "clockZone"), none if empty
     RigidPose frame;
     double trackPos = 0.0;
     std::vector<ObjectId> bodies, glowBodies, all;
@@ -954,7 +956,7 @@ struct ControlCenter::Impl {
             all.push_back(id);
         // clock housing above the board
         m.box(at(V3(0, kBoardY1 + 0.32f, kBoardZ - 0.05f)), V3(-1.05f, 0.0f, -0.05f), V3(1.05f, 0.5f, 0.05f), rgb(18, 18, 20));
-        boardLabel(1.45f, kBoardY1 + 0.57f, 0.13f, "KST", rgb(200, 205, 215), 0);
+        if (!clockZone.empty()) boardLabel(1.45f, kBoardY1 + 0.57f, 0.13f, clockZone, rgb(200, 205, 215), 0);
     }
 
     // ------------------------------------------------------------ screen images
@@ -964,7 +966,7 @@ struct ControlCenter::Impl {
         auto header = [&](Canvas& c, std::string_view t) {
             c.rect(0, 0, W, 44, rgb(28, 70, 140));
             c.text(14, 31, t, 24, rgb(240, 245, 255));
-            c.text(W - 14, 31, "KORAIL CTC", 20, rgb(180, 200, 230), 2);
+            c.text(W - 14, 31, operatorName.empty() ? std::string("CTC") : operatorName + " CTC", 20, rgb(180, 200, 230), 2);
         };
         // 1: line overview (운행 감시) with the route's stations
         {
@@ -1128,6 +1130,8 @@ Expected<std::unique_ptr<ControlCenter>> ControlCenter::build(const Route& route
     Impl& d = *c->impl_;
     d.name = cfg.str("name", d.name);
     d.title = cfg.str("title", route.file.stem().string());
+    d.operatorName = cfg.str("operator", "");
+    d.clockZone = cfg.str("clockZone", "");
     ui::fonts().addSystemFaces(); // labels need the Korean face (no-op once loaded)
 
     // placement: beside a station (by number or name), `offset` m to the right (− left)

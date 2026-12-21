@@ -1,0 +1,16 @@
+; 두정 스크린도어 10 m 한 칸의 머리: 출입문 위 LED 두 개(3초마다 다음 쪽), 그 사이 역명판
+; (상행, 승강장에서 볼 때 열차가 오른쪽으로 갑니다)
+
+[Object]
+States = led_0.csv, led_1.csv, led_2.csv, led_7.csv, led_8.csv, led_4.csv, led_3.csv
+Position = 0, 0, 2.5
+StateFunction = Mod[Floor[time / 3], 7]
+
+[Object]
+States = led_0.csv, led_1.csv, led_2.csv, led_7.csv, led_8.csv, led_4.csv, led_3.csv
+Position = 0, 0, 7.5
+StateFunction = Mod[Floor[time / 3], 7]
+
+[Object]
+States = sign_up_r.csv
+

@@ -1,0 +1,488 @@
+// 역마다의 스크린도어 머리(LED·역명판)와 기둥 역명판: stations/<시설>/. up: 상행 이웃역의 위치(위도, 경도), 내보내기가 승강장의 상하행을 가릅니다
+{
+ "seoul": {
+  "name": "서울역",
+  "headers": [
+   "down_l",
+   "down_r"
+  ],
+  "up": null
+ },
+ "namyeong": {
+  "name": "남영",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.5545547,
+   126.9707793
+  ]
+ },
+ "yongsan": {
+  "name": "용산",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.540538,
+   126.9713213
+  ]
+ },
+ "noryangjin": {
+  "name": "노량진",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.5299526,
+   126.9648271
+  ]
+ },
+ "daebang": {
+  "name": "대방",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.5142381,
+   126.94204
+  ]
+ },
+ "singil": {
+  "name": "신길",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.5133577,
+   126.9264784
+  ]
+ },
+ "yeongdeungpo": {
+  "name": "영등포",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.5166485,
+   126.9187443
+  ]
+ },
+ "sindorim": {
+  "name": "신도림",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.515363,
+   126.9069345
+  ]
+ },
+ "guro": {
+  "name": "구로",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.5089397,
+   126.8912262
+  ]
+ },
+ "gasan_digital_complex": {
+  "name": "가산디지털단지",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.5034468,
+   126.8825086
+  ]
+ },
+ "doksan": {
+  "name": "독산",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.4815947,
+   126.8826166
+  ]
+ },
+ "geumcheon_gu_office": {
+  "name": "금천구청",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.4660736,
+   126.8894844
+  ]
+ },
+ "seoksu": {
+  "name": "석수",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.4558132,
+   126.8939002
+  ]
+ },
+ "gwanak": {
+  "name": "관악",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.4351332,
+   126.9023059
+  ]
+ },
+ "anyang": {
+  "name": "안양",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.4187236,
+   126.9091539
+  ]
+ },
+ "myeonghak": {
+  "name": "명학",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.4016302,
+   126.9228826
+  ]
+ },
+ "geumjeong": {
+  "name": "금정",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.3843939,
+   126.9356089
+  ]
+ },
+ "gunpo": {
+  "name": "군포",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.3723075,
+   126.943397
+  ]
+ },
+ "dangjeong": {
+  "name": "당정",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.3535747,
+   126.9484606
+  ]
+ },
+ "uiwang": {
+  "name": "의왕",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.3434316,
+   126.9483607
+  ]
+ },
+ "sungkyunkwan_univ": {
+  "name": "성균관대",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.3209981,
+   126.9480341
+  ]
+ },
+ "hwaseo": {
+  "name": "화서",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.3002852,
+   126.9711778
+  ]
+ },
+ "suwon": {
+  "name": "수원",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.2839144,
+   126.9896135
+  ]
+ },
+ "seryu": {
+  "name": "세류",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.2658097,
+   126.9999102
+  ]
+ },
+ "byeongjeom": {
+  "name": "병점",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.2441147,
+   127.0137222
+  ]
+ },
+ "sema": {
+  "name": "세마",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.206834,
+   127.0331291
+  ]
+ },
+ "osan_college": {
+  "name": "오산대",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.187372,
+   127.0432736
+  ]
+ },
+ "osan": {
+  "name": "오산",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.1692997,
+   127.0631149
+  ]
+ },
+ "jinwi": {
+  "name": "진위",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.145558,
+   127.0667523
+  ]
+ },
+ "songtan": {
+  "name": "송탄",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.1099923,
+   127.0623892
+  ]
+ },
+ "seojeong_ri": {
+  "name": "서정리",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.075356,
+   127.0543657
+  ]
+ },
+ "pyeongtaekjije": {
+  "name": "평택지제",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.0570768,
+   127.0529486
+  ]
+ },
+ "pyeongtaek": {
+  "name": "평택",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   37.0188005,
+   127.070454
+  ]
+ },
+ "seonghwan": {
+  "name": "성환",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   36.9908233,
+   127.0853183
+  ]
+ },
+ "jiksan": {
+  "name": "직산",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   36.9159824,
+   127.1268868
+  ]
+ },
+ "dujeong": {
+  "name": "두정",
+  "headers": [
+   "up_l",
+   "up_r",
+   "down_l",
+   "down_r"
+  ],
+  "up": [
+   36.8707374,
+   127.1439118
+  ]
+ },
+ "cheonan": {
+  "name": "천안",
+  "headers": [
+   "up_l",
+   "up_r"
+  ],
+  "up": [
+   36.8336521,
+   127.1489375
+  ]
+ },
+ "seodongtan": {
+  "name": "서동탄",
+  "headers": [
+   "up_l",
+   "up_r"
+  ],
+  "up": [
+   37.206834,
+   127.0331291
+  ]
+ }
+}

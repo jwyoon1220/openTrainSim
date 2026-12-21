@@ -51,13 +51,14 @@ openTrainSim examples/routes/safety-test.route.json
 | `turnouts[]` | 분기기 (아래 [분기기](#분기기)) |
 | `tracks[]` | 선로 배선. `at`부터 다음 항목까지. `count`(선로 수, 기본 1), `spacing`(선로 중심 간격 m, 기본 4.3), `side`(`right`/`left`, 다른 선로가 놓이는 쪽, 기본 `right`), 또는 `offsets[]`(선로 중심 위치 m, 오른쪽 양수, 0 = 운전하는 선로). 없으면 단선. 옆 거리가 구간마다 변하는 선로는 `profile`(아래) |
 | `speedLimits[]` | `at`, `kmh` (없으면 제한 없음) |
-| `stations[]` | `name`, `at`(열차 앞이 서는 위치), `arrival`, `departure`, `stopSeconds`, `pass`(통과), `terminal`, `platform`(`left`/`right`/`both`/`none`: 승강장 없는 정차 지점, 조차장·기지), `platformLength`(m, 기본 200), `platformType`(`high`/`low`), `platformHeight`(m, 기본 설계기준), `platformWidth`(m, 기본 5), `screenDoors`(`true`면 스크린도어, 아래 [스크린도어](#스크린도어)), `tolerance`(정차 허용 ±m, 기본 5), `address`(콘텐츠 패키지의 시설 주소, 아래 [표시 이름](#표시-이름)), `line`(다른 선로의 역, 아래 [지선 역](#지선-역)) |
+| `stations[]` | `name`, `at`(열차 앞이 서는 위치), `arrival`, `departure`, `stopSeconds`, `pass`(통과), `terminal`, `platform`(`left`/`right`/`both`/`none`: 승강장 없는 정차 지점, 조차장·기지), `platformLength`(m, 기본 200), `platformType`(`high`/`low`), `platformHeight`(m, 기본 설계기준), `platformWidth`(m, 기본 5), `screenDoors`(`true`면 스크린도어 소리. 모양은 `objects[]`, 아래 [스크린도어](#스크린도어)), `tolerance`(정차 허용 ±m, 기본 5), `address`(콘텐츠 패키지의 시설 주소, 아래 [표시 이름](#표시-이름)), `line`(다른 선로의 역, 아래 [지선 역](#지선-역)) |
 | `packages[]` | 역 이름을 가져올 콘텐츠 패키지(디렉터리 또는 `.otspkg`, 이 파일 기준 상대 경로). 아래 [표시 이름](#표시-이름) |
 | `locale` | 패키지 이름의 언어(기본 `ko_kr`). `openTrainSim --lang`이 우선 |
 | `signals` | `aspects`(현시 번호, 비어 있는 폐색 수 순서. 기본 `[0,1,2,3,4]` = R, YY, Y, YG, G), `spacing`(자동폐색 간격 m), `at[]`(추가 신호: 위치 m, 또는 `{"at", "kind": "block"/"home"/"starting", "name"}`. 출발 신호는 300 m 안 뒤쪽 역의 출발을 붙잡음), `stations`(기본 `true`. `false`면 역에서 장내·출발 신호를 자동으로 만들지 않음), `reverse[]`(0번 선로의 역방향 신호: `{"at", "kind", "name"}`), `departureOffset`(정차 위치에서 출발신호까지, 기본 30 m), `side`(`left`/`right`), `speeds[]`(현시별 신호 속도 km/h, 0 = 제한 없음. 기본 R 없음, YY 25, Y 45, YG 65, G 없음) |
 | `safety[]` | `at`, `system`(`ats` / `tvm430` / `atp`): 그 위치부터 깔린 열차방호장치 ([safety.md](safety.md)) |
 | `environment` | `sunElevation`, `sunAzimuth`(도), `ambient`, `diffuse`(0–255), `fogStart`, `fogEnd`(m, 기본 5000 / 150000) |
 | `structures[]` | 절차 생성 구조물 (아래 [구조물](#구조물)) |
+| `objects[]` | 노선의 모델(스크린도어, 표시반, 시계 등) (아래 [오브젝트](#오브젝트)) |
 
 ## 구조물
 
@@ -84,16 +85,60 @@ openTrainSim examples/routes/safety-test.route.json
 
 ## 스크린도어
 
-역(`stations[]`)이나 승강장(`platforms[]`)에 `"screenDoors": true`를 적으면 승강장 연단에 스크린도어(승강장안전문)를 세웁니다(`src/route/ScreenDoors`). 수원·병점 같은 코레일 지상역의 전면형을 본떴습니다.
+역(`stations[]`)에 `"screenDoors": true`를 적으면 그 역의 승강장에 스크린도어(승강장안전문)가 있다고 봅니다. 게임은 소리만 맡고, 모양은 노선이 [오브젝트](#오브젝트)로 놓습니다.
 
-- **모양:** 연단에서 0.3 m 뒤에 섭니다. 밝은 회색 기둥과 상부 박스(위쪽 파란 띠, 승강장 쪽 문 상태등, 선로 쪽 문 번호판), 고정 유리판(아래 킥플레이트, 눈높이 파란 띠), 미닫이 유리문 두 짝(스테인리스 틀, 파란·흰 띠, 손잡이 띠)으로 만듭니다. 높이는 문 2.15 m, 상부 박스 위 2.6 m입니다.
-- **배치:** 10 m 조각마다 문 두 곳(2.5 m, 7.5 m. 4도어 20 m 차의 문 간격 약 5 m)이 있고, 한 곳은 1.0 m 문짝 두 짝(통로 2.0 m)입니다. 문짝은 0.95 m씩 고정판 뒤로 밀려 열립니다.
-- **열림:** 내 열차가 그 조각 옆에 있는 동안 그쪽 출입문을 따라 열리고 닫힙니다. 조각마다 문짝 네 개를 openBVE 애니메이션 객체로 만들고, 함수 `if[distance == 0, rightdoors, 0]`(왼쪽 승강장은 `leftdoors`)로 움직입니다. 그래서 열차가 닿지 않는 조각은 닫힌 채입니다. `platforms[]`의 스크린도어는 정차하지 않으므로 늘 닫혀 있습니다.
 - **소리:** 스크린도어가 있는 역에서 그쪽 출입문을 열거나 닫으라고 하면, 열차 앞·가운데·뒤 차의 승강장 쪽에서 소리를 냅니다. 열 때는 구동음, 닫을 때는 닫힘 경고 차임과 구동음입니다(`game/PlatformDoors`). 구동음은 `tools/FetchAssets.sh`가 받은 녹음(자동문 구동음, 공개 도메인)을 쓰고, 없으면 합성한 소리를 씁니다. 경고 차임은 늘 합성합니다(E6·C6 두 음을 세 번).
+- **모양:** 노선의 `objects[]`에 스크린도어 모델을 놓습니다. 문짝은 애니메이션 객체의 함수에서 `platformdoors`(옆 승강장 스크린도어의 열림, 0 닫힘 … 1 열림)를 읽어 움직입니다. 자체 노선에서는 열차가 그 객체 옆에 있을 때(`distance == 0`) 열차 출입문의 열림입니다. 코레일 지상역 모델 한 벌이 `examples/scenery/korail`에 있습니다(아래).
 
 ```jsonc
 { "name": "병점", "at": 4200, "platform": "right", "screenDoors": true }
 ```
+
+## 오브젝트
+
+`objects[]`는 노선이 직접 가진 모델(openBVE CSV, B3D, X, 애니메이션 객체)을 0번 선로를 따라 놓습니다. 스크린도어, 상태표시반, 승강장조작반, 시계, 열차 안내판, 신호기 번호판처럼 역과 회사마다 다른 설비는 게임이 아니라 노선이 정합니다.
+
+| 키 | 뜻 |
+|---|---|
+| `file` | 모델 파일(이 노선 파일 기준 상대 경로) |
+| `at` | 놓는 위치(m) |
+| `to`, `every` | `every` m마다 `to`까지 되풀이(예: 10 m 스크린도어 조각) |
+| `x`, `y`, `z` | 선로 중심에서 오른쪽, 레일 위, 앞쪽으로 옮기는 거리(m) |
+| `facing` | `forward`(기본) / `backward`(반대로 돌려 놓음) |
+
+```jsonc
+"objects": [
+  { "file": "scenery/korail/psd_frame.csv", "at": 4010, "to": 4190, "every": 10, "x": 1.7, "y": 1.15 },
+  { "file": "scenery/korail/psd_leaves.animated", "at": 4010, "to": 4190, "every": 10, "x": 1.7, "y": 1.15 },
+  { "file": "scenery/korail/clock.animated", "at": 4100, "x": 3.7, "y": 1.15 }
+]
+```
+
+애니메이션 객체의 함수는 openBVE 변수에 더해 다음을 읽을 수 있습니다.
+
+| 변수 | 값 |
+|---|---|
+| `platformdoors` | 옆 승강장 스크린도어의 열림(0 … 1). 세계에서는 객체가 묶인 승강장의 열림, 자체 노선에서는 열차가 옆에 있을 때 그 출입문의 열림 |
+| `signalroute` | 묶인 신호기에서 설정된 진로의 번호(그 신호기의 진로 중 몇 번째인지, 1 …). 없으면 0. 세계에서만 씁니다(진로표시기) |
+| `section` | 세계에서는 묶인 신호기의 현시 |
+| `boarddest[줄]`, `boardkind[줄]`, `boardwhere[줄]`, `boardplace[줄]`, `boardstate[줄]` | 열차 안내판(세계, 승강장에 묶이고 모델 옆에 `<이름>.board.json`이 있는 애니메이션 객체): 그 승강장에 설 AI 열차를 가까운 순으로 줄(0, 1, 2)마다. `boarddest`는 `.board.json`의 `destinations` 번호 + 1(없는 행선지 0), `boardkind`는 1 행·2 급행, `boardwhere`는 남은 역 수 + 1(1 당역, 2 전역, 3 전전역 …), `boardplace`는 그 역 이름의 `stations` 번호 + 1, `boardstate`는 1 도착·2 출발·3 접근. 열차가 없는 줄은 모두 0 |
+| `boardmode`, `boardmodedest`, `boardmodekind`, `boardmodenext` | 안내판 전체 문구: 1 다음 열차가 전역을 출발, 2 당역에 들어옴, 3 서지 않는 열차가 700 m 안에 옴(당역 통과), 4 다음 열차가 승강장에 서 있음, 5 열차가 방금(300 m 안) 떠남, 0 없음. `boardmodedest`는 그 열차의 행선지 번호, `boardmodekind`는 1 행 · 2 급행, `boardmodenext`는 이 역 다음 정차역(`stations` 번호 + 1, 0 없음) |
+
+### 코레일 설비 모델 (`examples/scenery/korail`)
+
+병점역 사진을 보고 만든 코레일 지상역·신호 설비입니다. 모두 openBVE CSV와 애니메이션 객체이고, 텍스처는 PNG입니다(글자는 Noto Sans CJK, SIL OFL).
+
+| 파일 | 모양 | 놓는 법 |
+|---|---|---|
+| `psd_frame.csv` | 스크린도어 고정부 10 m: 문턱, 기둥, 비상문 유리(빨간 비상 손잡이와 "비상시 사용하는 문"), 상부 함(파란 띠, 문마다 승강장 쪽 LED 창과 그 아래 연주황 알약 판. LED 글자는 역마다의 `stations/`) | 원점이 승강장 연단·승강장 윗면, 승강장이 +x. 문은 2.5 m, 7.5 m |
+| `psd_leaves.animated` | 문짝 네 짝: 승강장 쪽에서 "KORAIL ◀ / ▶ KORAIL"(화살표 원판은 문 가운데 쪽), 빨간 손잡이 띠, 왼짝에 "약냉방차". `platformdoors`만큼 0.95 m씩 밀림 | 고정부와 같은 자리 |
+| `stations/<시설>/header_<up\|down>_<l\|r>.animated` | 역마다의 스크린도어 머리(사진: 병점·수원). 출입문 위 한 줄 도트 LED(초록 둥근 테두리, 주황 글자)가 3초마다 "한국철도공사 KORAIL" → 역 이름 → 영문 → 방면("← 세류 방면", 화살표와 역 이름 빨강) → "For Seryu" → "새로 여는 미래교통 / 함께 하는 한국철도"(두 줄) → 한자(빨강, 테두리 없음). 문 사이 머리에 역명판(이웃역 번호는 이름 위, 이 역 번호는 왼쪽, 가는 쪽에 주황 화살표, 반대쪽 이웃은 회색) | 고정부와 같은 자리. `up`/`down`: 열차가 상행(서울 방면)으로 가는지, `l`/`r`: 승강장에서 볼 때 열차가 가는 쪽 |
+| `stations/<시설>/pillar.csv`, `stations.json` | 파란 세로 역명판(이름, 영문, 한자, KORAIL)을 단 기둥. `stations.json`: 시설마다 있는 머리 종류와 상행 이웃역의 위도·경도 | 승강장 가운데에서 ±45 m |
+| `psd_status.animated` | 스크린도어 상태표시반(닫힘완료·열림중/닫힘중·열림완료·장애·인터록무시, 10량 × 4문 표시등 세 줄). 다 닫히면 "닫힘완료"가 켜지고 표시등(열림/닫힘·잠김/풀림·작동/고장)이 모두 초록, 열리는 중이거나 열리면 해당 문구가 켜지고 열림/닫힘 줄이 빨강. `platformdoors`로 바뀜 | 기둥 위, 앞면 −z(들어오는 열차 쪽) |
+| `control_box.csv` | 승강장조작반 함(유리문 안 조작반: 상태 표시등, 차량편성, 닫힘·열림·인터록무시 단추) | 앞면 −x |
+| `clock.animated` | "현재시간 HH시 MM분" LED 시계, 양면. 숫자는 `hour`·`minute`로 글자띠 텍스처를 밈 | 기둥 위 |
+| `train_info.animated`, `train_info.board.json` | 열차 안내 LED(사진: 3줄 도트 안내기): 넓은 회색 함, 꺼진 LED 점이 보이는 패널, 양면. 글자는 한 자에 16 × 16 LED(글자를 16 px로 그려 켜진 점만 둥근 LED로). 줄마다 행선지 3칸(주황) · 행/급행 2칸(행 주황, 급행 초록) · 위치 4칸(초록: 당역·전역·n전역, 3초마다 그 역 이름과 번갈아) · 상태 2칸(빨강: 도착·출발·접근). 9초마다 열차 안내 6초 → "현재시각 HH시 MM분" 3초. `boardmode`가 있으면 안내 문구(병점역 사진): 첫 줄 "이번열차 : ○○ 급행"(또는 "○○ 행") 아래 전역 출발은 "열차가 잠시후 도착합니다"와 "다음에 정차하는 역은 / ○○ 역입니다"(급행만)를 3초씩, 진입은 "열차가 들어오고 있습니다", 정차 중은 "질서있게 승차하여 / 주시기 바랍니다"; 방금 떠난 뒤에는 제목 없이 "열차가 방금 출발하였으니 / 다음열차를 이용하여 / 주시기 바랍니다", 통과 열차는 "이번열차 : 당역 통과 / ○○ 행 열차는 / 이번열차는 통과열차입니다". 안내 문구 글자띠는 `tools/TrainInfoGlyphs.py`로 만듭니다(Pillow, Noto Sans CJK 굵은체). 글자띠 순서는 `train_info.board.json`(행선지 24곳, 역 46곳) | 기둥 위 팔에 매닮(세계 승강장에 지붕이 없음). `platform`에 묶어야 열차를 보임 |
+| `textures/plate_digits.png`, `indicator_glyphs.png` | 선번호표지 숫자, 진로표시기 글자(상·하·0–9)의 글자띠 | `ots_world_export --scenery`가 번호마다 판과 진로표시기 모델을 만듦 |
 
 ## 브라우저 편집기
 
@@ -113,7 +158,7 @@ openTrainSim examples/routes/safety-test.route.json
 
 ## 표시 이름
 
-선로 옆에는 거리표(선로 표지)가 저절로 섭니다. 1 km마다 km표(흰 기둥, 판에 km 숫자), 200 m마다 m표(작은 기둥, 판에 백 m 자리 2·4·6·8)를 거리가 늘어나는 쪽에서 보아 왼쪽, 선로 중심에서 2.5 m에 세웁니다. 숫자는 판 양면에 있어 어느 쪽에서 와도 읽힙니다. HUD 아래쪽 줄은 앞 끝 아래 선로의 거리표입니다. `chainage`가 있으면 `본선 서울 기점 12k345`, 없으면 `본선 12k345`(거리 0 m가 0k000)입니다. 지선(`lines[]`)도 같은 `chainage`를 가질 수 있습니다. openBVE 노선은 거리정 그대로입니다.
+선로 옆에는 거리표(선로 표지)가 저절로 섭니다. 200 m마다 거리표를 거리가 늘어나는 쪽에서 보아 왼쪽, 선로 중심에서 2.5 m에 세웁니다. 기둥 위의 노란 둥근 판에 km(검정), 그 아래 파란 정사각 판에 백 m 자리(흰색 0·2·4·6·8)를 씁니다. 1 km마다 서는 것은 판이 더 큽니다. 글자는 판 양면에 있어 어느 쪽에서 와도 읽힙니다. HUD 아래쪽 줄은 앞 끝 아래 선로의 거리표입니다. `<노선 이름> 12k345`입니다(노선 이름은 `본선`, 지선은 지선 이름). `chainage`의 `origin`은 이제 HUD에 쓰지 않습니다. 세계에서 만든 노선은 노선이 바뀌는 자리에서 노선 이름과 이정이 저절로 바뀝니다. 지선(`lines[]`)도 같은 `chainage`를 가질 수 있습니다. openBVE 노선은 거리정 그대로입니다.
 
 역에 `address`(예: `"kr.national.station.yongsan"`)를 적고 `packages`로 그 시설이 있는 패키지를 주면, HUD·CTC·무전이 패키지의 언어 파일(`lang/<언어>.json`)에서 역 이름을 가져옵니다.
 
@@ -167,7 +212,7 @@ openTrainSim examples/routes/safety-test.route.json
 - 프로파일 범위 밖에는 그 선로가 없습니다(처음과 끝에서 선로가 끝납니다).
 - 선로가 12 m 넘게 떨어지면 도상·전철주가 따로 만들어집니다(역 구내의 승강장선 같은 경우).
 - 분기기(`turnouts`)의 끝이 이 선로의 그 위치 오프셋과 15 cm 안이면 선로 그래프에서 이어집니다(측량 노선의 건넘선). 이어지지 않는 분기기 끝은 경고(`meets no track`)합니다. AI 열차는 운전 선로(0)에서만 다닙니다.
-- 다른 선로 옆 승강장은 최상위 `platforms[]`로 그립니다: `{ "from": 1200, "to": 1420, "track": -9.5, "side": "left", "width": 4.0 }` (`track`은 그 구간 가운데의 선로 오프셋으로 선로를 찾습니다). 정차하지 않고 그리기만 합니다. `"screenDoors": true`면 닫힌 스크린도어를 세웁니다.
+- 다른 선로 옆 승강장은 최상위 `platforms[]`로 그립니다: `{ "from": 1200, "to": 1420, "track": -9.5, "side": "left", "width": 4.0 }` (`track`은 그 구간 가운데의 선로 오프셋으로 선로를 찾습니다). 정차하지 않고 그리기만 합니다. 그 승강장의 스크린도어는 `objects[]`로 놓습니다.
 - 지형을 쓰는 노선(`terrain.json`)은 노반을 이 선로의 폭까지 평평하게 만듭니다(최대 120 m).
 
 ## 설계기준 (KR C-14020)
@@ -271,7 +316,7 @@ openTrainSim examples/routes/safety-test.route.json
 
 도상 면에는 `tools/FetchAssets.sh`로 받은 쇄석 사진 텍스처(ambientCG `Rocks006`, CC0, 2.5 m 타일)를 입힙니다(`route/ExternalAssets`). 없으면 생성한 쇄석 텍스처(`route/BallastTexture`)를 씁니다. 1 m 타일에 3–7 cm 화강암 쇄석이 약 20 × 20개 들어가고, 알베도·법선·ORM(돌 사이 틈의 차폐, 거칠기) 맵이 있습니다. 첫 실행 때 사용자 캐시(`ballast/v2`)에 만들어 둡니다. 돌은 보로노이 셀이고, 셀마다 가장자리에서 솟는 면과 무작위 방향의 깨진 면 세 개, 기울기, 밝기(회청색·갈색 기운, 운모·장석 반점)를 따로 줍니다. 그래서 가까이서는 각진 돌이 3D로 솟아 보이고, 멀리서는 텍스처만으로 쇄석처럼 보입니다.
 
-지형은 `docs/terrain.md`의 `mesh` 설정대로 선로와의 거리에 따라 격자 간격 4 / 16 / 64 m 세 단계로 만듭니다. 신호기, 승강장, km 표지는 시야 거리 안에서만 그립니다.
+지형은 `docs/terrain.md`의 `mesh` 설정대로 선로와의 거리에 따라 격자 간격 4 / 16 / 64 m 세 단계로 만듭니다. 신호기 머리와 애니메이션 오브젝트(안내판, 시계, 스크린도어)는 `[render] detailDistance`(기본 3 km) 안에서만 함수를 돌려 그립니다. 정적 오브젝트는 시야 거리(기본 32 km) 안에서 화면 크기가 `lodMinPixels`(반지름 0.6 px) 이상인 것만 그리고, 멀수록 자동 LOD(4단계)를 씁니다(`docs/architecture.md` "원경").
 
 ## 신호와 폐색
 

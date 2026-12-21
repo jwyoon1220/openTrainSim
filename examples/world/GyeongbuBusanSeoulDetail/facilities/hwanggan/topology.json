@@ -1,0 +1,48 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "edges": [
+    { "id": "e1", "from": "n2", "to": "n1" },
+    { "id": "e2", "from": "n1", "to": "n3" },
+    { "id": "e3", "from": "n4", "to": "n2" },
+    { "id": "e4", "from": "n6", "to": "n5" },
+    { "id": "e5", "from": "n5", "to": "n7" },
+    { "id": "e6", "from": "n7", "to": "n8" },
+    { "id": "e7", "from": "n8", "to": "n4" },
+    { "id": "e8", "from": "n10", "to": "n9" },
+    { "id": "e9", "from": "n9", "to": "n11" },
+    { "id": "e10", "from": "n11", "to": "n12" },
+    { "id": "e11", "from": "n7", "to": "n13" },
+    { "id": "e12", "from": "n13", "to": "n14" },
+    { "id": "e13", "from": "n14", "to": "n8" },
+    { "id": "e14", "from": "n14", "to": "n15" },
+    { "id": "e15", "from": "n15", "to": "n16" },
+    { "id": "e16", "from": "n15", "to": "n16" },
+    { "id": "e17", "from": "n16", "to": "n13" },
+    { "id": "e18", "from": "n18", "to": "n17" },
+    { "id": "e19", "from": "n17", "to": "n19" },
+    { "id": "e20", "from": "n19", "to": "n20" },
+    { "id": "e21", "from": "n17", "to": "n19" },
+    { "id": "e22", "from": "n1", "to": "n9" },
+    { "id": "e23", "from": "n5", "to": "n21" },
+    { "id": "e24", "from": "n12", "to": "n20" },
+    { "id": "e25", "from": "n20", "to": "n18" },
+    { "id": "e26", "from": "n18", "to": "n21" },
+    { "id": "e27", "from": "n21", "to": "n22" }
+  ],
+  "switches": [
+    { "id": "w1", "toe": "e5.end", "normal": "e6.start", "reverse": "e11.start" },
+    { "id": "w2", "toe": "e7.start", "normal": "e6.end", "reverse": "e13.end" },
+    { "id": "w3", "toe": "e13.start", "normal": "e12.end", "reverse": "e14.start" },
+    { "id": "w4", "toe": "e14.end", "normal": "e15.start", "reverse": "e16.start" },
+    { "id": "w5", "toe": "e17.start", "normal": "e16.end", "reverse": "e15.end" },
+    { "id": "w6", "toe": "e11.end", "normal": "e12.start", "reverse": "e17.end" },
+    { "id": "w7", "toe": "e26.start", "normal": "e18.start", "reverse": "e25.end" },
+    { "id": "w8", "toe": "e18.end", "normal": "e19.start", "reverse": "e21.start" },
+    { "id": "w9", "toe": "e24.end", "normal": "e25.start", "reverse": "e20.end" },
+    { "id": "w10", "toe": "e20.start", "normal": "e21.end", "reverse": "e19.end" },
+    { "id": "w11", "toe": "e1.end", "normal": "e2.start", "reverse": "e22.start" },
+    { "id": "w12", "toe": "e8.end", "normal": "e9.start", "reverse": "e22.end" },
+    { "id": "w13", "toe": "e5.start", "normal": "e4.end", "reverse": "e23.start" },
+    { "id": "w14", "toe": "e27.start", "normal": "e26.end", "reverse": "e23.end" }
+  ]
+}

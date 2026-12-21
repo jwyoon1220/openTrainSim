@@ -77,7 +77,7 @@ struct GPUFrame {
     glm::vec4 routeSun;            // without the physical sky: the route's light as irradiance (rgb)
     glm::vec4 routeAmbient;        // … and its ambient as irradiance (rgb)
     glm::vec4 weather;             // x: cloud cover 0..1, y: wetness 0..1, z: snow 0..1, w: fog density (1/m)
-    glm::vec4 precipitation;       // xyz: the camera's position modulo the particle box (m), w: rain 0..1
+    glm::vec4 precipitation;       // xyz: camera minus particle drift modulo the particle box (m), w: rain 0..1
     u64 envLight;                  // EnvLight* (sky SH, sun and moon irradiance)
     u64 lights;                    // LightList* (this frame's lamps, shaders/Lights.glsl), 0: none
     // clouds (shaders/Clouds.glsl, render/FrameLighting)
@@ -88,6 +88,8 @@ struct GPUFrame {
     u64 tlas;                      // this frame's TLAS, 0: no ray queries (lamp shadows)
     u64 exposure;                  // GPUExposure* (render/Exposure): the eye's adaptation to the scene, 0: none
     u64 rayGeometries;             // RayScene's hit records (with tlas)
+    glm::vec2 precipWind;          // horizontal velocity near the ground (m/s)
+    glm::vec2 cloudVolume;         // x: the clouds' 3D noise atlas slot (shaders/Clouds.glsl), 0: none yet
 };
 
 // The GI volumes of a frame (shaders/GI.glsl).
@@ -154,15 +156,17 @@ static_assert(sizeof(GPUObjectEntry) == 32);
 
 // One draw of an object: index range and material. flags: bit 0 double sided, bits 1–2 the
 // alpha mode (kDrawOpaque, kDrawBlend, kDrawAdditive).
-// lodFirst / lodCount / lodError: the automatic LOD levels (count 0: none; error in metres).
+// lodFirst / lodCount / lodError: the automatic LOD levels (count 0: none; error in metres),
+// coarser with each level (MeshCache::simplify).
+inline constexpr u32 kLodLevels = 4;
 struct GPUDrawRecord {
     u32 indexCount, firstIndex;
     i32 vertexOffset;
     u32 material, flags;
-    u32 lodFirst[2], lodCount[2];
-    f32 lodError[2];
+    u32 lodFirst[kLodLevels], lodCount[kLodLevels];
+    f32 lodError[kLodLevels];
 };
-static_assert(sizeof(GPUDrawRecord) == 44);
+static_assert(sizeof(GPUDrawRecord) == 20 + 12 * kLodLevels);
 inline constexpr u32 kDrawDoubleSided = 1u, kDrawOpaque = 0u << 1, kDrawBlend = 1u << 1, kDrawAdditive = 2u << 1, kDrawModeMask = 3u << 1;
 
 // gl_InstanceIndex → this: which instance (bit 31: a dynamic one, GPUInstance in the frame
@@ -184,7 +188,7 @@ struct GPUCullFrame {
     glm::mat4 prevViewProj;                 // unjittered, relative to that frame's camera
     glm::vec4 cameraMotion;                 // xyz: this camera − that one
     glm::vec4 hiz;                          // x: pyramid slot, y, z: its size, w: levels (0: no occlusion test)
-    glm::vec4 lod;                          // x: pixels per metre at 1 m, y: the error allowed (px), z: × for shadow casters
+    glm::vec4 lod;                          // x: pixels per metre at 1 m, y: the error allowed (px), z: × for shadow casters, w: smallest drawn radius (px)
 };
 
 // Indirect draw buckets (Cull.comp writes them, the passes draw them).

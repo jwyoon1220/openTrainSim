@@ -25,6 +25,9 @@ enum class Var : unsigned short {
     StopsNextStation, DistanceStation, TimetableVisible, Brightness, FrontAxleCurveRadius, RearAxleCurveRadius,
     PantographState, MainBreaker, Safety,
     SwitchPosition, // openTrainSim: throw of the placement's switch, 0 normal … 1 reverse
+    PlatformDoors,  // openTrainSim: the screen doors' opening beside the object, 0 shut … 1 open
+    BoardDest, BoardKind, BoardWhere, BoardState, BoardPlace, BoardMode, BoardModeDest, BoardModeKind, BoardModeNext, // openTrainSim: a train information board's row [index] (WorldSession::board)
+    SignalRoute,    // openTrainSim: the route set from the object's signal (its number among the signal's routes, 1 …), 0 none
     Count
 };
 
@@ -55,6 +58,10 @@ public:
         unsigned short var = 0;
         double value = 0.0;
     };
+    // The compiled program (bve/AssetPack stores it), and a function made from one: null when an
+    // instruction is out of range (a damaged pack).
+    [[nodiscard]] const std::vector<Instr>& code() const { return code_; }
+    static std::shared_ptr<Function> fromCode(std::vector<Instr> code, std::string source);
 
 private:
     std::vector<Instr> code_;

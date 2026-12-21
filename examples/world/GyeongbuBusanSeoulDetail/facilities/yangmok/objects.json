@@ -1,0 +1,14 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "objects": [
+    { "id": "o1", "file": "assets/korail/clock.animated", "edge": "e40", "offset": 311.9, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o2", "file": "assets/korail/train_info.animated", "edge": "e40", "offset": 286.9, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p1" },
+    { "id": "o3", "file": "assets/korail/train_info.animated", "edge": "e40", "offset": 336.9, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p1" },
+    { "id": "o4", "file": "assets/korail/clock.animated", "edge": "e23", "offset": 296.53, "facing": "forward", "x": 3.7, "y": 1.15 },
+    { "id": "o5", "file": "assets/korail/train_info.animated", "edge": "e23", "offset": 271.53, "facing": "forward", "x": 3.7, "y": 1.15, "platform": "p2" },
+    { "id": "o6", "file": "assets/korail/train_info.animated", "edge": "e23", "offset": 321.53, "facing": "forward", "x": 3.7, "y": 1.15, "platform": "p2" },
+    { "id": "o7", "file": "assets/korail/plates/track_1.csv", "edge": "e40", "offset": 468.27, "facing": "forward", "x": -2.8, "y": 0 },
+    { "id": "o8", "file": "assets/korail/plates/track_2.csv", "edge": "e23", "offset": 453.06, "facing": "forward", "x": -2.8, "y": 0 },
+    { "id": "o9", "file": "assets/korail/plates/track_2.csv", "edge": "e23", "offset": 140.01, "facing": "backward", "x": -2.8, "y": 0 }
+  ]
+}

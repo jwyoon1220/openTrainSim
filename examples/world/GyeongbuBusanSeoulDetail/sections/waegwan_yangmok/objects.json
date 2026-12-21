@@ -1,0 +1,7 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "objects": [
+    { "id": "o1", "file": "assets/korail/indicators/waegwan_yangmok_prot1.animated", "edge": "e20", "offset": 1049.02, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot1" },
+    { "id": "o2", "file": "assets/korail/indicators/waegwan_yangmok_prot4.animated", "edge": "e25", "offset": 3, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot4" }
+  ]
+}

@@ -1,0 +1,17 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signals": [
+    { "id": "home1", "edge": "e5", "offset": 9.9, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "home2", "edge": "e7", "offset": 44.01, "facing": "forward", "kind": "home", "aspects": 5 },
+    { "id": "start3", "edge": "e6", "offset": 532.67, "facing": "forward", "kind": "starting", "aspects": 5, "track": "3" },
+    { "id": "start4", "edge": "e2", "offset": 533.91, "facing": "forward", "kind": "starting", "aspects": 5, "track": "1" },
+    { "id": "start5", "edge": "e2", "offset": 79.46, "facing": "backward", "kind": "starting", "aspects": 5, "track": "1" },
+    { "id": "start6", "edge": "e3", "offset": 508.4, "facing": "forward", "kind": "starting", "aspects": 5, "track": "2" },
+    { "id": "shunt7", "edge": "e1", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt8", "edge": "e2", "offset": 565.28, "facing": "forward", "kind": "shunt", "aspects": 2 },
+    { "id": "call9", "edge": "e5", "offset": 11.4, "facing": "forward", "kind": "calling_on", "aspects": 2 },
+    { "id": "pass10", "edge": "e5", "offset": 3.9, "facing": "forward", "kind": "passing", "aspects": 3 },
+    { "id": "call11", "edge": "e7", "offset": 45.51, "facing": "forward", "kind": "calling_on", "aspects": 2 },
+    { "id": "pass12", "edge": "e7", "offset": 38.01, "facing": "forward", "kind": "passing", "aspects": 3 }
+  ]
+}

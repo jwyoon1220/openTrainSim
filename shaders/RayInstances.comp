@@ -19,6 +19,7 @@ layout(push_constant, scalar) uniform Push {
     uint64_t instances, batches, objects, outInstances, counter;
     uint batchCount, instanceCount, capacity;
     float range;
+    uint objectCount; // entries of the object table: it grows with the BLAS built, not with every object placed
 } pc;
 layout(local_size_x = 64) in;
 
@@ -34,6 +35,7 @@ void main() {
     }
     SceneBatch b = SceneBatchRef(pc.batches).b[lo];
     SceneInstance s = SceneInstanceRef(pc.instances).i[b.first + (t - b.prefix)];
+    if (s.object >= pc.objectCount) return; // (past the table: read beyond it, a stray BLAS address took the GPU down)
     RayObject o = RayObjectRef(pc.objects).o[s.object];
     if (o.blas == 0ul) return;
     vec3 origin = vec3(s.row0.w, s.row1.w, s.row2.w) + b.offset.xyz;

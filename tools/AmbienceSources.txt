@@ -1,0 +1,155 @@
+# The recorded ambience (docs/ambience.md): radio aporee field recordings on archive.org, Public Domain Mark 1.0.
+# <category> <archive.org identifier> <title> — tools/FetchAssets.sh cuts each into data/assets/sounds/ambience/<category>/.
+
+wind_trees aporee_50919_58096 布袋濕地生態園區,嘉義縣布袋鎮 - Wind and leaves
+wind_trees aporee_33876_38967 Mid-Town Belvedere, Baltimore, MD, USA - wind/tree
+wind_trees aporee_13863_41578 Tempelhofer Feld, Berlin, Deutschland - wind in poplar trees
+wind_trees aporee_14824_17288 Merrick Park, Bournemouth, UK - Merrick Park ambient wind in trees
+wind_trees aporee_19668_22847 Lazaretto, italian-slowenian border - wind in trees, afternoon ambience
+wind_trees aporee_20969_31010 Tempelhofer Feld, Berlin - oak tree, wind, leaves
+wind_trees aporee_21507_36952 Tempelhof, Berlin, Deutschland - leaves in wind
+wind_trees aporee_38438_43943 7033 Mons, Belgium - Wind in the trees
+wind_trees aporee_46235_52528 Różana 3, 58-350 Sokołowsko, Poland - Wind in Trees
+wind_trees aporee_47159_53585 南34鄉道,大埕 Qigu Dist., Tainan City - Wind and tree
+wind_trees aporee_59166_67894 Nanos 10a, 5271 Vipava, Slovenia - Wind in pine forest
+wind_trees aporee_37401_42827 Ashendon Playing Fields - Listening to the wind in the trees at Ashendon Playing Fields
+wind_trees aporee_38466_43971 Changhe Park, North Dist., Hsinchu City - wind and Leaves
+wind_trees aporee_5024_6431 Wind, Pripyat, Ukraine - Wind in the trees
+wind_trees aporee_45168_52124 Tempelhofer Feld, Berlin - wind in birch trees
+wind_trees aporee_67673_78334 Poplar leaves fluttering in the wind on a beautiful day with crows, HJ56+MQ Ahrensfelde, Germany - Poplar leaves fluttering in the wind on a beautiful day, with crows, skylark and black woodpecker tapping
+
+wind_grass aporee_17835_20725 Point Clear, Essex, UK - Listening to the wind through the tall grass
+wind_grass aporee_47065_53466 白河榮民墓園,Baihe Dist., Tainan City - Wind and grass
+wind_grass aporee_46947_53322 土城砂崙腳,Annan Dist., Tainan City - wind and Grass
+wind_grass aporee_14890_17361 Spremberg, Germany - Reeds hissing in the wind
+wind_grass aporee_8235_10008 Birkenhead, North Shore, Long grass in wind
+wind_grass aporee_38613_44126 Tall Grass Prairie - Wind blowing in the countryside during spring, Tall Grass Prairie, Oklahoma, USA
+wind_grass aporee_24789_28900 Schillig, Wangerland - wind in grass
+wind_grass aporee_41355_47177 Kotayk, Arménie - Wind in the tall grass
+wind_grass aporee_30687_35293 Pointe de Jardeheu - Wind grass
+wind_grass aporee_26336_30425 Loix, France - NOS_GRASS_WIND
+wind_grass aporee_14377_16731 Tandel, Luxemburg - Longsdorf, wheat field in the wind
+wind_grass aporee_42932_48944 Quarter Wall, Bideford - Lundy Island, Bideford EX39 2LY, UK - Wind in Grass, Lundy Island
+wind_grass aporee_74026_86593 Reeds hissing in the gusty autumn wind, East Suffolk, England, United Kingdom - Reeds hissing in the gusty autumn wind
+wind_grass aporee_74490_87173 菓林里坑菓南路, Dayuan Dist., Taoyuan City - Grass and the wind
+wind_grass aporee_54654_62508 Wind in summer reeds beside the water filled quarry pit, XX44+CH New Romney, UK - Wind in summer reeds beside the water filled quarry pit
+wind_grass aporee_13019_15247 Utena, Lithuania, reeds in wind - reeds in wind
+
+wind_strong aporee_46748_53092 山邊, 後龍鎮 Miaoli County - Strong wind
+wind_strong aporee_42309_48243 鯉魚潭水庫停車場二,苗栗縣苗52鄉道 - strong wind
+wind_strong aporee_52815_60335 Recordings in a Fatsia, Malvern, Worcestershire, UK - Wind Storm
+wind_strong aporee_47456_53928 Segiet, Bytom, Polska - Wind gusts in young trees
+wind_strong aporee_22846_26515 gorod Vorkuta, République des Komis, Russie - howling wind
+wind_strong aporee_47196_53624 Viisli forest, Põlva maakond, Estonia - Forest in a wind storm
+wind_strong aporee_21474_24981 Abbotsbury, Dorset, UK - strong wind in trees
+wind_strong aporee_13863_25090 Tempelhofer Feld, Berlin, Deutschland - poplars, gusts of wind
+wind_strong aporee_35847_41124 Pikkukatu Vaasa, Finland - howling wind sounds
+wind_strong aporee_32228_37025 12230 Nant, France - Strong wind
+wind_strong aporee_26999_31125 Long Lane, Ackworth, West Yorkshire, UK - Strong wind in dry oak leaves
+wind_strong aporee_28172_32458 Mungo National Park, NSW, Australia - Strong wind in the desert
+wind_strong aporee_59185_67914 Utena, Lithuania, strong wind
+wind_strong aporee_47284_53727 Segiet Nature Reserve, Bytom, Polska - wind gusts / porywy wiatru
+
+rain_soft aporee_54335_62155 Canto da Floresta - Light rain in Serrinha do Alambari
+rain_soft aporee_60944_70661 Wusterauer Anger, Kirchmöser Ost - garden ambience, rain
+rain_soft aporee_65433_80026 Koos, Greifswald, Germany - evening ambience, light rain
+rain_soft aporee_49057_55889 Parve, Neeruti, 67505 Valga maakond, Estonia - Soft rain drops over lake
+rain_soft aporee_15551_18103 Lithuania, Pakalniai, light rain on fallen leaves
+rain_soft aporee_6474_8021 sellscheid: wald, baum im regen - the city, the country & me: forest in the rain, rain water flowing down tree trunk
+rain_soft aporee_69946_83329 Kozmice meadows, Opava region - light rain
+rain_soft aporee_13888_16200 Forest near Tihu lake, Hiiumaa - Beginning of rain
+rain_soft aporee_73994_86549 草嶺古道, Gongliao Dist., New Taipei City - Light Rain
+rain_soft aporee_22960_26667 Kamay Botany Bay National Park, Kurnell, NSW, Australia - light rain in the afternoon
+rain_soft aporee_16216_18805 Forest, Belgium - RAIN
+rain_soft aporee_25787_29851 Howwell wood, Hemsworth, UK - Rain in forest
+rain_soft aporee_60944_70490 Wusterauer Anger, Kirchmöser Ost - evening garden ambience, light rain
+
+rain_heavy aporee_58354_66946 Ericavej 6, 8250 Egå, Danmark - Heavy Rain
+rain_heavy aporee_28474_32812 Wolong St., Da'an Dist. - Heavy rain
+rain_heavy aporee_30048_34556 樹蛙亭庭園餐廳, 埔里鎮桃米里,Taiwan - Heavy rain
+rain_heavy aporee_4074_5432 Cologne, Heavy Rain
+rain_heavy aporee_46246_52540 Latarników 2, 76-034 Gąski, Polska - Heavy rain
+rain_heavy aporee_46405_52712 Heaton Park, Newcastle upon Tyne NE6 5AU, UK - Trees in heavy rain, Heaton park
+rain_heavy aporee_19429_22570 Reinach, Switzerland - Heavy Rain
+rain_heavy aporee_24021_27909 宜蘭市小東里,Yilan County - Heavy rain
+rain_heavy aporee_39387_45568 金峰鄉介達國小,Taitung County - heavy rain
+rain_heavy aporee_54188_61951 Alausai, Lithuania, heavy rain drops
+rain_heavy aporee_24901_28892 Siegburg, Deutschland - Starkregenschauer / Heavy rain
+rain_heavy aporee_52777_72575 Thunderstorm and Heavy Rain - Early Morning, Garden Wood Store, Malvern. UK
+rain_heavy aporee_53610_61270 Summer storm, 50674 Köln, Deutschland - rain and thunder
+
+birds_dawn aporee_56283_64364 Piirimäe talu, Põlva maakond, Estonia - April 13th dawn chorus sequence part 4
+birds_dawn aporee_63446_72991 Viisli Küla, Põlva maakond, Estonia - Dawn chorus with light winds and woodpeckers
+birds_dawn aporee_59982_68888 3VQH+J7 Monheim am Rhein, Germany - Dawn Chorus near the park forest
+birds_dawn aporee_35573_40844 Puhja Parish, Tartu County, Estonia - Riverside Dawn Chorus
+birds_dawn aporee_66014_76321 Diecke Forest - Diecke forest at dawn
+birds_dawn aporee_45979_52247 11 Mullan Rd, Florence Court, Demesne, Enniskillen BT92 1DB, UK - Dawn Chorus 5/5/9 - Location 1
+birds_dawn aporee_65841_76044 GXRX+2H Tübingen, Germany - Autumn dawn chorus in Schönbuch
+birds_dawn aporee_48989_55785 Berlin, Friedhof Columbiadamm - dawn chorus
+birds_dawn aporee_49000_55809 Branišov 7, 588 42 Ústí, Czechia - Dawn Chorus in Branišov
+birds_dawn aporee_10174_12125 Dawn chorus at Meelva Lake, south Estonia
+birds_dawn aporee_67180_77718 Viisli, Põlva County, Estonia - Dawn chorus in a local forest
+birds_dawn aporee_35562_40833 Palupõhja, 60547 Tartu County, Estonia - Early dawn chorus
+birds_dawn aporee_59041_67756 C. San Sebastián, 21, 16500 Huete, Cuenca, Spain - Birds singing in the Dawn
+
+birds_day aporee_40370_46104 6534 Thuin, Belgique - Birds in the forest
+birds_day aporee_39869_45552 1490 Court-St.-Étienne, Belgique - Forest and birds
+birds_day aporee_40373_46107 6110 Montigny-le-Tilleul, Belgique - Birds in the forest
+birds_day aporee_68832_79845 Kamikosawa Canyon Forest Near Koyasan Japan - Kamikosawa Canyon Forest Birds And Stream
+birds_day aporee_18072_21000 neoscenes: birds in forest
+birds_day aporee_53830_61541 Curraghchase Forest Park, Kilcornan, Co. Limerick, Ireland - Morning Chorus of birds
+birds_day aporee_21829_25369 Abbotsbury, Dorset, UK - Birds and stream in woods
+birds_day aporee_40372_46106 6110 Montigny-le-Tilleul, Belgique - Birds in the forest
+birds_day aporee_40376_46110 6534 Thuin, Belgique - Birds in the forest
+birds_day aporee_17972_20879 Erlangen, Deutschland - birds at moenau forest
+birds_day aporee_6635_8193 Lisina Forest Birds
+birds_day aporee_40371_46105 6110 Montigny-le-Tilleul, Belgique - Birds in the forest
+birds_day aporee_44674_50776 Pszczelnik Park 1, 41-100 Siemianowice Śląskie, Polska - Morning birds
+
+crickets aporee_64920_74972 Santo Stefano, 35, 39030 San Lorenzo di Sebato BZ, Italia - Crickets in late evening at Almdorf Haidenberg
+crickets aporee_38593_44106 Valonsadero, Soria, Spain - Grilos em Valonsadero - Crickets chirping in Valonsadero
+crickets aporee_41928_47789 neoscenes: summer cricket
+crickets aporee_24445_28373 Cerisy-la-Salle, France - Crickets at night
+crickets aporee_62207_71599 neoscenes: crickets
+crickets aporee_65433_79858 Koos, Greifswald, Germany - night ambience, crickets and others
+crickets aporee_45075_51208 Partizanska cesta 34, 4000 Kranj, Slovenia - Evening crickets by the Korka river
+crickets aporee_4299_5666 Haltern - Crickets at night
+crickets aporee_45925_52167 9 Le Tillac N, 33490 Saint-Martial, France - France-Saint-Martial(33490)-evening-crickets(2019)
+crickets aporee_64757_74757 Ammertal, Tübingen, Germany - Crickets in the Wheat
+crickets aporee_22041_25600 Craigmore, South Australia - Summer Night Crickets
+crickets aporee_28487_32826 福州山公園, 大安區 Taipei City - Sound of insects
+crickets aporee_29380_33810 桃米紙教堂,南投縣埔里鎮桃米里 - Insects sounds
+crickets aporee_34206_39329 華龍巷,南投縣魚池鄉,Taiwan - Insects sounds
+crickets aporee_37984_43457 海埔路183巷,Xiangshan Dist., Hsinchu City - Insects
+
+cicadas aporee_25038_29037 Wenquan Rd., Jhiben - Cicadas
+cicadas aporee_49652_56615 Zhiben, Taitung City, Taitung County - Cicada chirp
+cicadas aporee_32155_36937 華龍巷,五城村Nantou County - Cicada sounds
+cicadas aporee_32249_37638 種瓜路,桃米里,埔里鎮 - Cicadas sound
+cicadas aporee_28890_33268 榕堤, Tamsui District 新北市 - Cicadas cry
+cicadas aporee_51875_59241 20 Avenue des Moulins, 13990 Fontvieille, France - Cicadas in pinewood
+cicadas aporee_67938_78638 三地門森林公園, 三地村, 三地門鄉, Pingtung County - Cicadas chirping
+cicadas aporee_32745_37633 種瓜路45-1,埔里鎮桃米里 - Cicadas cry
+cicadas aporee_32974_37885 水上巷桃米里,Taiwan - Cicadas sound
+cicadas aporee_24774_28747 neoscenes: cicadas in the park
+cicadas aporee_57329_65816 東富公路14K, 富里鄉, Hualien County - cicadas and Birds chirping
+cicadas aporee_37086_42490 篤行公園,Zhongli Dist., Taoyuan City - Cicadas and Birds
+cicadas aporee_69242_80488 湯川, 伊東市, 静岡県, 414-0006, 日本 - Summer Stream with Cicadas
+
+stream aporee_24863_28846 國立台東大學知本校區,Taitung County - small stream
+stream aporee_27311_31463 Colchester, Colchester, Essex, UK - Babbling Brook
+stream aporee_2802_3829 vancouver, grouse mountain, vivid fast stream
+stream aporee_29994_34490 竹圍,淡水區, New Taipei City - Stream
+stream aporee_47588_54068 Pačkėnai, Lithuania, the river
+stream aporee_47818_54336 811 Neyland Dr, Knoxville, TN 37902, USA - Second Creek
+stream aporee_51249_58489 Loonbeek Kapelleke, 3040 Huldenberg, Belgique - Small River
+stream aporee_53184_60771 Ukmergė, Lithuania, river flow
+stream aporee_14425_16792 Rue Henri Pourrat, Mozac, France - Creek
+stream aporee_6314_7845 Leona Heights park creek ,upstream ---- Oakland - Leona Heights park creek ,upstream ---- Oakland
+stream aporee_13652_15922 Schiltach, Deutschland - Schiltach, Schiltach stream, small dam
+
+town aporee_45095_51233 Ln. 257, Sec. 2, Zhongyang N. Rd., Beitou Dist., Taipei City - Ambient sound in distant cities
+town aporee_41797_47649 Hutnicza, Siemianowice Śląskie, Polen - former ironworks area, distant city ambience
+town aporee_54318_62136 Berolinastraße 11, 10178 Berlin, Germany - Quiet amongst the apartment blocks, distant city
+town aporee_52570_60078 Das Nasse Dreieck (The Wet Triangle), wildlife and the distant city in a secluded green space, once part of the Berlin Wall, 13187 Berlin, Germany - Parliement of sparrows, strong wind, crows, sirens from afar
+town aporee_52570_60076 Das Nasse Dreieck (The Wet Triangle), wildlife and the distant city in a secluded green space, once part of the Berlin Wall, 13187 Berlin, Germany - Nice crackly rain in the night

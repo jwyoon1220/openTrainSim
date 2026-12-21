@@ -110,9 +110,10 @@ void Renderer::setControlCenter(const ctc::ControlCenter* centre) {
         for (ObjectId id : centre->objects()) pin(id);
 }
 
-void Renderer::setWorldScene(world::WorldScene* scene, std::function<int(u32)> aspect, std::function<double(u32)> doors) {
+void Renderer::setWorldScene(world::WorldScene* scene, std::function<int(u32)> aspect, std::function<double(u32)> doors, std::function<int(u32)> route,
+                             std::function<BoardContent(u32)> board, std::function<double(u32)> switchThrow) {
     streamer_->setWorld(scene);
-    dynamic_->setWorld(scene, aspect, std::move(doors));
+    dynamic_->setWorld(scene, aspect, std::move(doors), std::move(route), std::move(board), std::move(switchThrow));
     lighting_->setWorld(scene, std::move(aspect));
 }
 
@@ -207,7 +208,19 @@ bool Renderer::prepare(const Simulation& sim, const CameraState& cam, const phx:
     streamer_->update(sim.route, view);
     scene_->update();
     if (rays_) rays_->update(); // (hit records uploaded with this frame's copies)
-    dynamic_->gather(sim, {view, lighting_->cascades(), *streamer_, frameSeconds, backfaceCulling_, settings_.cabSunlight});
+    dynamic_->gather(sim, {view, lighting_->cascades(), *streamer_, frameSeconds, backfaceCulling_, settings_.cabSunlight, settings_.detailDistance,
+                      0.5 * double(view.render.height) * std::abs(double(view.proj[1][1])), settings_.lodMinPixels});
+    // the ray tracing scene's BLAS: only for what is placed within its range (+ a margin while
+    // moving), and the trains near (every 30 frames)
+    if (rays_ && view.frame % 30 == 0) {
+        std::vector<u8> wanted;
+        scene_->objectsNear(view.camera, f64(rays_->range()) + 300.0, wanted);
+        for (const RayItem& r : dynamic_->rayItems()) {
+            if (wanted.size() <= r.object) wanted.resize(std::size_t(r.object) + 1, 0);
+            wanted[r.object] = 1;
+        }
+        rays_->setWanted(std::move(wanted));
+    }
     profiler_.lap(CPUStage::Gather);
 
     // 4. the frame's data: draws laid out, constants, all in this slot's arena
@@ -304,6 +317,8 @@ GPUScene::View Renderer::sceneView(const FrameView& v) const {
     sv.curvature = v.curvature;
     sv.backfaceCulling = backfaceCulling_;
     sv.pixelsPerMetre = 0.5f * f32(v.render.height) * std::abs(v.proj[1][1]);
+    sv.minPixels = settings_.lodMinPixels;
+    streamer_->setMinPixels(settings_.lodMinPixels);
     const auto cascades = lighting_->cascades();
     sv.cascades = u32(cascades.size());
     for (std::size_t k = 0; k < cascades.size(); ++k) {
@@ -378,8 +393,13 @@ void Renderer::finishScreenshots() {
             phx::log::warn("frame {}: dark frame mean {:.1f} (avg {:.1f}) -> {}", device_->frameNumber(), mean, checkMean_, out);
         }
         checkMean_ = checkMean_ <= 0.0 ? mean : 0.9 * checkMean_ + 0.1 * mean;
-    } else if (phx::writePngRgb(screenshotPending_, w, h, rgb.data())) {
-        phx::log::info("Screenshot: {}", screenshotPending_);
+    } else {
+        // The readback slot can be reused next frame. Only owned pixels cross threads.
+        // Ownerless writes drain on shutdown, even when queued prefetch is cancelled.
+        ioThread().post(nullptr, JobPriority::View, [path = std::move(screenshotPending_), w, h, rgb = std::move(rgb)] {
+            if (phx::writePngRgb(path, w, h, rgb.data())) phx::log::info("Screenshot: {}", path);
+            else phx::log::warn("Could not write screenshot: {}", path);
+        });
     }
     screenshotPending_.clear();
 }
@@ -394,7 +414,7 @@ void Renderer::updateStats(const FrameView& v, u32 cpuDrawCalls) {
     for (u32 k = 0; k < u32(DrawBucket::Count); ++k)
         if (k != u32(DrawBucket::Blend)) gpuDraws += ss.drawn[k];
     stats_.drawCalls = cpuDrawCalls + gpuDraws;
-    stats_.instances = u32(dynamic_->draws().instances.size()) + ss.instances;
+    stats_.instances = dynamic_->draws().instanceCount + ss.instances;
     stats_.placementsVisible = dynamic_->stats().placementsVisible;
     stats_.animatedEvaluated = dynamic_->stats().animatedEvaluated;
     stats_.textureBytes = textures_->residentBytes();

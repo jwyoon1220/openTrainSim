@@ -1,9 +1,0 @@
-// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
-{
-  "id": "kr.national.station.seoul_station",
-  "uuid": "c7b36963-90c2-47af-97ca-989688440566",
-  "frame": { "origin": [37.5545573, 126.9718497, 49.428] },
-  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic", "platforms": "approximate" },
-  "verification": "unverified",
-  "existence": "existing"
-}

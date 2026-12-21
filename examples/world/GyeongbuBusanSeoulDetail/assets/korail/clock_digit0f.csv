@@ -1,0 +1,14 @@
+; LED 시계 숫자 한 자리
+CreateMeshBuilder
+AddVertex, -0.375, 2.65, -0.094
+AddVertex, -0.245, 2.65, -0.094
+AddVertex, -0.245, 2.95, -0.094
+AddVertex, -0.375, 2.95, -0.094
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, textures/clock_digits.png
+SetTextureCoordinates, 0, 0, 1
+SetTextureCoordinates, 1, 0.1, 1
+SetTextureCoordinates, 2, 0.1, 0
+SetTextureCoordinates, 3, 0, 0
+SetBlendMode, Additive

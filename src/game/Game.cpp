@@ -19,6 +19,7 @@
 #include "phx/kernel/ThreadManager.hpp"
 #include "game/ApproachAnnouncer.hpp"
 #include "game/PlatformDoors.hpp"
+#include "route/ExternalAssets.hpp"
 #include "game/RuntimeServices.hpp"
 #include "phx/abi/Diagnostics.h"
 #include "phx/host/Host.hpp"
@@ -365,6 +366,9 @@ private:
     std::unique_ptr<Cab> cab_;
     SoundManager sound_;
     PlatformDoors platformDoors_; // screen doors beside the player's train (their opening, their sounds)
+    // world turnouts: each switch's throw as drawn (0 its state 0 … 1 its state 1), following its
+    // state at the point machine's pace (Simulation::kSwitchThrowSeconds)
+    std::vector<f32> worldThrow_;
     ApproachAnnouncer announcer_;  // AI trains announced on the platform the listener stands on
     std::unique_ptr<ControlDesk> desk_;
     ui::Theme theme_;
@@ -454,10 +458,63 @@ Game::Game(const LaunchOptions& opt, Config& cfg, Content& content, ObjectLibrar
     if (content.world) { // the world runtime: the player's train on the compiled railway, its scene and signals
         world_ = content.world.get();
         world::WorldSignals* signals = world_->signals.get();
-        renderer_.setWorldScene(world_->scene.get(), [signals](u32 i) { return signals->aspect(i); }, [this](u32 i) { return platformDoors_.opening(i); });
+        // each signal's routes in the compiled order: a route object (진로표시기) bound to it reads
+        // the set one's number
+        auto routesFrom = std::make_shared<std::vector<std::vector<u32>>>(world_->snapshot->signals.size());
+        for (u32 r = 0; r < world_->snapshot->routes.size(); ++r) (*routesFrom)[world_->snapshot->routes[r].entry].push_back(r);
+        const rail::Interlocking* il = world_->interlocking.get();
+        renderer_.setWorldScene(
+            world_->scene.get(), [signals](u32 i) { return signals->extinguished(i) ? -1 : signals->aspect(i); } /* (−1: extinguished) */, [this](u32 i) { return platformDoors_.opening(i); },
+            [routesFrom, il](u32 i) {
+                if (i >= routesFrom->size()) return 0;
+                const std::vector<u32>& rs = (*routesFrom)[i];
+                for (std::size_t k = 0; k < rs.size(); ++k)
+                    if (il->isSet(rs[k])) return int(k + 1);
+                return 0;
+            },
+            // train information boards: the AI trains stopping at the platform next (WorldSession::board)
+            [this](u32 platform) {
+                BoardContent content;
+                auto& rows = content.rows;
+                if (worldSession_) {
+                    const auto got = worldSession_->board(platform, sim_);
+                    for (const world::WorldSession::BoardRow& r : got) rows.emplace_back(r.dest, r.kind, r.where, r.state, r.place);
+                    const auto msg = worldSession_->boardMessage(platform, sim_, got);
+                    content.mode = msg.mode, content.modeDest = msg.dest, content.modeKind = msg.kind, content.modeNext = msg.next;
+                }
+                // OTS_BOARD_TRACE: what each board shows, every 30 s of game time
+                if (static const bool trace = std::getenv("OTS_BOARD_TRACE") != nullptr; trace) {
+                    static std::map<u32, double> last;
+                    if (auto& t = last[platform]; sim_.time - t >= 30.0 || t == 0.0) {
+                        t = sim_.time;
+                        std::string line;
+                        static constexpr const char* kWhat[] = {"", "도착", "출발", "접근"};
+                        for (const auto& [d, k, w, st, pl] : rows)
+                            line += std::format(" | {}{} {} {}", d, k == 2 ? " 급행" : " 행", w == 1 ? std::string("당역") : w == 2 ? std::string("전역") : w == 3 ? std::string("전전역") : std::format("{}전역", w - 1),
+                                                std::format("{}({}) {}", "", pl, kWhat[std::clamp(st, 0, 3)]));
+                        if (content.mode) line += std::format(" || message {} {}{} next {}", content.mode, content.modeDest, content.modeKind == 2 ? " 급행" : "", content.modeNext);
+                        log::info("board {} {}:{}", platform, world_->snapshot->platforms[platform].id.str(), line.empty() ? " (no train)" : line);
+                    }
+                }
+                return content;
+            },
+            [this](u32 sw) { return sw < worldThrow_.size() ? double(worldThrow_[sw]) : 0.0; });
+        worldThrow_.clear();
+        for (const u8 st : world_->track->switches) worldThrow_.push_back(f32(std::min<u8>(st, 1)));
         worldSession_ = std::make_unique<world::WorldSession>(*world_);
+        if (!opt.service.empty()) worldSession_->driveService(opt.service);
         worldSession_->attach(sim_);
+        if (!worldSession_->serviceError().empty()) {
+            error_ = worldSession_->serviceError();
+            return;
+        }
+        // 운행 모드: the clock two minutes before the service leaves its first stop (--time wins)
+        if (const world::WorldService* svc = worldSession_->service(); svc && svc->departure() && !opt.startTime) route_.startTime = *svc->departure() - 120.0;
         board_ = std::make_unique<WorldBoard>(ui_, sim_, *world_, [this](std::string m) { say(std::move(m)); });
+    }
+    if (!opt.service.empty() && !world_) {
+        error_ = "--service: 운행 모드는 세계 모드에서만 됩니다 (세계 파일과 --world-start, 또는 \"start\"가 있는 세계 파일)";
+        return;
     }
     sim_.start(opt.station);
     if (world_ && !opt.load.empty()) say(loadWorldSave(opt.load)); // continue a saved game
@@ -484,7 +541,9 @@ Game::Game(const LaunchOptions& opt, Config& cfg, Content& content, ObjectLibrar
                   .reverb = cfg.getBool("sound", "reverb", true),
                   .rail = {.enabled = cfg.getBool("sound", "railSynthesis", true),
                            .jointSpacing = cfg.getNumber("sound", "railJoints", 25.0),
-                           .volume = cfg.getNumber("sound", "railVolume", 1.0)}},
+                           .volume = cfg.getNumber("sound", "railVolume", 1.0)},
+                  .ambience = cfg.getBool("sound", "ambience", true),
+                  .ambienceVolume = cfg.getNumber("sound", "ambienceVolume", 1.0)},
                  sim_, &lib);
     loadFonts(cfg); // before the control centre: its labels are drawn with these faces
     // the control centre is laid out along a route (the world runtime has none to lay it along yet)
@@ -566,7 +625,12 @@ Game::Game(const LaunchOptions& opt, Config& cfg, Content& content, ObjectLibrar
         // height, looking across at it (a train going by)
         const CameraState c = rig_.pose(sim_, cab_.get(), 0.0);
         double side = 0.0, height = 0.0;
-        if (opt.camera.starts_with("fly:") && std::sscanf(opt.camera.c_str() + 4, "%lf,%lf", &side, &height) == 2) {
+        // "fly:along,<side>,<height>": standing there looking down the track (platform furniture)
+        if (opt.camera.starts_with("fly:along,") && std::sscanf(opt.camera.c_str() + 10, "%lf,%lf", &side, &height) == 2) {
+            // (OTS_FLY_PITCH: the camera's pitch, radians; e.g. −1.4 looks almost straight down)
+            const char* pitch = std::getenv("OTS_FLY_PITCH");
+            player_->fly(c.position + c.X * side + glm::dvec3(0.0, height - 1.8, 0.0), std::atan2(c.Z.x, c.Z.z), pitch ? std::atof(pitch) : 0.04);
+        } else if (opt.camera.starts_with("fly:") && std::sscanf(opt.camera.c_str() + 4, "%lf,%lf", &side, &height) == 2) {
             const glm::dvec3 look = side > 0.0 ? -c.X : c.X;
             player_->fly(c.position + c.X * side + glm::dvec3(0.0, height - 1.8, 0.0), std::atan2(look.x, look.z), -0.05);
             trackCam_ = opt.camera.ends_with(",track");
@@ -591,21 +655,24 @@ void Game::loadInitial() {
     double lastProgress = 0.0;
     for (int i = 0; i < 6000 && !window_.shouldClose(); ++i) {
         window_.pollEvents();
-        renderer_.prefetch(route_, sim_.train->routePosition(sim_.train->front));
+        const auto view = sim_.train->driverPose();
+        const double trackPosition = sim_.train->routePosition(sim_.train->front);
+        if (i == 0) renderer_.prefetch(route_, trackPosition, view.position);
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         // what is in view is enough: Ahead / Far / Idle keep streaming in the background
         if ((!renderer_.streaming(JobPriority::View) && i > 3) || elapsed > 60.0) break;
         // no progress for 5 s (e.g. the geometry heap is full): start with what there is
         const std::size_t pending = renderer_.stats().meshesPending + renderer_.stats().texturesPending;
-        if (pending < lastPending) lastPending = pending, lastProgress = elapsed;
+        // The first statistics are zero until render() runs. Only a new low
+        // counts as progress: repeated eviction and reloading can oscillate.
+        if (i > 0 && pending < lastPending) lastPending = pending, lastProgress = elapsed;
         if (elapsed - lastProgress > 5.0) {
             log::warn("Loading: no progress for 5 s ({} objects, {} textures pending): starting anyway", renderer_.stats().meshesPending, renderer_.stats().texturesPending);
             break;
         }
         CameraState cam;
-        const auto view = sim_.train->driverPose();
         cam.position = view.position, cam.X = view.X, cam.Y = view.Y, cam.Z = view.Z;
-        cam.trackPosition = sim_.train->routePosition(sim_.train->front);
+        cam.trackPosition = trackPosition;
         const Extent2D e = renderer_.extent();
         hudVertices_.clear();
         {
@@ -724,8 +791,29 @@ void Game::frame(long n) {
         for (const CabSoundRequest& r : cab_->sounds) sound_.playOnCar(r.file, sim_.train->driverCarIndex(), r.position, r.pitch, r.volume);
         cab_->sounds.clear();
     }
-    platformDoors_.update(sim_, world_, sound_);
+    {
+        const world::WorldService* svc = worldSession_ ? worldSession_->service() : nullptr;
+        platformDoors_.update(sim_, world_, sound_, svc && svc->commuter());
+    }
+    static const char* heldThrow = std::getenv("OTS_SWITCH_THROW"); // (tests: every throw held there, as for the native routes)
+    if (world_ && heldThrow) std::ranges::fill(worldThrow_, std::clamp(f32(std::atof(heldThrow)), 0.0f, 1.0f));
+    if (world_ && !heldThrow) // the turnouts' blades and movable noses follow their switches
+        for (std::size_t i = 0; i < worldThrow_.size() && i < world_->track->switches.size(); ++i) {
+            const f32 target = f32(std::min<u8>(world_->track->switches[i], 1)), step = f32(dt / Simulation::kSwitchThrowSeconds);
+            worldThrow_[i] = worldThrow_[i] < target ? std::min(target, worldThrow_[i] + step) : std::max(target, worldThrow_[i] - step);
+        }
+    // 당역통과 안내방송: an AI train about to run through a station, at that platform: the
+    // world's operator's recording (world.json "operator.passingAnnouncement"; none: silent)
+    if (worldSession_ && world_)
+        for (const world::WorldSession::Passing& p : worldSession_->passings(sim_)) {
+            const std::filesystem::path& file = p.direction > 0 ? world_->config.rules.passingUp : world_->config.rules.passingDown;
+            if (file.empty() || !fileExists(file)) continue;
+            const rail::PlatformDef& pf = world_->snapshot->platforms[p.platform];
+            sound_.playAt(file, world_->track->engineAt({pf.edge, 0.5 * (pf.from + pf.to)}) + glm::dvec3(0.0, 4.0, 0.0), 1.0, 60.0);
+            log::info("Announce passing at {} ({}): {}", pf.id.str(), p.direction > 0 ? "상행" : "하행", pathString(file.filename()));
+        }
     announcer_.update(sim_, sound_, cam.position);
+    sound_.setWeather(renderer_.weather().wind, renderer_.weather().rain, renderer_.weather().snow, renderer_.settings().sky.date.month);
     sound_.update(sim_, dt, {cam.position, cam.X, cam.Y, cam.Z, cam.interior});
     renderer_.profiler().lap(CPUStage::Sound);
     if (sound_.available() && opt_.maxFrames > 0 && (n % 300) == 0)
@@ -1050,6 +1138,10 @@ void Game::hud(const CameraState&, Extent2D fb, double dt) {
     hudOpt_.cameraName = place == Place::Train ? trainViewName(rig_.view) : place == Place::Foot ? "foot" : "ctc";
     HUDOptions h = hudOpt_;
     h.audio = sound_.status();
+    if (world::WorldService* svc = worldSession_ ? worldSession_->service() : nullptr) { // 운행 모드
+        for (std::string& e : svc->takeEvents()) say(std::move(e));
+        h.serviceLines = svc->hudLines(sim_);
+    }
     if (h.message.empty() && sim_.paused) h.message = "PAUSED";
     h.driving = place == Place::Train;
     const bool pointerFree = !window_.cursorCaptured();

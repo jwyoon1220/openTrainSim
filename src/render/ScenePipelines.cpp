@@ -17,6 +17,18 @@ void ScenePipelines::create(VulkanContext& ctx, Bindless& bindless, const Render
     d.samples = path.samples;
     d.alphaToCoverage = path.msaa();
     d.frontFace = VK_FRONT_FACE_CLOCKWISE;
+    // (no pre-pass with MSAA: alpha to coverage writes per-sample masks the pre-pass would have to match)
+    const bool prepass = !path.msaa();
+    if (prepass) {
+        GraphicsPipelineDesc z = d;
+        z.fragment = "MeshDepth.frag";
+        z.colorWriteMask = 0, z.colorWriteMask2 = 0;
+        z.cullMode = VK_CULL_MODE_BACK_BIT;
+        depth[0] = createGraphicsPipeline(ctx, bindless, z);
+        z.cullMode = VK_CULL_MODE_NONE;
+        depth[1] = createGraphicsPipeline(ctx, bindless, z);
+        d.depthWrite = false; // (the pre-pass wrote it: equal depth passes GREATER_OR_EQUAL)
+    }
     d.cullMode = VK_CULL_MODE_BACK_BIT;
     opaque[0] = createGraphicsPipeline(ctx, bindless, d);
     d.cullMode = VK_CULL_MODE_NONE;
@@ -78,7 +90,7 @@ void ScenePipelines::create(VulkanContext& ctx, Bindless& bindless, const Render
 }
 
 void ScenePipelines::destroy(VulkanContext& ctx) {
-    for (VkPipeline* p : {&opaque[0], &opaque[1], &blend[0], &blend[1], &additive, &precipitation, &background, &sky, &tonemap, &shadow}) {
+    for (VkPipeline* p : {&depth[0], &depth[1], &opaque[0], &opaque[1], &blend[0], &blend[1], &additive, &precipitation, &background, &sky, &tonemap, &shadow}) {
         if (*p) vkDestroyPipeline(ctx.device, *p, nullptr);
         *p = VK_NULL_HANDLE;
     }

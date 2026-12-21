@@ -1,4 +1,5 @@
 #include "audio/SoundManager.hpp"
+#include "audio/Ambience.hpp"
 #include "phx/kernel/ThreadManager.hpp"
 #include "phx/profile/Profiler.hpp"
 
@@ -19,6 +20,8 @@ SoundManager::SoundManager() = default;
 SoundManager::~SoundManager() = default; // TrainSounds before AudioSystem (member order)
 
 bool SoundManager::start(const SoundSettings& s, const Simulation& sim, const ObjectLibrary* lib) {
+    ambience_.reset();
+    places_.reset();
     playerRail_.reset();
     traffic_.reset();
     train_.reset();
@@ -40,6 +43,13 @@ bool SoundManager::start(const SoundSettings& s, const Simulation& sim, const Ob
     train_->setRunSamples(!s.rail.enabled);
     traffic_->setRailNoise(s.rail);
     if (s.rail.enabled) playerRail_ = std::make_unique<RailNoiseCars>(*audio_, s.rail);
+    if (s.ambience) {
+        std::string warning;
+        AmbienceMap map = loadAmbienceMap(sim.route, &warning);
+        if (!warning.empty()) phx::log::warn("sound: ambience: {}", warning);
+        if (lib) places_ = std::make_unique<AcousticMap>(sim.route, *lib);
+        ambience_ = std::make_unique<Ambience>(*audio_, std::move(map), std::clamp(s.ambienceVolume, 0.0, 4.0));
+    }
     const TrainDef& def = sim.train->def();
     driverCar_ = std::clamp(def.spec.driverCar, 0, std::max(0, int(def.cars.size()) - 1));
     std::filesystem::path vvvf = s.vvvf;
@@ -123,6 +133,17 @@ void SoundManager::update(Simulation& sim, double dt, const SoundListener& l) {
         else playerRail_->stop();
     }
     if (traffic_) traffic_->update(sim, dt, l.position, frames_); // (their frames after the player's cars)
+    if (ambience_) { // the place around: the weather, the hour, what lies there, a tunnel
+        const double at = sim.train->front - 0.5 * sim.train->length();
+        const phx::AcousticSpace space = places_ ? places_->at(at) : phx::AcousticSpace::Open;
+        const double enclosed = space == phx::AcousticSpace::Tunnel ? 1.0 : space == phx::AcousticSpace::Station ? 0.2 : 0.0;
+        AmbienceInput in;
+        in.wind = 0.5 * wind_; // (the weather's is at the clouds' height: near the ground about half)
+        in.rain = rain_, in.snow = snow_, in.month = month_;
+        in.hour = std::fmod(std::fmod(sim.time / 3600.0, 24.0) + 24.0, 24.0);
+        const double p[3]{l.position.x, l.position.y, l.position.z}, r[3]{l.right.x, l.right.y, l.right.z};
+        ambience_->update(in, at, enclosed, p, r);
+    }
     if (acoustics_) audio_->setEnvironment(acoustics_->at(sim.train->front - 0.5 * sim.train->length()));
     audio_->update(dt, {l.position, l.right, l.up, l.forward, l.interior ? driverCar_ : -1}, frames_);
 }

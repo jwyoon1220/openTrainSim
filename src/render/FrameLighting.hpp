@@ -59,7 +59,7 @@ private:
     SkyPositions skyPos_;
     SkyLighting skyLight_;
     double skyTime_ = -1e9; // sim.time of the last update
-    TextureId starMap_ = kNone, milkyWayMap_ = kNone, cloudNoise_ = kNone;
+    TextureId starMap_ = kNone, milkyWayMap_ = kNone, cloudNoise_ = kNone, cloudVolume_ = kNone;
     bool skyMapsRequested_ = false;
     // shadows
     std::array<ShadowCascade, kCascades> cascades_;
@@ -70,6 +70,7 @@ private:
     TextureId background_ = kNone;
     f32 wetness_ = 0.0f;
     // clouds: the field's drift with the wind (m), the coverage easing towards the weather's
+    glm::dvec2 precipDrift_{0.0};
     glm::dvec2 cloudDrift_{0.0};
     f32 cloudCover_ = -1.0f;
     double cloudTime_ = -1.0;

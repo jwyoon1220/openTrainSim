@@ -1,0 +1,30 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "routes": [
+    { "id": "r1", "entry": "shunt1", "path": ["e8", "e13"] },
+    { "id": "r2", "entry": "shunt2", "path": ["e9", "e11"] },
+    { "id": "r3", "entry": "prot3", "path": ["e7", "e19"] },
+    { "id": "r4", "entry": "prot4", "path": ["e18", "e19"] },
+    { "id": "r5", "entry": "prot5", "path": ["e3", "e20"] },
+    { "id": "r6", "entry": "prot6", "path": ["e17", "e20"] },
+    { "id": "r7", "entry": "prot7", "exit": "prot13", "path": ["e7", "e15"] },
+    { "id": "r8", "entry": "prot8", "exit": "prot13", "path": ["e14", "e15"] },
+    { "id": "r9", "entry": "prot9", "exit": "shunt1", "path": ["e8"] },
+    { "id": "r10", "entry": "prot10", "path": ["e12", "e13"] },
+    { "id": "r11", "entry": "prot11", "path": ["e13", "e8"] },
+    { "id": "r12", "entry": "prot11", "exit": "prot17", "path": ["e13", "e12"] },
+    { "id": "r13", "entry": "prot12", "exit": "prot3", "path": ["e10", "e15", "e7"] },
+    { "id": "r14", "entry": "prot12", "path": ["e10", "e15", "e14"] },
+    { "id": "r15", "entry": "prot13", "exit": "prot14", "path": ["e15", "e10"] },
+    { "id": "r16", "entry": "prot13", "path": ["e15", "e16"] },
+    { "id": "r17", "entry": "prot14", "exit": "prot19", "path": ["e10", "e23"] },
+    { "id": "r18", "entry": "prot15", "exit": "prot19", "path": ["e22", "e23"] },
+    { "id": "r19", "entry": "prot16", "path": ["e11", "e9"] },
+    { "id": "r20", "entry": "prot16", "exit": "prot10", "path": ["e11", "e12"] },
+    { "id": "r21", "entry": "prot17", "path": ["e12", "e11"] },
+    { "id": "r22", "entry": "prot18", "exit": "prot12", "path": ["e5", "e23", "e10"] },
+    { "id": "r23", "entry": "prot18", "path": ["e5", "e23", "e22"] },
+    { "id": "r24", "entry": "prot19", "path": ["e23", "e5", "e1"] },
+    { "id": "r25", "entry": "prot19", "path": ["e23", "e21", "e2"] }
+  ]
+}

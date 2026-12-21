@@ -31,6 +31,8 @@ struct WorldRouteText {
     // direction (degrees from north: the route's +z).
     std::vector<std::pair<double, rail::Geodetic>> trace;
     double startAzimuth = 0.0;
+    // The line rail 0 runs along and its chainage, from where it changes (Route::chainageSpans)
+    std::vector<ChainageSpan> chainage;
     // The world's interlocking routes as the native route will have them: switches by the
     // position of their toe (track position, offset of the track there), the entry signal by
     // its position on rail 0 (loadWorldRoute matches them to the built route).

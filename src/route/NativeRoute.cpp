@@ -6,7 +6,6 @@
 #include "route/ExternalAssets.hpp"
 #include "route/AssetLibrary.hpp"
 #include "route/MeshMaker.hpp"
-#include "route/ScreenDoors.hpp"
 #include "route/TrackBuilder.hpp"
 #include "route/WorldRoute.hpp"
 
@@ -15,6 +14,7 @@
 #include "i18n/Catalog.hpp"
 #include "sim/Traffic.hpp"
 #include "util/JSON.hpp"
+#include "util/Paths.hpp"
 #include "util/Text.hpp"
 
 #include "phx/core/Log.hpp"
@@ -39,11 +39,25 @@ constexpr double kInf = std::numeric_limits<double>::infinity();
 
 glm::dvec2 rotate2(glm::dvec2 v, double c, double s) { return {v.x * c - v.y * s, v.x * s + v.y * c}; }
 
+// A signal lamp's lens: lit lamps glow, but not at the full strength a plain emissive colour gets,
+// which the eye's adaptation at night (auto exposure) turns into a white blob: kLampGlow keeps the
+// lit colour (red, blue, …) readable in the dark and in daylight alike.
+constexpr f32 kLampGlow = 0.35f;
+SubMesh& lampLens(MeshMaker& m, u32 color, bool lit) {
+    if (!lit) return m.part(color, 0u);
+    // the lit lens itself dark, its colour from the glow (a plainly bright lens saturates at night)
+    const u32 r = color & 0xFFu, g = (color >> 8) & 0xFFu, b = (color >> 16) & 0xFFu; // (rgb() packs red lowest)
+    SubMesh& p = m.part(rgb(u8(r * 0.3f), u8(g * 0.3f), u8(b * 0.3f)), color & 0xFFFFFFu);
+    p.material.emissiveStrength = kLampGlow;
+    return p;
+}
+
 // Korean colour-light block signal (색등식, 4 lamps top→bottom Y, G, R, Y): one mesh per aspect
 // (0 R, 1 YY, 2 Y, 3 YG, 4 G). Concrete foundation, round steel mast with a ladder behind,
-// black backplate and housing, every lamp a 200 mm lens under a hood, number plate below.
+// black backplate and housing, every lamp a 200 mm lens under a hood (plates and route
+// indicators under it are the route's objects).
 // The mast stands at the origin (rail level), the lamps face −z (the train).
-StaticMesh signalMesh(int aspect) {
+StaticMesh signalMesh(int aspect, bool capsule = false) {
     MeshMaker m;
     const u32 steel = rgb(150, 152, 156), black = rgb(18, 18, 20), housing = rgb(34, 34, 37);
     m.box({-0.35f, -0.95f, -0.35f}, {0.35f, -0.55f, 0.35f}, rgb(165, 162, 155)); // foundation
@@ -55,30 +69,32 @@ StaticMesh signalMesh(int aspect) {
     for (f32 y = 0.6f; y < 5.4f; y += 0.3f) m.rod(lad, {-0.2f, y, 0.28f}, {0.2f, y, 0.28f}, 0.012f, 6);
     for (const f32 y : {1.0f, 3.0f, 5.0f}) m.rod(lad, {0.0f, y, 0.0f}, {0.0f, y, 0.28f}, 0.02f, 6);
     // head: backplate, housing, bracket to the mast
-    m.box({-0.32f, 4.30f, -0.245f}, {0.32f, 5.82f, -0.215f}, black);
+    if (capsule) { // 장내신호기: a rounded backplate (a box between two half discs)
+        m.box({-0.32f, 4.62f, -0.245f}, {0.32f, 5.50f, -0.215f}, black);
+        for (const f32 y : {4.62f, 5.50f}) m.tube(m.part(black), {0.0f, y, -0.215f}, {0, 0, -1}, 0.03f, 0.32f, 28);
+    } else {
+        m.box({-0.32f, 4.30f, -0.245f}, {0.32f, 5.82f, -0.215f}, black);
+    }
     m.box({-0.17f, 4.36f, -0.215f}, {0.17f, 5.76f, -0.05f}, housing);
     m.box({-0.06f, 4.6f, -0.05f}, {0.06f, 5.5f, 0.0f}, housing);
     const std::array<u32, 4> on{rgb(255, 196, 40), rgb(60, 255, 150), rgb(255, 40, 50), rgb(255, 196, 40)};
     const std::array<u32, 4> off{rgb(58, 46, 22), rgb(18, 50, 32), rgb(58, 18, 18), rgb(58, 46, 22)};
-    constexpr std::array<std::array<bool, 4>, 5> lamps{{{false, false, true, false},   // R
+    constexpr std::array<std::array<bool, 4>, 6> lamps{{{false, false, true, false},   // R
                                                          {true, false, false, true},    // YY
                                                          {false, false, false, true},   // Y
                                                          {true, true, false, false},    // YG
-                                                         {false, true, false, false}}}; // G
-    const auto& state = lamps[std::size_t(std::clamp(aspect, 0, 4))];
+                                                         {false, true, false, false},   // G
+                                                         {false, false, false, false}}}; // 5: extinguished (every lamp dark)
+    const auto& state = lamps[std::size_t(std::clamp(aspect, 0, 5))];
     SubMesh& hood = m.part(rgb(24, 24, 27));
     hood.doubleSided = true;
     for (std::size_t i = 0; i < 4; ++i) {
         const f32 y = 5.58f - f32(i) * 0.34f;
         const u32 c = state[i] ? on[i] : off[i];
-        m.tube(m.part(c, state[i] ? (c & 0xFFFFFFu) : 0u), {0.0f, y, -0.245f}, {0, 0, -1}, 0.012f, 0.10f, 20);         // lens
+        m.tube(lampLens(m, c, state[i]), {0.0f, y, -0.245f}, {0, 0, -1}, 0.012f, 0.10f, 20);         // lens
         m.tube(m.part(rgb(10, 10, 11)), {0.0f, y, -0.243f}, {0, 0, -1}, 0.004f, 0.125f, 20);                             // lens ring
         m.tube(hood, {0.0f, y, -0.245f}, {0, 0, -1}, 0.24f, 0.13f, 14, false, 3.14159f - 0.6f, 6.28318f + 0.6f);         // hood
     }
-    // number plate (white, black rim)
-    m.box({-0.15f, 3.92f, -0.12f}, {0.15f, 4.22f, -0.10f}, black);
-    m.box({-0.13f, 3.94f, -0.125f}, {0.13f, 4.20f, -0.12f}, rgb(240, 240, 236));
-    m.box({-0.02f, 3.9f, -0.10f}, {0.02f, 4.25f, 0.0f}, housing);
     return m.take();
 }
 
@@ -131,44 +147,90 @@ StaticMesh foulingMarkMesh() {
     return m.take();
 }
 
-// 거리표 (선로 표지): a white concrete post beside the track, its plate square to the track with
-// the number in black on both faces (read by trains from either way). `major`: the km post (every
-// 1 km, the whole km); else the metre post (every 200 m, the hundreds digit: 2 4 6 8), smaller.
-// The digits are seven-segment strokes in the mesh (no font needed on the loader threads). The
-// post stands at the origin (rail level), the plate faces ±z.
-StaticMesh kmPostMesh(int number, bool major) {
-    MeshMaker m;
-    const u32 white = rgb(236, 236, 230), black = rgb(16, 16, 18), base = rgb(150, 148, 142);
-    const std::string digits = std::to_string(std::abs(number));
-    const f32 post = major ? 0.11f : 0.07f, top = major ? 1.05f : 0.55f; // half width, top of the post above the rail
-    const f32 dh = major ? 0.30f : 0.20f, dw = dh * 0.55f, gap = dh * 0.22f, st = dh * 0.11f; // digit height, width, gap, stroke
-    const f32 textW = f32(digits.size()) * dw + f32(digits.size() - 1) * gap;
-    const f32 pw = std::max(textW + 2.0f * gap + 0.04f, 2.0f * post + 0.06f), ph = dh + 2.0f * gap + 0.04f, pt = 0.05f; // plate
-    m.box({-post - 0.04f, -0.75f, -post - 0.04f}, {post + 0.04f, -0.45f, post + 0.04f}, base); // footing in the ballast
-    m.box({-post, -0.45f, -post}, {post, top, post}, white);
-    const f32 y0 = top, y1 = top + ph;
-    m.box({-0.5f * pw, y0, -0.5f * pt}, {0.5f * pw, y1, 0.5f * pt}, white);
-    m.box({-0.5f * pw - 0.012f, y1, -0.5f * pt - 0.012f}, {0.5f * pw + 0.012f, y1 + 0.02f, 0.5f * pt + 0.012f}, black); // cap
-    // seven segments a–g of each digit, on both faces (the back one mirrored so it reads right)
+// Seven-segment digits on a plate facing −z (`face` −1: seen from −z, +x to the right) or +z
+// (`face` +1: mirrored, so it reads right), centred at (cx, cy), `dh` high, on the plane z = zFace.
+void sevenSegment(MeshMaker& m, const std::string& digits, f32 cx, f32 cy, f32 dh, u32 color, f32 zFace, int face) {
     static constexpr std::array<u8, 10> seg{0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
-    const f32 cy = 0.5f * (y0 + y1), half = 0.5f * dh;
+    const f32 dw = dh * 0.55f, gap = dh * 0.22f, st = dh * 0.14f, half = 0.5f * dh;
+    const f32 textW = f32(digits.size()) * dw + f32(std::max<std::size_t>(digits.size(), 1) - 1) * gap;
+    const f32 z0 = zFace, z1 = zFace + f32(face) * 0.004f;
+    auto bar = [&](f32 xa, f32 ya, f32 xb, f32 yb) {
+        const f32 xs = f32(-face);
+        m.box({cx + std::min(xs * xa, xs * xb), cy + std::min(ya, yb), std::min(z0, z1)}, {cx + std::max(xs * xa, xs * xb), cy + std::max(ya, yb), std::max(z0, z1)}, color);
+    };
+    for (std::size_t i = 0; i < digits.size(); ++i) {
+        if (digits[i] < '0' || digits[i] > '9') continue;
+        const u8 sg = seg[std::size_t(digits[i] - '0')];
+        const f32 x0 = -0.5f * textW + f32(i) * (dw + gap), x1 = x0 + dw;
+        if (sg & 0x01) bar(x0, half - st, x1, half);
+        if (sg & 0x02) bar(x1 - st, 0.0f, x1, half);
+        if (sg & 0x04) bar(x1 - st, -half, x1, 0.0f);
+        if (sg & 0x08) bar(x0, -half, x1, -half + st);
+        if (sg & 0x10) bar(x0, -half, x0 + st, 0.0f);
+        if (sg & 0x20) bar(x0, 0.0f, x0 + st, half);
+        if (sg & 0x40) bar(x0, -0.5f * st, x1, 0.5f * st);
+    }
+}
+
+// A few Hangul syllables as strokes (a sign's text needs no font): each glyph is drawn in a unit
+// square (x to the right, y up) from bars, scaled to `h` high, centred at (cx, cy), on z = zFace,
+// facing −z. Only the syllables the signs use: 정 지.
+void hangul(MeshMaker& m, SubMesh& ink, std::string_view glyph, f32 cx, f32 cy, f32 h, f32 zFace) {
+    struct Bar {
+        f32 x0, y0, x1, y1;
+    };
+    static const std::map<std::string, std::vector<Bar>, std::less<>> glyphs{
+        {"정", {{0.03f, 0.90f, 0.52f, 0.90f}, {0.28f, 0.90f, 0.07f, 0.56f}, {0.28f, 0.76f, 0.52f, 0.56f}, // ㅈ
+                {0.82f, 0.50f, 0.82f, 1.00f}, {0.64f, 0.76f, 0.82f, 0.76f},                               // ㅓ
+                {0.30f, 0.34f, 0.70f, 0.34f}, {0.30f, 0.06f, 0.70f, 0.06f}, {0.30f, 0.06f, 0.30f, 0.34f}, {0.70f, 0.06f, 0.70f, 0.34f}}}, // ㅇ
+        {"지", {{0.03f, 0.84f, 0.60f, 0.84f}, {0.31f, 0.84f, 0.07f, 0.14f}, {0.31f, 0.52f, 0.60f, 0.14f}, // ㅈ
+                {0.86f, 0.04f, 0.86f, 0.96f}}}};                                                           // ㅣ
+    const auto it = glyphs.find(glyph);
+    if (it == glyphs.end()) return;
+    const f32 w = 0.10f * h;
+    for (const Bar& b : it->second) {
+        const glm::vec2 a((b.x0 - 0.5f) * h + cx, (b.y0 - 0.5f) * h + cy), c((b.x1 - 0.5f) * h + cx, (b.y1 - 0.5f) * h + cy);
+        glm::vec2 d = c - a;
+        const f32 len = glm::length(d);
+        if (len < 1e-6f) continue;
+        d /= len;
+        const glm::vec2 n(-d.y, d.x), e = n * (0.5f * w), ext = d * (0.5f * w), a2 = a - ext, c2 = c + ext;
+        m.quad(ink, {a2.x - e.x, a2.y - e.y, zFace}, {c2.x - e.x, c2.y - e.y, zFace}, {c2.x + e.x, c2.y + e.y, zFace}, {a2.x + e.x, a2.y + e.y, zFace});
+    }
+}
+
+// A rounded square plate (corner radius r) facing −z, centred at (cx, cy), w × h, on z = zFace
+// (thickness t towards +z).
+void roundedPlate(MeshMaker& m, f32 cx, f32 cy, f32 w, f32 h, f32 r, f32 zFace, f32 t, u32 color) {
+    m.box({cx - 0.5f * w + r, cy - 0.5f * h, zFace}, {cx + 0.5f * w - r, cy + 0.5f * h, zFace + t}, color);
+    m.box({cx - 0.5f * w, cy - 0.5f * h + r, zFace}, {cx + 0.5f * w, cy + 0.5f * h - r, zFace + t}, color);
+    SubMesh& p = m.part(color);
+    for (const f32 sx : {-1.0f, 1.0f})
+        for (const f32 sy : {-1.0f, 1.0f}) m.tube(p, {cx + sx * (0.5f * w - r), cy + sy * (0.5f * h - r), zFace + t}, {0, 0, -1}, t, r, 10);
+}
+
+// 거리표 (선로 표지, the design seen along the lines): on a post beside the track a yellow rounded
+// plate with the km in black and, under it, a blue square with the hundreds digit in white, on both
+// faces. `major` (a whole km): the plates are larger. The post stands at the origin (rail level);
+// the plates face ±z (read by trains from either way).
+StaticMesh kmPostMesh(int whole, int hundreds, bool major) {
+    MeshMaker m;
+    const u32 steel = rgb(150, 152, 156), black = rgb(16, 16, 18), yellow = rgb(247, 200, 28), blue = rgb(24, 80, 190), white = rgb(246, 246, 240), base = rgb(150, 148, 142);
+    const f32 s = major ? 1.0f : 0.8f;
+    const f32 pw = 0.40f * s, ph = 0.34f * s, bw = 0.34f * s;          // yellow plate, blue square
+    const f32 yBlue0 = 1.05f, yBlue1 = yBlue0 + bw, yYel0 = yBlue1 + 0.04f * s, yYel1 = yYel0 + ph;
+    const f32 pt = 0.03f;
+    m.box({-0.12f, -0.75f, -0.12f}, {0.12f, -0.45f, 0.12f}, base);                                                  // footing in the ballast
+    m.tube(m.part(steel), {0.0f, -0.5f, 0.0f}, {0, 1, 0}, yYel1 + 0.5f + 0.1f, 0.04f, 10);                         // post
+    const std::string km = std::to_string(std::abs(whole)), h = std::to_string(std::abs(hundreds) % 10);
     for (const int face : {-1, 1}) {
-        const f32 z0 = f32(face) * (0.5f * pt), z1 = z0 + f32(face) * 0.004f;
-        auto bar = [&](f32 xa, f32 ya, f32 xb, f32 yb) {
-            const f32 xs = f32(-face); // a viewer on −z sees +x to the right; on +z the other way
-            m.box({std::min(xs * xa, xs * xb), std::min(ya, yb), std::min(z0, z1)}, {std::max(xs * xa, xs * xb), std::max(ya, yb), std::max(z0, z1)}, black);
-        };
-        for (std::size_t i = 0; i < digits.size(); ++i) {
-            const u8 s = seg[std::size_t(digits[i] - '0')];
-            const f32 x0 = -0.5f * textW + f32(i) * (dw + gap), x1 = x0 + dw;
-            if (s & 0x01) bar(x0, cy + half - st, x1, cy + half);               // a
-            if (s & 0x02) bar(x1 - st, cy, x1, cy + half);                      // b
-            if (s & 0x04) bar(x1 - st, cy - half, x1, cy);                      // c
-            if (s & 0x08) bar(x0, cy - half, x1, cy - half + st);               // d
-            if (s & 0x10) bar(x0, cy - half, x0 + st, cy);                      // e
-            if (s & 0x20) bar(x0, cy, x0 + st, cy + half);                      // f
-            if (s & 0x40) bar(x0, cy - 0.5f * st, x1, cy + 0.5f * st);          // g
-        }
+        const f32 zf = f32(face) * 0.045f; // the plates just in front of the post on this side
+        const f32 zPlate = face < 0 ? zf - pt : zf;
+        roundedPlate(m, 0.0f, 0.5f * (yYel0 + yYel1), pw, ph, 0.05f * s, zPlate, pt, yellow);
+        m.box({-0.5f * bw, yBlue0, zPlate}, {0.5f * bw, yBlue1, zPlate + pt}, blue);
+        const f32 zFace = face < 0 ? zPlate : zPlate + pt;
+        sevenSegment(m, km, 0.0f, 0.5f * (yYel0 + yYel1), 0.20f * s * (km.size() > 2 ? 0.8f : 1.0f), black, zFace, face);
+        sevenSegment(m, h, 0.0f, 0.5f * (yBlue0 + yBlue1), 0.22f * s, white, zFace, face);
     }
     return m.take();
 }
@@ -179,7 +241,82 @@ std::optional<double> clockOf(const JSON& v) { return v.isString() ? parseClock(
 
 } // namespace
 
-StaticMesh nativeSignalMesh(int aspect) { return signalMesh(aspect); }
+StaticMesh nativeSignalMesh(int aspect, bool home) { return signalMesh(aspect, home); }
+
+// 유도신호기 (calling-on signal) and 중계신호기 (repeating signal): small round plates with white
+// lamps on a low post, like the shunting signal (their lamps face −z). The calling-on signal has no
+// indication until it is cleared: then two white lamps in a diagonal rising to the right. The
+// repeating signal repeats its main signal with three white lamps: horizontal (stop), diagonal
+// (restricted) or vertical (proceed).
+namespace {
+StaticMesh whiteLampPlate(const std::vector<glm::vec2>& lamps) {
+    MeshMaker m;
+    const u32 black = rgb(18, 18, 20), housing = rgb(40, 40, 43), white = rgb(255, 250, 235);
+    m.box({-0.25f, -0.55f, -0.25f}, {0.25f, -0.25f, 0.25f}, rgb(165, 162, 155)); // foundation
+    m.tube(m.part(rgb(150, 152, 156)), {0.0f, -0.3f, 0.0f}, {0, 1, 0}, 0.75f, 0.06f, 12); // post
+    m.tube(m.part(black), {0.0f, 0.78f, -0.07f}, {0, 0, -1}, 0.02f, 0.34f, 28);        // round backplate
+    m.box({-0.24f, 0.56f, -0.07f}, {0.24f, 1.0f, 0.02f}, housing);
+    SubMesh& hood = m.part(rgb(24, 24, 27));
+    hood.doubleSided = true;
+    for (const glm::vec2& l : lamps) {
+        m.tube(lampLens(m, white, true), {l.x, l.y, -0.09f}, {0, 0, -1}, 0.01f, 0.065f, 16);
+        m.tube(hood, {l.x, l.y, -0.09f}, {0, 0, -1}, 0.1f, 0.08f, 12, false, 3.14159f - 0.6f, 6.28318f + 0.6f);
+    }
+    return m.take();
+}
+} // namespace
+StaticMesh nativeCallingOnSignalMesh(bool lit) {
+    // dark: the plate alone (no indication)
+    return whiteLampPlate(lit ? std::vector<glm::vec2>{{-0.15f, 0.63f}, {0.15f, 0.93f}} : std::vector<glm::vec2>{});
+}
+StaticMesh nativeRepeatingSignalMesh(int state) {
+    switch (state) {
+    case 0: return whiteLampPlate({{-0.2f, 0.78f}, {0.0f, 0.78f}, {0.2f, 0.78f}});          // stop: horizontal
+    case 1: return whiteLampPlate({{-0.18f, 0.60f}, {0.0f, 0.78f}, {0.18f, 0.96f}});        // restricted: diagonal
+    case 2: return whiteLampPlate({{0.0f, 0.58f}, {0.0f, 0.78f}, {0.0f, 0.98f}});           // proceed: vertical
+    default: return whiteLampPlate({});                                                      // extinguished
+    }
+}
+
+// 출발신호기 (starting signal): the same mast as the colour-light signal, a rounded (capsule) black
+// backplate with three lamps top→bottom — yellow, red, blue — of which red lights for stop and
+// blue for 출발진행 (proceed). The lamps face −z; the plates and indicators under it are the
+// route's objects.
+StaticMesh nativeStartingSignalMesh(int state) {
+    const bool proceed = state == 1, dark = state >= 2;
+    MeshMaker m;
+    const u32 steel = rgb(150, 152, 156), black = rgb(18, 18, 20), housing = rgb(34, 34, 37);
+    m.box({-0.35f, -0.95f, -0.35f}, {0.35f, -0.55f, 0.35f}, rgb(165, 162, 155)); // foundation
+    m.tube(m.part(steel), {0.0f, -0.6f, 0.0f}, {0, 1, 0}, 6.5f, 0.09f, 16);    // mast
+    m.tube(m.part(steel), {0.0f, 5.9f, 0.0f}, {0, 1, 0}, 0.04f, 0.12f, 16);     // cap
+    SubMesh& lad = m.part(rgb(120, 122, 126));
+    for (const f32 x : {-0.2f, 0.2f}) m.rod(lad, {x, 0.3f, 0.28f}, {x, 5.4f, 0.28f}, 0.018f, 6);
+    for (f32 y = 0.6f; y < 5.4f; y += 0.3f) m.rod(lad, {-0.2f, y, 0.28f}, {0.2f, y, 0.28f}, 0.012f, 6);
+    for (const f32 y : {1.0f, 3.0f, 5.0f}) m.rod(lad, {0.0f, y, 0.0f}, {0.0f, y, 0.28f}, 0.02f, 6);
+    // the head: a capsule backplate (a box between two half discs), the housing behind it
+    constexpr f32 r = 0.31f, yLow = 4.61f, yHigh = 5.49f;
+    m.box({-r, yLow, -0.245f}, {r, yHigh, -0.215f}, black);
+    for (const f32 y : {yLow, yHigh}) m.tube(m.part(black), {0.0f, y, -0.215f}, {0, 0, -1}, 0.03f, r, 28);
+    m.box({-0.15f, 4.40f, -0.215f}, {0.15f, 5.70f, -0.05f}, housing);
+    m.box({-0.06f, 4.6f, -0.05f}, {0.06f, 5.5f, 0.0f}, housing);
+    struct Lamp {
+        f32 y;
+        u32 on, off;
+        bool lit;
+    };
+    const std::array<Lamp, 3> lamps{{{5.46f, rgb(255, 196, 40), rgb(64, 60, 44), false},
+                                     {5.05f, rgb(255, 40, 50), rgb(66, 24, 26), !proceed && !dark},
+                                     {4.64f, rgb(40, 110, 255), rgb(22, 30, 58), proceed && !dark}}};
+    SubMesh& hood = m.part(rgb(24, 24, 27));
+    hood.doubleSided = true;
+    for (const Lamp& l : lamps) {
+        const u32 c = l.lit ? l.on : l.off;
+        m.tube(lampLens(m, c, l.lit), {0.0f, l.y, -0.247f}, {0, 0, -1}, 0.012f, 0.10f, 20); // lens
+        m.tube(m.part(rgb(10, 10, 11)), {0.0f, l.y, -0.245f}, {0, 0, -1}, 0.004f, 0.125f, 20);                  // lens ring
+        m.tube(hood, {0.0f, l.y, -0.247f}, {0, 0, -1}, 0.22f, 0.12f, 14, false, 3.14159f - 0.6f, 6.28318f + 0.6f); // hood
+    }
+    return m.take();
+}
 
 StaticMesh nativeShuntSignalMesh(bool proceed) {
     MeshMaker m;
@@ -193,49 +330,21 @@ StaticMesh nativeShuntSignalMesh(bool proceed) {
     const std::array<bool, 3> lit = proceed ? std::array{true, false, true} : std::array{true, true, false};
     for (std::size_t i = 0; i < 3; ++i) {
         const u32 c = lit[i] ? white : dark;
-        m.tube(m.part(c, lit[i] ? (c & 0xFFFFFFu) : 0u), {at[i].x, at[i].y, -0.09f}, {0, 0, -1}, 0.01f, 0.065f, 16);
+        m.tube(lampLens(m, c, lit[i]), {at[i].x, at[i].y, -0.09f}, {0, 0, -1}, 0.01f, 0.065f, 16);
         SubMesh& hood = m.part(rgb(24, 24, 27));
         hood.doubleSided = true;
         m.tube(hood, {at[i].x, at[i].y, -0.09f}, {0, 0, -1}, 0.1f, 0.08f, 12, false, 3.14159f - 0.6f, 6.28318f + 0.6f);
     }
     return m.take();
 }
-// 선번호표지 under a starting signal's head: a black plate on the mast with the track number in
-// white seven-segment strokes, facing −z like the lamps (frame of signalMesh).
-StaticMesh nativeTrackNumberMesh(const std::string& digits) {
-    MeshMaker m;
-    const u32 black = rgb(16, 16, 18), white = rgb(240, 240, 232), frame = rgb(150, 152, 156);
-    const f32 dh = 0.30f, dw = 0.17f, gap = 0.07f, st = 0.04f;
-    const f32 textW = f32(digits.size()) * dw + f32(digits.size() - 1) * gap;
-    const f32 pw = std::max(textW + 0.18f, 0.40f), y0 = 3.70f, y1 = 4.16f, z = -0.245f, cy = 0.5f * (y0 + y1), half = 0.5f * dh;
-    m.box({-0.06f, y0 + 0.05f, z + 0.03f}, {0.06f, y1 - 0.05f, -0.05f}, frame);                // bracket to the mast
-    m.box({-0.5f * pw - 0.015f, y0 - 0.015f, z}, {0.5f * pw + 0.015f, y1 + 0.015f, z + 0.03f}, rgb(28, 28, 30)); // rim
-    m.box({-0.5f * pw, y0, z - 0.004f}, {0.5f * pw, y1, z}, black);
-    static constexpr std::array<u8, 10> seg{0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
-    const f32 z0 = z - 0.008f, z1 = z - 0.004f;
-    auto bar = [&](f32 xa, f32 ya, f32 xb, f32 yb) { m.box({xa, ya, z0}, {xb, yb, z1}, white); }; // (a viewer on −z sees +x to the right)
-    for (std::size_t i = 0; i < digits.size(); ++i) {
-        if (digits[i] < '0' || digits[i] > '9') continue;
-        const u8 s = seg[std::size_t(digits[i] - '0')];
-        const f32 x0 = -0.5f * textW + f32(i) * (dw + gap), x1 = x0 + dw;
-        if (s & 0x01) bar(x0, cy + half - st, x1, cy + half);
-        if (s & 0x02) bar(x1 - st, cy, x1, cy + half);
-        if (s & 0x04) bar(x1 - st, cy - half, x1, cy);
-        if (s & 0x08) bar(x0, cy - half, x1, cy - half + st);
-        if (s & 0x10) bar(x0, cy - half, x0 + st, cy);
-        if (s & 0x20) bar(x0, cy, x0 + st, cy + half);
-        if (s & 0x40) bar(x0, cy - 0.5f * st, x1, cy + 0.5f * st);
-    }
-    return m.take();
-}
 // Trackside signs (표지, rail::SignDef): a post at the origin, the plate facing −z (the train).
 //  neutral_*       절연구간 예고·타행·절연구간·역행 (below)
-//  stop            정지위치        low white plate, a red border and a red bar
-//  speed           속도제한        white plate, black border, the limit (km/h) in digits
-//  buffer          차막이          a steel buffer stop across the track (origin: the track centre)
+//  stop            열차정지위치표지  white disc in a red ring, "정지" in red, the number of cars (text) on a plate under it
+//  speed           속도제한표지      white disc in a yellow ring, the limit (km/h, text) in black
+//  buffer          차막이          a steel buffer stop across the track (origin: the track centre) with its 차막이표지
 StaticMesh nativeSignMesh(const std::string& kind, const std::string& text) {
     MeshMaker m;
-    const u32 steel = rgb(150, 152, 156), black = rgb(16, 16, 18), white = rgb(240, 240, 232), red = rgb(200, 30, 30), yellow = rgb(245, 200, 30), blue = rgb(20, 70, 160);
+    const u32 steel = rgb(150, 152, 156), black = rgb(16, 16, 18), white = rgb(240, 240, 232), red = rgb(200, 30, 30), yellow = rgb(245, 200, 30);
     if (kind == "buffer") {
         const u32 dark = rgb(60, 58, 55);
         for (const f32 x : {-0.75f, 0.75f}) {
@@ -245,12 +354,42 @@ StaticMesh nativeSignMesh(const std::string& kind, const std::string& text) {
         }
         m.box({-1.1f, 0.55f, -0.2f}, {1.1f, 0.95f, -0.08f}, rgb(120, 92, 60));       // the buffer beam
         for (int i = 0; i < 6; ++i) m.box({-1.1f + f32(i) * 0.3667f, 0.56f, -0.21f}, {-1.1f + f32(i) * 0.3667f + 0.1833f, 0.94f, -0.2f}, i % 2 ? white : red);
-        m.box({-0.3f, 1.0f, -0.12f}, {0.3f, 1.6f, -0.08f}, red);                     // the board
-        m.box({-0.22f, 1.22f, -0.13f}, {0.22f, 1.38f, -0.12f}, white);
+        // 차막이표지: a square board, white with two black triangles meeting at its middle
+        const f32 bz = -0.12f, bx = 0.28f, by0 = 1.0f, by1 = 1.56f, byc = 0.5f * (by0 + by1);
+        m.box({-bx, by0, bz}, {bx, by1, bz + 0.03f}, black);
+        m.box({-bx + 0.03f, by0 + 0.03f, bz - 0.004f}, {bx - 0.03f, by1 - 0.03f, bz}, white);
+        SubMesh& ink = m.part(black);
+        ink.doubleSided = true;
+        const f32 zi = bz - 0.008f, ix = bx - 0.03f, iy0 = by0 + 0.03f, iy1 = by1 - 0.03f;
+        m.quad(ink, {-ix, iy1, zi}, {-ix, iy0, zi}, {0.0f, byc, zi}, {0.0f, byc, zi}); // left
+        m.quad(ink, {ix, iy0, zi}, {ix, iy1, zi}, {0.0f, byc, zi}, {0.0f, byc, zi});   // right
         return m.take();
     }
-    const bool low = kind == "stop";
-    const f32 w = low ? 0.5f : 0.9f, h = low ? 0.5f : 0.9f, y0 = low ? 0.6f : 2.0f, y1 = y0 + h, z = -0.06f;
+    if (kind == "stop" || kind == "speed") {
+        // 열차정지위치표지 (지상용): a white disc with a red ring and "정지" in red, 2.5 m above the
+        // ground, and under it a small plate with the number of cars it stops (`text`, "10" if none).
+        // 속도제한표지: a white disc in a yellow ring with the limit (km/h, `text`) in black.
+        const f32 R = 0.3f, th = 0.02f, z0 = -0.06f, cyD = kind == "stop" ? 2.5f : 2.3f;
+        m.box({-0.3f, -0.6f, -0.3f}, {0.3f, -0.35f, 0.3f}, rgb(165, 162, 155)); // footing
+        m.tube(m.part(steel), {0.0f, -0.4f, 0.0f}, {0, 1, 0}, cyD + 0.4f, 0.045f, 10); // post
+        m.tube(m.part(kind == "stop" ? red : yellow), {0.0f, cyD, z0}, {0, 0, -1}, th, R, 40);
+        m.tube(m.part(white), {0.0f, cyD, z0 - th}, {0, 0, -1}, 0.004f, R * 0.80f, 40);
+        const f32 zFace = z0 - th - 0.004f;
+        if (kind == "stop") {
+            SubMesh& ink = m.part(red);
+            ink.doubleSided = true;
+            hangul(m, ink, "정", -0.095f, cyD, 0.17f, zFace - 0.002f);
+            hangul(m, ink, "지", 0.095f, cyD, 0.17f, zFace - 0.002f);
+            const f32 py0 = cyD - R - 0.30f, py1 = cyD - R - 0.04f;
+            m.box({-0.15f, py0, z0 - 0.03f}, {0.15f, py1, z0}, black);
+            m.box({-0.135f, py0 + 0.015f, z0 - 0.034f}, {0.135f, py1 - 0.015f, z0 - 0.03f}, white);
+            sevenSegment(m, text.empty() ? std::string("10") : text, 0.0f, 0.5f * (py0 + py1), 0.16f, black, z0 - 0.034f, -1);
+        } else {
+            sevenSegment(m, text, 0.0f, cyD, text.size() > 2 ? 0.22f : 0.28f, black, zFace, -1);
+        }
+        return m.take();
+    }
+    const f32 w = 0.9f, h = 0.9f, y0 = 2.0f, y1 = y0 + h, z = -0.06f;
     m.box({-0.3f, -0.6f, -0.3f}, {0.3f, -0.35f, 0.3f}, rgb(165, 162, 155));         // footing
     m.tube(m.part(steel), {0.0f, -0.4f, 0.0f}, {0, 1, 0}, y1 + 0.35f, 0.045f, 10);   // post
     if (!kind.starts_with("neutral_")) m.box({-0.5f * w - 0.02f, y0 - 0.02f, z}, {0.5f * w + 0.02f, y1 + 0.02f, z + 0.03f}, rgb(40, 40, 42)); // back (the neutral section signs are their own disc or board)
@@ -299,31 +438,10 @@ StaticMesh nativeSignMesh(const std::string& kind, const std::string& text) {
         }
         return m.take();
     }
-    if (low) {
-        face(cx0, y0, cx1, y1, 0.0f, red);
-        face(cx0 + 0.05f, y0 + 0.05f, cx1 - 0.05f, y1 - 0.05f, 0.003f, white);
-        face(-0.04f, y0 + 0.08f, 0.04f, y1 - 0.08f, 0.006f, red);
-        return m.take();
-    }
-    // speed (and anything else): white with a black border and the digits
+    // (any other kind: a white plate with a black border and the text's digits)
     face(cx0, y0, cx1, y1, 0.0f, black);
     face(cx0 + 0.05f, y0 + 0.05f, cx1 - 0.05f, y1 - 0.05f, 0.003f, white);
-    static constexpr std::array<u8, 10> seg{0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
-    const f32 dh = 0.42f, dw = 0.2f, gap = 0.06f, st = 0.05f, half = 0.5f * dh;
-    const f32 textW = f32(text.size()) * dw + f32(std::max<std::size_t>(text.size(), 1) - 1) * gap;
-    auto bar = [&](f32 xa, f32 ya, f32 xb, f32 yb) { face(xa, ya, xb, yb, 0.006f, black); };
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        if (text[i] < '0' || text[i] > '9') continue;
-        const u8 s = seg[std::size_t(text[i] - '0')];
-        const f32 x0 = -0.5f * textW + f32(i) * (dw + gap), x1 = x0 + dw;
-        if (s & 0x01) bar(x0, cy + half - st, x1, cy + half);
-        if (s & 0x02) bar(x1 - st, cy, x1, cy + half);
-        if (s & 0x04) bar(x1 - st, cy - half, x1, cy);
-        if (s & 0x08) bar(x0, cy - half, x1, cy - half + st);
-        if (s & 0x10) bar(x0, cy - half, x0 + st, cy);
-        if (s & 0x20) bar(x0, cy, x0 + st, cy + half);
-        if (s & 0x40) bar(x0, cy - 0.5f * st, x1, cy + 0.5f * st);
-    }
+    sevenSegment(m, text, 0.0f, cy, 0.42f, black, z - 0.009f, -1);
     return m.take();
 }
 StaticMesh nativePlatformPiece(int side, double height, double width, bool canopy) { return platformPiece(side, height, width, canopy); }
@@ -339,7 +457,7 @@ StaticMesh nativePlatformLamp(int side) {
     m.box({hx - 0.18f, h - 0.11f, -0.30f}, {hx + 0.18f, h - 0.08f, 0.30f}, rgb(255, 244, 220), rgb(255, 236, 200)); // diffuser (lit)
     return m.take();
 }
-StaticMesh nativeKmPostMesh(int number, bool major) { return kmPostMesh(number, major); }
+StaticMesh nativeKmPostMesh(int whole, int hundreds, bool major) { return kmPostMesh(whole, hundreds, major); }
 
 std::vector<KmPost> kmPostsBetween(double fromKm, double toKm) {
     std::vector<KmPost> out;
@@ -354,7 +472,9 @@ std::vector<KmPost> kmPostsBetween(double fromKm, double toKm) {
 }
 
 ObjectId kmPostObject(ObjectLibrary& lib, const KmPost& p) {
-    return lib.addProcedural(std::format("km-post/{}/{}", p.major ? "km" : "m", p.number), [p] { return kmPostMesh(p.number, p.major); });
+    // the plates show the km (yellow) and the hundreds digit (blue) of the post
+    const int whole = int(std::floor(p.km + 1e-6)), hundreds = int(std::llround((p.km - double(whole)) * 10.0)) % 10;
+    return lib.addProcedural(std::format("km-post/{}/{}", whole, hundreds), [=, major = p.major] { return kmPostMesh(whole, hundreds, major); });
 }
 
 
@@ -1233,6 +1353,22 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
             if (s > 1.0 && s < length - 1.0) place(kmPostObject(lib, p), s, {-2.5, 0.0, 0.0}); // inside the masts
         }
     }
+    // ---- objects (docs/route-format.md "오브젝트"): the route's own models (openBVE CSV, B3D, X,
+    // animated), relative to this file, placed along rail 0: screen doors, panels, clocks, signs …
+    for (const JSON& o : j["objects"].items()) {
+        const std::string name = o.str("file");
+        const std::filesystem::path f = file.parent_path() / std::filesystem::path(name);
+        const double at = o.num("at", 0.0), to = o.num("to", at), every = o.num("every", 0.0);
+        if (name.empty() || !fileExists(f)) return Unexpected(std::format("object '{}': no such file", name));
+        if (at < 0.0 || to > length || to < at || every < 0.0) return Unexpected(std::format("object {}: {:.0f}–{:.0f} m is off the line (0–{:.0f} m)", name, at, to, length));
+        const ObjectId id = lib.intern(f);
+        const glm::dvec3 off{o.num("x", 0.0), o.num("y", 0.0), o.num("z", 0.0)};
+        const bool turn = o.str("facing", "forward") == "backward";
+        for (double x = at; x <= to + 1e-6; x += every) {
+            place(id, x, off, std::nullopt, turn);
+            if (every <= 0.0) break;
+        }
+    }
     // ---- structures (구조물): the procedural asset library (route/AssetLibrary), placed along rail 0
     for (const JSON& s : j["structures"].items()) {
         const std::string type = s.str("type");
@@ -1318,10 +1454,6 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
                 double edge = rules::platformEdge(bed, emuLine);
                 if (std::abs(c.k) > 1e-9) edge += curveSpacingWidening(1.0 / c.k, c.cant, c.slack, (sd > 0) == (c.k > 0.0));
                 place(piece, at, {sd * edge, 0.0, 0.0});
-                if (st.screenDoors) { // the leaves open with the train's doors on that side while the train is alongside
-                    place(psd::frameObject(lib, sd, height), at, {sd * edge, 0.0, 0.0});
-                    place(psd::pieceLeavesObject(lib, sd, height, sd > 0 ? "if[distance == 0, rightdoors, 0]" : "if[distance == 0, leftdoors, 0]"), at, {sd * edge, 0.0, 0.0});
-                }
                 if (!warnedCurve && std::abs(c.k) > 1.0 / rules::kPlatformMinRadius + 1e-9)
                     warn(std::format("station {}: platform on a curve sharper than R {:.0f} m", st.name, rules::kPlatformMinRadius)), warnedCurve = true;
                 if (!warnedGrade && std::abs(gradeAt(at)) * 1000.0 > rules::kStationGradient + 1e-6)
@@ -1380,11 +1512,6 @@ Expected<LoadedRoute> buildNativeRoute(const JSON& j, const std::filesystem::pat
             double edge = rules::platformEdge(bed, emuLine);
             if (std::abs(c.k) > 1e-9) edge += curveSpacingWidening(1.0 / c.k, c.cant, c.slack, (sd > 0) == (c.k > 0.0));
             place(piece, x, {on->offsetAt(x) + sd * edge, 0.0, 0.0});
-            if (p.flag("screenDoors", false)) { // (no stop here: the doors stay shut)
-                place(psd::frameObject(lib, sd, height), x, {on->offsetAt(x) + sd * edge, 0.0, 0.0});
-                for (const double c : psd::kDoorways)
-                    for (const int dir : {-1, 1}) place(psd::leafObject(lib, sd, height, dir), x, {on->offsetAt(x) + sd * edge, 0.0, c});
-            }
         }
     }
 

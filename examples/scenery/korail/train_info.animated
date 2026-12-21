@@ -1,0 +1,214 @@
+; 열차 안내 LED (사진: 3줄 도트 안내기). 줄마다 칸: 행선지(주황), 행/급행, 열차 위치(초록), 상태(빨강).
+; 게임이 그 승강장에 설 AI 열차를 가까운 순으로 넘겨줍니다(0은 빈칸):
+; boarddest[줄](train_info.board.json destinations 번호 + 1), boardkind[줄](1 행, 2 급행), boardwhere[줄](역 수 + 1: 1 당역, 2 전역 …),
+; boardplace[줄](그 역 이름: stations 번호 + 1), boardstate[줄](1 도착, 2 출발, 3 접근).
+; 9초마다: 열차 안내 6초(위치 3초 → 그 역 이름 3초), 현재 시각 3초.
+
+; boardmode가 0이 아니면 안내 문구(사진: 병점역). 첫 줄 "이번열차 : ○○ 행/급행"(boardmodedest, boardmodekind) 뒤에
+;  1 전역 출발: "열차가 잠시후 도착합니다"와 "다음에 정차하는 역은 / ○○ 역입니다"(급행만, boardmodenext: stations 번호 + 1)를 3초씩
+;  2 진입: "열차가 들어오고 있습니다"   4 정차 중: "질서있게 승차하여 / 주시기 바랍니다"
+;  3 당역 통과: "이번열차 : 당역 통과 / ○○ 행 열차는 / 이번열차는 통과열차입니다"
+;  5 방금 출발(제목 없음): "열차가 방금 출발하였으니 / 다음열차를 이용하여 / 주시기 바랍니다"
+
+[Object]
+States = train_info_body.csv
+
+[Object]
+; 1줄 ti_dest
+States = ti/r1_ti_dest_0.csv, ti/r1_ti_dest_1.csv, ti/r1_ti_dest_2.csv, ti/r1_ti_dest_3.csv, ti/r1_ti_dest_4.csv, ti/r1_ti_dest_5.csv, ti/r1_ti_dest_6.csv, ti/r1_ti_dest_7.csv, ti/r1_ti_dest_8.csv, ti/r1_ti_dest_9.csv, ti/r1_ti_dest_10.csv, ti/r1_ti_dest_11.csv, ti/r1_ti_dest_12.csv, ti/r1_ti_dest_13.csv, ti/r1_ti_dest_14.csv, ti/r1_ti_dest_15.csv, ti/r1_ti_dest_16.csv, ti/r1_ti_dest_17.csv, ti/r1_ti_dest_18.csv, ti/r1_ti_dest_19.csv, ti/r1_ti_dest_20.csv, ti/r1_ti_dest_21.csv, ti/r1_ti_dest_22.csv, ti/r1_ti_dest_23.csv, ti/r1_ti_dest_24.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 6, boarddest[0], 0], 0]
+
+[Object]
+; 1줄 ti_kind
+States = ti/r1_ti_kind_0.csv, ti/r1_ti_kind_1.csv, ti/r1_ti_kind_2.csv, ti/r1_ti_kind_3.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 6, boardkind[0], 0], 0]
+
+[Object]
+; 1줄 ti_where
+States = ti/r1_ti_where_0.csv, ti/r1_ti_where_1.csv, ti/r1_ti_where_2.csv, ti/r1_ti_where_3.csv, ti/r1_ti_where_4.csv, ti/r1_ti_where_5.csv, ti/r1_ti_where_6.csv, ti/r1_ti_where_7.csv, ti/r1_ti_where_8.csv, ti/r1_ti_where_9.csv, ti/r1_ti_where_10.csv, ti/r1_ti_where_11.csv, ti/r1_ti_where_12.csv, ti/r1_ti_where_13.csv, ti/r1_ti_where_14.csv, ti/r1_ti_where_15.csv, ti/r1_ti_where_16.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 3, Min[boardwhere[0], 16], 0], 0]
+
+[Object]
+; 1줄 ti_place
+States = ti/r1_ti_place_0.csv, ti/r1_ti_place_1.csv, ti/r1_ti_place_2.csv, ti/r1_ti_place_3.csv, ti/r1_ti_place_4.csv, ti/r1_ti_place_5.csv, ti/r1_ti_place_6.csv, ti/r1_ti_place_7.csv, ti/r1_ti_place_8.csv, ti/r1_ti_place_9.csv, ti/r1_ti_place_10.csv, ti/r1_ti_place_11.csv, ti/r1_ti_place_12.csv, ti/r1_ti_place_13.csv, ti/r1_ti_place_14.csv, ti/r1_ti_place_15.csv, ti/r1_ti_place_16.csv, ti/r1_ti_place_17.csv, ti/r1_ti_place_18.csv, ti/r1_ti_place_19.csv, ti/r1_ti_place_20.csv, ti/r1_ti_place_21.csv, ti/r1_ti_place_22.csv, ti/r1_ti_place_23.csv, ti/r1_ti_place_24.csv, ti/r1_ti_place_25.csv, ti/r1_ti_place_26.csv, ti/r1_ti_place_27.csv, ti/r1_ti_place_28.csv, ti/r1_ti_place_29.csv, ti/r1_ti_place_30.csv, ti/r1_ti_place_31.csv, ti/r1_ti_place_32.csv, ti/r1_ti_place_33.csv, ti/r1_ti_place_34.csv, ti/r1_ti_place_35.csv, ti/r1_ti_place_36.csv, ti/r1_ti_place_37.csv, ti/r1_ti_place_38.csv, ti/r1_ti_place_39.csv, ti/r1_ti_place_40.csv, ti/r1_ti_place_41.csv, ti/r1_ti_place_42.csv, ti/r1_ti_place_43.csv, ti/r1_ti_place_44.csv, ti/r1_ti_place_45.csv, ti/r1_ti_place_46.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] >= 3, if[Mod[time, 9] < 6, boardplace[0], 0], 0], 0]
+
+[Object]
+; 1줄 ti_state
+States = ti/r1_ti_state_0.csv, ti/r1_ti_state_1.csv, ti/r1_ti_state_2.csv, ti/r1_ti_state_3.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 6, boardstate[0], 0], 0]
+
+[Object]
+; 2줄 ti_dest
+States = ti/r2_ti_dest_0.csv, ti/r2_ti_dest_1.csv, ti/r2_ti_dest_2.csv, ti/r2_ti_dest_3.csv, ti/r2_ti_dest_4.csv, ti/r2_ti_dest_5.csv, ti/r2_ti_dest_6.csv, ti/r2_ti_dest_7.csv, ti/r2_ti_dest_8.csv, ti/r2_ti_dest_9.csv, ti/r2_ti_dest_10.csv, ti/r2_ti_dest_11.csv, ti/r2_ti_dest_12.csv, ti/r2_ti_dest_13.csv, ti/r2_ti_dest_14.csv, ti/r2_ti_dest_15.csv, ti/r2_ti_dest_16.csv, ti/r2_ti_dest_17.csv, ti/r2_ti_dest_18.csv, ti/r2_ti_dest_19.csv, ti/r2_ti_dest_20.csv, ti/r2_ti_dest_21.csv, ti/r2_ti_dest_22.csv, ti/r2_ti_dest_23.csv, ti/r2_ti_dest_24.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 6, boarddest[1], 0], 0]
+
+[Object]
+; 2줄 ti_kind
+States = ti/r2_ti_kind_0.csv, ti/r2_ti_kind_1.csv, ti/r2_ti_kind_2.csv, ti/r2_ti_kind_3.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 6, boardkind[1], 0], 0]
+
+[Object]
+; 2줄 ti_where
+States = ti/r2_ti_where_0.csv, ti/r2_ti_where_1.csv, ti/r2_ti_where_2.csv, ti/r2_ti_where_3.csv, ti/r2_ti_where_4.csv, ti/r2_ti_where_5.csv, ti/r2_ti_where_6.csv, ti/r2_ti_where_7.csv, ti/r2_ti_where_8.csv, ti/r2_ti_where_9.csv, ti/r2_ti_where_10.csv, ti/r2_ti_where_11.csv, ti/r2_ti_where_12.csv, ti/r2_ti_where_13.csv, ti/r2_ti_where_14.csv, ti/r2_ti_where_15.csv, ti/r2_ti_where_16.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 3, Min[boardwhere[1], 16], 0], 0]
+
+[Object]
+; 2줄 ti_place
+States = ti/r2_ti_place_0.csv, ti/r2_ti_place_1.csv, ti/r2_ti_place_2.csv, ti/r2_ti_place_3.csv, ti/r2_ti_place_4.csv, ti/r2_ti_place_5.csv, ti/r2_ti_place_6.csv, ti/r2_ti_place_7.csv, ti/r2_ti_place_8.csv, ti/r2_ti_place_9.csv, ti/r2_ti_place_10.csv, ti/r2_ti_place_11.csv, ti/r2_ti_place_12.csv, ti/r2_ti_place_13.csv, ti/r2_ti_place_14.csv, ti/r2_ti_place_15.csv, ti/r2_ti_place_16.csv, ti/r2_ti_place_17.csv, ti/r2_ti_place_18.csv, ti/r2_ti_place_19.csv, ti/r2_ti_place_20.csv, ti/r2_ti_place_21.csv, ti/r2_ti_place_22.csv, ti/r2_ti_place_23.csv, ti/r2_ti_place_24.csv, ti/r2_ti_place_25.csv, ti/r2_ti_place_26.csv, ti/r2_ti_place_27.csv, ti/r2_ti_place_28.csv, ti/r2_ti_place_29.csv, ti/r2_ti_place_30.csv, ti/r2_ti_place_31.csv, ti/r2_ti_place_32.csv, ti/r2_ti_place_33.csv, ti/r2_ti_place_34.csv, ti/r2_ti_place_35.csv, ti/r2_ti_place_36.csv, ti/r2_ti_place_37.csv, ti/r2_ti_place_38.csv, ti/r2_ti_place_39.csv, ti/r2_ti_place_40.csv, ti/r2_ti_place_41.csv, ti/r2_ti_place_42.csv, ti/r2_ti_place_43.csv, ti/r2_ti_place_44.csv, ti/r2_ti_place_45.csv, ti/r2_ti_place_46.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] >= 3, if[Mod[time, 9] < 6, boardplace[1], 0], 0], 0]
+
+[Object]
+; 2줄 ti_state
+States = ti/r2_ti_state_0.csv, ti/r2_ti_state_1.csv, ti/r2_ti_state_2.csv, ti/r2_ti_state_3.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 6, boardstate[1], 0], 0]
+
+[Object]
+; 3줄 ti_dest
+States = ti/r3_ti_dest_0.csv, ti/r3_ti_dest_1.csv, ti/r3_ti_dest_2.csv, ti/r3_ti_dest_3.csv, ti/r3_ti_dest_4.csv, ti/r3_ti_dest_5.csv, ti/r3_ti_dest_6.csv, ti/r3_ti_dest_7.csv, ti/r3_ti_dest_8.csv, ti/r3_ti_dest_9.csv, ti/r3_ti_dest_10.csv, ti/r3_ti_dest_11.csv, ti/r3_ti_dest_12.csv, ti/r3_ti_dest_13.csv, ti/r3_ti_dest_14.csv, ti/r3_ti_dest_15.csv, ti/r3_ti_dest_16.csv, ti/r3_ti_dest_17.csv, ti/r3_ti_dest_18.csv, ti/r3_ti_dest_19.csv, ti/r3_ti_dest_20.csv, ti/r3_ti_dest_21.csv, ti/r3_ti_dest_22.csv, ti/r3_ti_dest_23.csv, ti/r3_ti_dest_24.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 6, boarddest[2], 0], 0]
+
+[Object]
+; 3줄 ti_kind
+States = ti/r3_ti_kind_0.csv, ti/r3_ti_kind_1.csv, ti/r3_ti_kind_2.csv, ti/r3_ti_kind_3.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 6, boardkind[2], 0], 0]
+
+[Object]
+; 3줄 ti_where
+States = ti/r3_ti_where_0.csv, ti/r3_ti_where_1.csv, ti/r3_ti_where_2.csv, ti/r3_ti_where_3.csv, ti/r3_ti_where_4.csv, ti/r3_ti_where_5.csv, ti/r3_ti_where_6.csv, ti/r3_ti_where_7.csv, ti/r3_ti_where_8.csv, ti/r3_ti_where_9.csv, ti/r3_ti_where_10.csv, ti/r3_ti_where_11.csv, ti/r3_ti_where_12.csv, ti/r3_ti_where_13.csv, ti/r3_ti_where_14.csv, ti/r3_ti_where_15.csv, ti/r3_ti_where_16.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 3, Min[boardwhere[2], 16], 0], 0]
+
+[Object]
+; 3줄 ti_place
+States = ti/r3_ti_place_0.csv, ti/r3_ti_place_1.csv, ti/r3_ti_place_2.csv, ti/r3_ti_place_3.csv, ti/r3_ti_place_4.csv, ti/r3_ti_place_5.csv, ti/r3_ti_place_6.csv, ti/r3_ti_place_7.csv, ti/r3_ti_place_8.csv, ti/r3_ti_place_9.csv, ti/r3_ti_place_10.csv, ti/r3_ti_place_11.csv, ti/r3_ti_place_12.csv, ti/r3_ti_place_13.csv, ti/r3_ti_place_14.csv, ti/r3_ti_place_15.csv, ti/r3_ti_place_16.csv, ti/r3_ti_place_17.csv, ti/r3_ti_place_18.csv, ti/r3_ti_place_19.csv, ti/r3_ti_place_20.csv, ti/r3_ti_place_21.csv, ti/r3_ti_place_22.csv, ti/r3_ti_place_23.csv, ti/r3_ti_place_24.csv, ti/r3_ti_place_25.csv, ti/r3_ti_place_26.csv, ti/r3_ti_place_27.csv, ti/r3_ti_place_28.csv, ti/r3_ti_place_29.csv, ti/r3_ti_place_30.csv, ti/r3_ti_place_31.csv, ti/r3_ti_place_32.csv, ti/r3_ti_place_33.csv, ti/r3_ti_place_34.csv, ti/r3_ti_place_35.csv, ti/r3_ti_place_36.csv, ti/r3_ti_place_37.csv, ti/r3_ti_place_38.csv, ti/r3_ti_place_39.csv, ti/r3_ti_place_40.csv, ti/r3_ti_place_41.csv, ti/r3_ti_place_42.csv, ti/r3_ti_place_43.csv, ti/r3_ti_place_44.csv, ti/r3_ti_place_45.csv, ti/r3_ti_place_46.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] >= 3, if[Mod[time, 9] < 6, boardplace[2], 0], 0], 0]
+
+[Object]
+; 3줄 ti_state
+States = ti/r3_ti_state_0.csv, ti/r3_ti_state_1.csv, ti/r3_ti_state_2.csv, ti/r3_ti_state_3.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] < 6, boardstate[2], 0], 0]
+
+[Object]
+; 현재시각
+States = ti/blank.csv, ti/time_label.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] >= 6, 1, 0], 0]
+
+[Object]
+; 시각 숫자
+States = ti/blank.csv, ti/time_d0_0.csv, ti/time_d0_1.csv, ti/time_d0_2.csv, ti/time_d0_3.csv, ti/time_d0_4.csv, ti/time_d0_5.csv, ti/time_d0_6.csv, ti/time_d0_7.csv, ti/time_d0_8.csv, ti/time_d0_9.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] >= 6, Floor[Mod[hour, 24] / 10] + 1, 0], 0]
+
+[Object]
+; 시각 숫자
+States = ti/blank.csv, ti/time_d1_0.csv, ti/time_d1_1.csv, ti/time_d1_2.csv, ti/time_d1_3.csv, ti/time_d1_4.csv, ti/time_d1_5.csv, ti/time_d1_6.csv, ti/time_d1_7.csv, ti/time_d1_8.csv, ti/time_d1_9.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] >= 6, Mod[Mod[hour, 24], 10] + 1, 0], 0]
+
+[Object]
+; 시
+States = ti/blank.csv, ti/time_unit0.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] >= 6, 1, 0], 0]
+
+[Object]
+; 시각 숫자
+States = ti/blank.csv, ti/time_d3_0.csv, ti/time_d3_1.csv, ti/time_d3_2.csv, ti/time_d3_3.csv, ti/time_d3_4.csv, ti/time_d3_5.csv, ti/time_d3_6.csv, ti/time_d3_7.csv, ti/time_d3_8.csv, ti/time_d3_9.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] >= 6, Floor[minute / 10] + 1, 0], 0]
+
+[Object]
+; 시각 숫자
+States = ti/blank.csv, ti/time_d4_0.csv, ti/time_d4_1.csv, ti/time_d4_2.csv, ti/time_d4_3.csv, ti/time_d4_4.csv, ti/time_d4_5.csv, ti/time_d4_6.csv, ti/time_d4_7.csv, ti/time_d4_8.csv, ti/time_d4_9.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] >= 6, Mod[minute, 10] + 1, 0], 0]
+
+[Object]
+; 분
+States = ti/blank.csv, ti/time_unit1.csv
+StateFunction = if[boardmode == 0, if[Mod[time, 9] >= 6, 1, 0], 0]
+
+[Object]
+; 안내 문구 msg_next
+States = ti/blank.csv, ti/msg_next.csv
+StateFunction = if[((boardmode == 1) + (boardmode == 2) + (boardmode == 4)) + (boardmode == 3), 1, 0]
+
+[Object]
+; 안내 문구 msg_line_hang
+States = ti/blank.csv, ti/msg_line_hang.csv
+StateFunction = if[((boardmode == 1) + (boardmode == 2) + (boardmode == 4)) * (boardmodekind != 2), 1, 0]
+
+[Object]
+; 안내 문구 msg_line_express
+States = ti/blank.csv, ti/msg_line_express.csv
+StateFunction = if[((boardmode == 1) + (boardmode == 2) + (boardmode == 4)) * (boardmodekind == 2), 1, 0]
+
+[Object]
+; 안내 문구 msg_left
+States = ti/blank.csv, ti/msg_left.csv
+StateFunction = if[(boardmode == 1) - (boardmode == 1) * (boardmodekind == 2) * (boardmodenext > 0) * (Mod[time, 6] >= 3), 1, 0]
+
+[Object]
+; 안내 문구 msg_next_stop
+States = ti/blank.csv, ti/msg_next_stop.csv
+StateFunction = if[(boardmode == 1) * (boardmodekind == 2) * (boardmodenext > 0) * (Mod[time, 6] >= 3), 1, 0]
+
+[Object]
+; 안내 문구 msg_station_end
+States = ti/blank.csv, ti/msg_station_end.csv
+StateFunction = if[(boardmode == 1) * (boardmodekind == 2) * (boardmodenext > 0) * (Mod[time, 6] >= 3), 1, 0]
+
+[Object]
+; 안내 문구 msg_coming
+States = ti/blank.csv, ti/msg_coming.csv
+StateFunction = if[boardmode == 2, 1, 0]
+
+[Object]
+; 안내 문구 msg_board
+States = ti/blank.csv, ti/msg_board.csv
+StateFunction = if[boardmode == 4, 1, 0]
+
+[Object]
+; 안내 문구 msg_please
+States = ti/blank.csv, ti/msg_please.csv
+StateFunction = if[(boardmode == 4) + (boardmode == 5), 1, 0]
+
+[Object]
+; 안내 문구 msg_just_left
+States = ti/blank.csv, ti/msg_just_left.csv
+StateFunction = if[boardmode == 5, 1, 0]
+
+[Object]
+; 안내 문구 msg_next_train
+States = ti/blank.csv, ti/msg_next_train.csv
+StateFunction = if[boardmode == 5, 1, 0]
+
+[Object]
+; 안내 문구 msg_pass_title
+States = ti/blank.csv, ti/msg_pass_title.csv
+StateFunction = if[boardmode == 3, 1, 0]
+
+[Object]
+; 안내 문구 msg_hang
+States = ti/blank.csv, ti/msg_hang.csv
+StateFunction = if[boardmode == 3, 1, 0]
+
+[Object]
+; 안내 문구 msg_train_neun
+States = ti/blank.csv, ti/msg_train_neun.csv
+StateFunction = if[boardmode == 3, 1, 0]
+
+[Object]
+; 안내 문구 msg_through
+States = ti/blank.csv, ti/msg_through.csv
+StateFunction = if[boardmode == 3, 1, 0]
+
+[Object]
+; 안내 문구 다음 정차역 이름
+States = ti/msg_next_place_0.csv, ti/msg_next_place_1.csv, ti/msg_next_place_2.csv, ti/msg_next_place_3.csv, ti/msg_next_place_4.csv, ti/msg_next_place_5.csv, ti/msg_next_place_6.csv, ti/msg_next_place_7.csv, ti/msg_next_place_8.csv, ti/msg_next_place_9.csv, ti/msg_next_place_10.csv, ti/msg_next_place_11.csv, ti/msg_next_place_12.csv, ti/msg_next_place_13.csv, ti/msg_next_place_14.csv, ti/msg_next_place_15.csv, ti/msg_next_place_16.csv, ti/msg_next_place_17.csv, ti/msg_next_place_18.csv, ti/msg_next_place_19.csv, ti/msg_next_place_20.csv, ti/msg_next_place_21.csv, ti/msg_next_place_22.csv, ti/msg_next_place_23.csv, ti/msg_next_place_24.csv, ti/msg_next_place_25.csv, ti/msg_next_place_26.csv, ti/msg_next_place_27.csv, ti/msg_next_place_28.csv, ti/msg_next_place_29.csv, ti/msg_next_place_30.csv, ti/msg_next_place_31.csv, ti/msg_next_place_32.csv, ti/msg_next_place_33.csv, ti/msg_next_place_34.csv, ti/msg_next_place_35.csv, ti/msg_next_place_36.csv, ti/msg_next_place_37.csv, ti/msg_next_place_38.csv, ti/msg_next_place_39.csv, ti/msg_next_place_40.csv, ti/msg_next_place_41.csv, ti/msg_next_place_42.csv, ti/msg_next_place_43.csv, ti/msg_next_place_44.csv, ti/msg_next_place_45.csv, ti/msg_next_place_46.csv
+StateFunction = if[(boardmode == 1) * (boardmodekind == 2) * (boardmodenext > 0) * (Mod[time, 6] >= 3), boardmodenext, 0]
+
+[Object]
+; 안내 문구 행선지
+States = ti/msg_dest_r0_0.csv, ti/msg_dest_r0_1.csv, ti/msg_dest_r0_2.csv, ti/msg_dest_r0_3.csv, ti/msg_dest_r0_4.csv, ti/msg_dest_r0_5.csv, ti/msg_dest_r0_6.csv, ti/msg_dest_r0_7.csv, ti/msg_dest_r0_8.csv, ti/msg_dest_r0_9.csv, ti/msg_dest_r0_10.csv, ti/msg_dest_r0_11.csv, ti/msg_dest_r0_12.csv, ti/msg_dest_r0_13.csv, ti/msg_dest_r0_14.csv, ti/msg_dest_r0_15.csv, ti/msg_dest_r0_16.csv, ti/msg_dest_r0_17.csv, ti/msg_dest_r0_18.csv, ti/msg_dest_r0_19.csv, ti/msg_dest_r0_20.csv, ti/msg_dest_r0_21.csv, ti/msg_dest_r0_22.csv, ti/msg_dest_r0_23.csv, ti/msg_dest_r0_24.csv
+StateFunction = if[((boardmode == 1) + (boardmode == 2) + (boardmode == 4)), boardmodedest, 0]
+
+[Object]
+; 안내 문구 행선지
+States = ti/msg_dest_r1_0.csv, ti/msg_dest_r1_1.csv, ti/msg_dest_r1_2.csv, ti/msg_dest_r1_3.csv, ti/msg_dest_r1_4.csv, ti/msg_dest_r1_5.csv, ti/msg_dest_r1_6.csv, ti/msg_dest_r1_7.csv, ti/msg_dest_r1_8.csv, ti/msg_dest_r1_9.csv, ti/msg_dest_r1_10.csv, ti/msg_dest_r1_11.csv, ti/msg_dest_r1_12.csv, ti/msg_dest_r1_13.csv, ti/msg_dest_r1_14.csv, ti/msg_dest_r1_15.csv, ti/msg_dest_r1_16.csv, ti/msg_dest_r1_17.csv, ti/msg_dest_r1_18.csv, ti/msg_dest_r1_19.csv, ti/msg_dest_r1_20.csv, ti/msg_dest_r1_21.csv, ti/msg_dest_r1_22.csv, ti/msg_dest_r1_23.csv, ti/msg_dest_r1_24.csv
+StateFunction = if[boardmode == 3, boardmodedest, 0]

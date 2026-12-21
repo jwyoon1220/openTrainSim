@@ -4,6 +4,7 @@
 #include "phx/gpu/VulkanContext.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace phx {
@@ -139,9 +140,89 @@ void UploadQueue::record(VkCommandBuffer cmd) {
 
 // ------------------------------------------------------------------ GPUHeap
 
-GPUHeap::GPUHeap(VulkanContext& ctx, VkDeviceSize elementCount, VkDeviceSize elementSize, VkBufferUsageFlags usage)
-    : ctx_(ctx), capacity_(elementCount), elementSize_(elementSize) {
-    buffer_ = createBuffer(ctx, elementCount * elementSize, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::DeviceLocal);
+bool GPUHeap::createPagedBuffer(VkDeviceSize bytes) {
+    // The buffer address never changes, including for BLAS inputs and ray hits.
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bi.flags = VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT;
+    bi.size = bytes;
+    bi.usage = usage_ | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (vkCreateBuffer(ctx_.device, &bi, nullptr, &buffer_.buffer) != VK_SUCCESS) return false;
+    buffer_.size = bytes;
+    VkBufferDeviceAddressInfo address{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+    address.buffer = buffer_.buffer;
+    buffer_.address = vkGetBufferDeviceAddress(ctx_.device, &address);
+    vkGetBufferMemoryRequirements(ctx_.device, buffer_.buffer, &pageRequirements_);
+    const VkDeviceSize chunk = std::max<VkDeviceSize>(4 * 1024 * 1024, pageRequirements_.alignment);
+    pageRequirements_.size = chunk;
+    pages_.resize(std::size_t((bytes + chunk - 1) / chunk));
+    VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VK_CHECK(vkCreateFence(ctx_.device, &fi, nullptr, &bindFence_));
+    return true;
+}
+
+void GPUHeap::referencePages(const Range& range, bool add) {
+    if (pages_.empty() || range.size == 0) return;
+    const VkDeviceSize chunk = pageRequirements_.size;
+    const auto first = std::size_t(range.offset * elementSize_ / chunk);
+    const auto last = std::size_t(((range.offset + range.size) * elementSize_ - 1) / chunk);
+    for (std::size_t i = first; i <= last; ++i) {
+        Page& p = pages_[i];
+        const bool changed = add ? p.references++ == 0 : --p.references == 0;
+        dirty_ |= changed;
+    }
+}
+
+void GPUHeap::releasePage(Page& page) {
+    gpu::untrack(ctx_.allocator, page.allocation);
+    vmaFreeMemory(ctx_.allocator, page.allocation);
+    page.allocation = VK_NULL_HANDLE;
+    committed_ -= pageRequirements_.size;
+}
+
+void GPUHeap::commitPages() {
+    if (!dirty_) return;
+    dirty_ = false;
+    std::vector<VkSparseMemoryBind> changes;
+    const VkDeviceSize chunk = pageRequirements_.size;
+    for (std::size_t i = 0; i < pages_.size(); ++i) {
+        Page& page = pages_[i];
+        if ((page.references != 0) == (page.allocation != VK_NULL_HANDLE)) continue;
+        VkSparseMemoryBind bind{};
+        bind.resourceOffset = i * chunk;
+        bind.size = std::min(chunk, buffer_.size - bind.resourceOffset);
+        if (page.references) {
+            VmaAllocationCreateInfo ai{};
+            ai.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+            VmaAllocationInfo info{};
+            VK_CHECK(vmaAllocateMemory(ctx_.allocator, &pageRequirements_, &ai, &page.allocation, &info));
+            gpu::track(ctx_.allocator, page.allocation, gpu::classifyBuffer(usage_, false, false));
+            bind.memory = info.deviceMemory;
+            bind.memoryOffset = info.offset;
+            committed_ += chunk;
+        }
+        changes.push_back(bind);
+    }
+    if (changes.empty()) return;
+
+    // Only retired ranges can lose backing. Complete the binding operation before
+    // freeing their memory or submitting the first upload into a newly bound range.
+    VkSparseBufferMemoryBindInfo bufferBind{buffer_.buffer, u32(changes.size()), changes.data()};
+    VkBindSparseInfo info{VK_STRUCTURE_TYPE_BIND_SPARSE_INFO};
+    info.bufferBindCount = 1;
+    info.pBufferBinds = &bufferBind;
+    VK_CHECK(vkQueueBindSparse(ctx_.graphics.queue, 1, &info, bindFence_));
+    VK_CHECK(vkWaitForFences(ctx_.device, 1, &bindFence_, VK_TRUE, UINT64_MAX));
+    VK_CHECK(vkResetFences(ctx_.device, 1, &bindFence_));
+    for (Page& page : pages_)
+        if (!page.references && page.allocation) releasePage(page);
+}
+
+GPUHeap::GPUHeap(VulkanContext& ctx, VkDeviceSize elementCount, VkDeviceSize elementSize, VkBufferUsageFlags usage, bool paged)
+    : ctx_(ctx), capacity_(elementCount), elementSize_(elementSize), usage_(usage) {
+    // PHX_NO_PAGED_HEAP=1: allocate it whole, as before (A/B measurement)
+    if (std::getenv("PHX_NO_PAGED_HEAP")) paged = false;
+    if (!paged || !ctx.caps.sparseBuffers || !createPagedBuffer(elementCount * elementSize))
+        buffer_ = createBuffer(ctx, elementCount * elementSize, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::DeviceLocal);
     VmaVirtualBlockCreateInfo ci{};
     ci.size = elementCount;
     VK_CHECK(vmaCreateVirtualBlock(&ci, &block_));
@@ -151,18 +232,27 @@ GPUHeap::~GPUHeap() {
     for (Pending& p : pending_) vmaVirtualFree(block_, p.range.handle);
     vmaClearVirtualBlock(block_);
     vmaDestroyVirtualBlock(block_);
-    destroyBuffer(ctx_, buffer_);
+    if (pages_.empty()) {
+        destroyBuffer(ctx_, buffer_);
+    } else {
+        vkDestroyFence(ctx_.device, bindFence_, nullptr);
+        vkDestroyBuffer(ctx_.device, buffer_.buffer, nullptr);
+        for (Page& page : pages_)
+            if (page.allocation) releasePage(page);
+    }
 }
 
 bool GPUHeap::allocate(VkDeviceSize size, Range& out) {
     VmaVirtualAllocationCreateInfo ai{};
     ai.size = size;
     ai.alignment = 1;
+    if (!pages_.empty()) ai.flags = VMA_VIRTUAL_ALLOCATION_CREATE_STRATEGY_MIN_OFFSET_BIT;
     if (vmaVirtualAllocate(block_, &ai, &out.handle, &out.offset) != VK_SUCCESS) {
         out = {};
         return false;
     }
     out.size = size;
+    referencePages(out, true);
     used_ += size;
     return true;
 }
@@ -176,6 +266,7 @@ void GPUHeap::free(Range& range, u32 delayFrames) {
 void GPUHeap::retireFrame() {
     for (std::size_t i = 0; i < pending_.size();) {
         if (pending_[i].frames-- == 0) {
+            referencePages(pending_[i].range, false);
             vmaVirtualFree(block_, pending_[i].range.handle);
             used_ -= pending_[i].range.size;
             pending_[i] = pending_.back();

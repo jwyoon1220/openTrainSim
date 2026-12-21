@@ -84,8 +84,9 @@ void main() {
     Material m = MaterialRef(pc.materials).m[vMaterial & 0x7FFFFFFFu];
     float bias = fr.misc.w;
     vec4 base = unpackUnorm4x8(m.color);
-    base.rgb = srgbToLinear(base.rgb);
-    if ((m.flags & MAT_TEXTURED) != 0u) base *= sampleTex(m.texture, vUv, bias);
+    vec4 texel = vec4(1.0);
+    if ((m.flags & MAT_TEXTURED) != 0u) texel = sampleTex(m.texture, vUv, bias);
+    base.a *= texel.a;
 
     // alpha: opaque, tested, or translucent (its opaque texels drawn with depth in the opaque pass)
     const float kOpaque = 0.996;
@@ -109,11 +110,17 @@ void main() {
         if (base.a <= 0.002) discard;
     }
 
+#ifdef DEPTH_ONLY
+    return;
+#endif
+    base.rgb = srgbToLinear(base.rgb) * texel.rgb;
     float exposure = fr.env.w > 0.5 ? EnvLightRef(fr.envLight).e.c[9].w * fr.env.z : fr.env.z; // the sky's adaptation × the bias
     // emission is given as it shows (lamps, lit windows, displays: content made for a screen):
     // constant on screen however the eye has adapted to the light around
     const float kEmissiveShown = 1.3;
-    vec3 emissive = srgbToLinear(unpackUnorm4x8(m.emissive).rgb) * (float(m.emissive >> 24) / 16.0) * (kEmissiveShown / exposure);
+    vec3 emissive = vec3(0.0);
+    if ((m.emissive >> 24) != 0u)
+        emissive = srgbToLinear(unpackUnorm4x8(m.emissive).rgb) * (float(m.emissive >> 24) / 16.0) * (kEmissiveShown / exposure);
     float dist = length(vView);
     vec3 rgb;
     if ((m.flags & MAT_ADDITIVE) != 0u) {
@@ -131,7 +138,7 @@ void main() {
             ao = orm.r, rough *= orm.g, metal *= orm.b;
         }
         if ((m.flags & MAT_NORMALMAP) != 0u) {
-            vec3 t = sampleTex(m.normal, vUv, bias).rgb * 2.0 - 1.0;
+            vec3 t = sampleTex(m.normal, vUv, max(bias, -0.5)).rgb * 2.0 - 1.0;
             t.xy *= unpackUnorm4x8(m.pbr).z * 4.0;
             n = perturb(n, vView, vUv, normalize(t));
         }
@@ -150,7 +157,11 @@ void main() {
             metal *= 1.0 - snow;
         }
         rough = clamp(rough, 0.045, 1.0);
-        float a = rough * rough;
+        // Filter the GGX lobe over the pixel footprint, including wet surfaces.
+        vec3 dx = dFdx(n), dy = dFdy(n);
+        float variance = min(0.08, 0.25 * (dot(dx, dx) + dot(dy, dy)));
+        float a = min(1.0, sqrt(rough * rough * rough * rough + variance));
+        rough = sqrt(a);
         vec3 v = -vView / max(dist, 1e-4);
         float nv = max(dot(n, v), 1e-4);
         vec3 albedo = base.rgb * (1.0 - metal);
@@ -199,18 +210,21 @@ void main() {
         rgb = (direct + ambient) * vBrightness + emissive;
     }
 
-    // aerial fog: towards the sky's light at the horizon in that direction
-    if (fr.fog.z > 0.0) {
-        float f = clamp((fr.fog.y - dist) / max(fr.fog.y - fr.fog.x, 1e-3), 0.0, 1.0);
-        vec3 fogC;
-        if (fr.env.w > 0.5) fogC = envSpecular(fr, normalize(vec3(vView.x, max(vView.y, 0.0) * 0.3, vView.z) + vec3(0.0, 0.02, 0.0)), 1.0);
-        else fogC = srgbToLinear(fr.fogColor.rgb) * fr.routeAmbient.w;
-        rgb = mix(fogC, rgb, f);
-    }
-    // weather fog (exponential): towards the haze of the horizon
-    if (fr.weather.w > 0.0 && fr.env.w > 0.5) {
-        vec3 haze = envSpecular(fr, normalize(vec3(vView.x, max(vView.y, 0.0) * 0.3, vView.z) + vec3(0.0, 0.02, 0.0)), 1.0);
-        rgb = mix(haze, rgb, exp(-fr.weather.w * dist));
+    // Both fog layers share the same horizon. Additive light only loses energy:
+    // the background already contributes the scattered light along this ray.
+    float transmission = 1.0;
+    if (fr.fog.z > 0.0)
+        transmission = clamp((fr.fog.y - dist) / max(fr.fog.y - fr.fog.x, 1e-3), 0.0, 1.0);
+    if (fr.weather.w > 0.0 && fr.env.w > 0.5)
+        transmission *= exp(-fr.weather.w * dist);
+    if (transmission < 1.0) {
+        vec3 haze = vec3(0.0);
+        if ((m.flags & MAT_ADDITIVE) == 0u) {
+            vec3 horizon = vec3(vView.x, max(vView.y, 0.0) * 0.3 + 0.02, vView.z);
+            haze = fr.env.w > 0.5 ? envSpecular(fr, normalize(horizon), 1.0)
+                                  : srgbToLinear(fr.fogColor.rgb) * fr.routeAmbient.w;
+        }
+        rgb = mix(haze, rgb, transmission);
     }
     rgb *= exposure;
     // the blend pass is premultiplied: additive materials add their light (alpha 0), the others

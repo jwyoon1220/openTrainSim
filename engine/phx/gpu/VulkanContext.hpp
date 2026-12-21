@@ -19,6 +19,7 @@ struct GPUCaps {
     u32 apiVersion = 0;
     u32 driverVersion = 0;
     bool discrete = false;
+    bool sparseBuffers = false; // sparse residency on the graphics queue
     bool meshShader = false;     // VK_EXT_mesh_shader available (enabled in M5)
     bool validation = false;     // validation layer active
     VkDeviceSize deviceLocalBytes = 0;

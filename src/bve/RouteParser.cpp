@@ -1498,9 +1498,7 @@ std::string kilometrePost(double km) {
     return std::format("{}{}k{:03}", km < 0.0 && m > 0 ? "-" : "", m / 1000, m % 1000);
 }
 
-std::string kilometrePostLabel(std::string_view line, std::string_view origin, double km) {
-    return origin.empty() ? std::format("{} {}", line, kilometrePost(km)) : std::format("{} {} 기점 {}", line, origin, kilometrePost(km));
-}
+std::string kilometrePostLabel(std::string_view line, double km) { return std::format("{} {}", line, kilometrePost(km)); }
 
 std::string Route::lineName(u32 line) const {
     if (line == 0 || line > branches.size()) return "본선";

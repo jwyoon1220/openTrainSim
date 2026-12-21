@@ -57,7 +57,11 @@ struct RenderSettings {
     u32 frameGen = 0;         // generated frames per rendered frame (DLSS-G), 0 = off
     bool vsync = true;
     bool validation = false;
-    f32 viewDistance = 1500.0f;
+    f32 viewDistance = 32000.0f;
+    // Far view (LOD, docs/architecture.md "먼 거리"): static objects smaller on screen than this
+    // radius (px) are not drawn; animated objects and signal heads only within detailDistance (m).
+    f32 lodMinPixels = 0.6f;
+    f32 detailDistance = 3000.0f;
     // The Earth's curvature (with standard refraction): far geometry sinks below the camera's
     // horizontal plane by d² (1 − 0.13) / 2R, 7 m at 10 km. Off: a flat world.
     bool earthCurvature = true;

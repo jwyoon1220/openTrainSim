@@ -837,6 +837,44 @@ Expected<WorldRouteText> worldRouteJSON(const std::filesystem::path& worldFile, 
         }
     if (out.trace.empty() || out.trace.back().first < length - 1e-9)
         out.trace.emplace_back(length, s.geodetic({runs.back().edge, runs.back().b}));
+    // the line it runs along and its chainage (the first line reference covering a place, the last
+    // one kept while it still does), every 25 m: a new span where the line or the chainage's
+    // direction or run changes
+    {
+        std::optional<u32> ref;
+        double lastC = 0.0, lastX = 0.0;
+        for (const Run& run : runs)
+            for (double x = std::ceil(run.u / 25.0) * 25.0; x < run.u + run.length() || (&run == &runs.back() && x <= length + 1e-9); x += 25.0) {
+                const double t = std::min(x, length) - run.u;
+                const TrackPosition at{run.edge, run.forward ? run.a + t : run.a - t};
+                std::optional<u32> use;
+                std::optional<double> c;
+                for (u32 r = 0; r < s.lrs.size() && !c; ++r) {
+                    if (ref && r != *ref) continue;
+                    if (const auto q = s.lrs.chainagesAt(r, at); !q.empty()) use = r, c = q.front().chainage;
+                }
+                for (u32 r = 0; r < s.lrs.size() && !c; ++r)
+                    if (const auto q = s.lrs.chainagesAt(r, at); !q.empty()) use = r, c = q.front().chainage;
+                if (c) {
+                    const rail::LRSReference& lr = s.lrs.reference(*use);
+                    const double km = lr.unit == "m" ? *c / 1000.0 : *c;
+                    const double xs = std::min(x, length);
+                    if (use != ref || out.chainage.empty()) {
+                        out.chainage.push_back({xs, catalog.name(lr.line), km, 1});
+                    } else if (xs > lastX) {
+                        ChainageSpan& sp = out.chainage.back();
+                        const double slope = (km - lastC) / ((xs - lastX) / 1000.0); // ±1 along a line
+                        if (xs - sp.from <= 26.0) sp.dir = slope < 0.0 ? -1 : 1; // (its first step gives the direction)
+                        // a jump (an equation: the chainage restarts): another span
+                        if (std::abs(km - (sp.km0 + double(sp.dir) * (xs - sp.from) / 1000.0)) > 0.02) out.chainage.push_back({xs, sp.line, km, sp.dir});
+                    }
+                    ref = use, lastC = km, lastX = xs;
+                } else {
+                    ref.reset();
+                }
+                if (x >= length) break;
+            }
+    }
     if (length < 50.0) return Unexpected(std::format("{}: drive: the path is only {:.1f} m long", worldFile.string(), length));
 
     // ---- alignment
@@ -916,7 +954,7 @@ Expected<WorldRouteText> worldRouteJSON(const std::filesystem::path& worldFile, 
     // way, rail 0's 역방향 signals)
     std::string signals, reverseSignals;
     for (const SignalDef& sg : s.signals) {
-        const char* kind = sg.kind == "home" ? "home" : sg.kind == "starting" ? "starting" : sg.kind == "block" ? "block" : nullptr;
+        const char* kind = sg.kind == "home" ? "home" : sg.kind == "starting" ? "starting" : sg.kind == "block" || sg.kind == "protecting" ? "block" : nullptr; // (엄호: a block signal on the way)
         if (!kind) continue; // shunting signals: not for a train running through
         for (const Run& run : runs) {
             if (run.edge != sg.at.edge) continue;
@@ -1058,6 +1096,7 @@ Expected<LoadedRoute> loadWorldRoute(const std::filesystem::path& worldFile, Obj
         if ((*j2)["drive"]["utcOffset"].isNumber()) route->route.utcOffset = (*j2)["drive"].num("utcOffset", 0.0);
         if ((*j2)["drive"]["geoidHeight"].isNumber()) route->route.geoidHeight = (*j2)["drive"].num("geoidHeight", 0.0);
     }
+    route->route.chainageSpans = text->chainage;
     for (const auto& [at, g] : text->trace)
         if (route->route.mapAnchors.empty() || at - route->route.mapAnchors.back().trackPos >= 250.0 - 1e-9 || at == text->trace.back().first)
             route->route.mapAnchors.push_back({at, g.lat, g.lon, g.height});

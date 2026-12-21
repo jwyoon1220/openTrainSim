@@ -10,7 +10,7 @@
 struct SceneInstance { vec4 row0; vec4 row1; vec4 row2; uint object; uint lod; float lodDistance; float maxDistance; uint flags; float brightness; uint pad0; uint pad1; };
 struct SceneBatch { uint first; uint count; uint prefix; uint pad; vec4 offset; };
 struct ObjectEntry { uint firstDraw; uint drawCount; uint pad0; uint pad1; vec4 sphere; };
-struct DrawRecord { uint indexCount; uint firstIndex; int vertexOffset; uint material; uint flags; uint lodFirst[2]; uint lodCount[2]; float lodError[2]; };
+struct DrawRecord { uint indexCount; uint firstIndex; int vertexOffset; uint material; uint flags; uint lodFirst[4]; uint lodCount[4]; float lodError[4]; }; // (kLodLevels)
 struct DrawCmd { uint indexCount; uint instanceCount; uint firstIndex; int vertexOffset; uint firstInstance; };
 struct DrawInstance { uint instance; uint material; uint batch; };
 struct CullFrame {
@@ -48,7 +48,7 @@ const uint MODE_MASK = 6u, MODE_BLEND = 2u, MODE_ADDITIVE = 4u;
 DrawRecord pickLod(DrawRecord d, float dist, float px) {
     CullFrame f = CullFrameRef(pc.frame).f;
     float metresPerPixel = max(dist, 0.1) / f.lod.x;
-    for (int k = 1; k >= 0; --k)
+    for (int k = 3; k >= 0; --k)
         if (d.lodCount[k] > 0u && d.lodError[k] <= px * metresPerPixel) {
             d.indexCount = d.lodCount[k];
             d.firstIndex = d.lodFirst[k];
@@ -61,7 +61,8 @@ void append(uint bucket, uint capacity, DrawRecord d, uint material, uint instan
     uint idx = atomicAdd(CountRef(pc.counts).c[bucket], 1u);
     if (idx >= capacity) return;
     CullFrame f = CullFrameRef(pc.frame).f;
-    uint slot = bucket * f.bucketCapacity + idx;
+    uint slot = bucket >= B_SHADOW0 ? (bucket - 2u) * f.bucketCapacity + 2u * f.blendCapacity + idx
+                                    : bucket * f.bucketCapacity + idx;
     DrawCmdRef(pc.cmds).c[slot] = DrawCmd(d.indexCount, 1u, d.firstIndex, d.vertexOffset, slot);
     DrawInstanceRef(pc.drawInstances).d[slot] = DrawInstance(instance, material, batch);
     if (bucket == B_BLEND) KeyRef(pc.keys).k[idx] = uvec2(floatBitsToUint(distance), idx);
@@ -91,6 +92,8 @@ void main() {
     // the main view, where the vertex shader draws it (the Earth's curvature)
     vec3 cv = vec3(c.x, c.y - f.params.y * dot(c.xz, c.xz), c.z);
     bool view = length(cv) - r <= f.params.x && (s.maxDistance <= 0.0 || dist <= s.maxDistance);
+    // smaller on screen than lod.w pixels (radius): not drawn (the far view to 32 km is the big things)
+    if (view && r * f.lod.x < f.lod.w * length(cv)) view = false;
     for (int k = 0; k < 5 && view; ++k)
         if (dot(f.planes[k].xyz, cv) + f.planes[k].w < -r) view = false;
     // occlusion: behind what the last frame drew there (its depth pyramid, its camera)
@@ -128,20 +131,22 @@ void main() {
         }
     }
     if (!view && casters == 0u) return;
+    float distanceToCenter = length(c);
+    float dc = max(distanceToCenter - r, 0.0);
     for (uint i = 0u; i < o.drawCount; ++i) {
         DrawRecord full = DrawRecordRef(pc.draws).d[o.firstDraw + i];
         uint mode = full.flags & MODE_MASK;
-        float dc = max(length(c) - r, 0.0);
-        DrawRecord d = pickLod(full, dc, f.lod.y);
-        DrawRecord ds = pickLod(full, dc, f.lod.y * f.lod.z); // shadows: coarser
         if (view) {
+            DrawRecord d = pickLod(full, dc, f.lod.y);
             uint twoSided = (d.flags & 1u) != 0u || f.backfaceCulling == 0u ? 1u : 0u;
             if (mode != MODE_ADDITIVE) append(B_OPAQUE + twoSided, f.bucketCapacity, d, d.material, index, lo, 0.0); // blend: its opaque texels first
             // the sorted translucent draws share a two-sided pipeline: a one-sided face says so (bit 31)
-            if (mode != 0u) append(B_BLEND, f.blendCapacity, d, d.material | (twoSided == 0u ? 0x80000000u : 0u), index, lo, length(c));
+            if (mode != 0u) append(B_BLEND, f.blendCapacity, d, d.material | (twoSided == 0u ? 0x80000000u : 0u), index, lo, distanceToCenter);
         }
-        if (mode != MODE_ADDITIVE)
-            for (uint k = 0u; k < 4u; ++k)
-                if ((casters & (1u << k)) != 0u) append(B_SHADOW0 + k, f.bucketCapacity, ds, ds.material, index, lo, 0.0);
+        if (mode != MODE_ADDITIVE && casters != 0u) {
+            DrawRecord ds = pickLod(full, dc, f.lod.y * f.lod.z);
+            for (uint bits = casters; bits != 0u; bits &= bits - 1u)
+                append(B_SHADOW0 + uint(findLSB(bits)), f.bucketCapacity, ds, ds.material, index, lo, 0.0);
+        }
     }
 }

@@ -1,9 +1,0 @@
-// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
-{
-  "id": "kr.national.station.gasan_digital_complex",
-  "uuid": "60a90630-7f7a-4351-82f6-ca9efa691103",
-  "frame": { "origin": [37.4810243, 126.8827481, 40.261] },
-  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic", "platforms": "approximate" },
-  "verification": "unverified",
-  "existence": "existing"
-}

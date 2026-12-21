@@ -15,6 +15,7 @@ struct InstancesPush {
     u64 instances, batches, objects, out, counter;
     u32 batchCount, instanceCount, capacity;
     f32 range;
+    u32 objectCount; // entries of the object table (placements of objects past it: no BLAS)
 };
 
 void memoryBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 ss, VkAccessFlags2 sa, VkPipelineStageFlags2 ds, VkAccessFlags2 da) {
@@ -156,6 +157,12 @@ void RayScene::objectReady(ObjectId id, const GPUMesh& mesh) {
         p.triangles += d.indexCount / 3;
     }
     if (p.geometries.empty()) return;
+    ready_[id] = p;
+    if (wanted(id)) enqueue(std::move(p));
+}
+
+void RayScene::enqueue(Pending p) {
+    const ObjectId id = p.id;
     ++stats_.pending;
     if (queued_.size() <= id) queued_.resize(std::size_t(id) + 1, 0), queuedGeneration_.resize(std::size_t(id) + 1, 0);
     queued_[id] = 1;
@@ -163,7 +170,33 @@ void RayScene::objectReady(ObjectId id, const GPUMesh& mesh) {
     pending_.push_back(std::move(p));
 }
 
+void RayScene::setWanted(std::vector<u8> wanted) {
+    wanted_ = std::move(wanted);
+    wantedKnown_ = true;
+    constexpr u8 kIdleCalls = 4; // (called every 30 frames: ~2 s out of range)
+    for (auto& [id, p] : ready_) {
+        const bool near = this->wanted(id);
+        const bool built = id < objectCapacity_ && blas_[id].handle;
+        const bool queued = id < queued_.size() && queued_[id];
+        if (idle_.size() <= id) idle_.resize(std::size_t(id) + 1, 0);
+        if (near) {
+            idle_[id] = 0;
+            if (!built && !queued) enqueue(p);
+        } else if (queued) { // not built yet and no longer near: dropped (as objectGone)
+            queued_[id] = 0;
+            ++queuedGeneration_[id];
+            --stats_.pending;
+        } else if (built && ++idle_[id] >= kIdleCalls) {
+            idle_[id] = 0;
+            shadow_[id] = {};
+            dirtyObjects_.push_back(id);
+            retire(blas_[id]);
+        }
+    }
+}
+
 void RayScene::objectGone(ObjectId id) {
+    ready_.erase(id);
     if (id < queued_.size() && queued_[id]) { // its queued build is dropped where it stands (update() skips it)
         queued_[id] = 0;
         ++queuedGeneration_[id];
@@ -305,7 +338,7 @@ void RayScene::record(VkCommandBuffer cmd, u32 slot, const GPUScene::Source& sce
     if (scene.instanceCount) {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_.pipelineLayout, 0, 1, &bindless_.set, 0, nullptr);
         InstancesPush pc{scene.instances, scene.batches, objects_.address, f.instances.address, f.counter.address, scene.batchCount, scene.instanceCount,
-                         placed, settings_.range};
+                         placed, settings_.range, objectCapacity_};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, instancesPipeline_);
         vkCmdPushConstants(cmd, bindless_.pipelineLayout, VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
         vkCmdDispatch(cmd, (scene.instanceCount + 63) / 64, 1, 1);

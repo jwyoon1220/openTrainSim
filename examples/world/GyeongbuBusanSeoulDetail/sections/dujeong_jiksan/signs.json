@@ -1,0 +1,30 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signs": [
+    { "id": "g1", "edge": "e2", "offset": 1181.92, "facing": "backward", "kind": "neutral_warning" },
+    { "id": "g2", "edge": "e2", "offset": 781.92, "facing": "backward", "kind": "neutral_off" },
+    { "id": "g3", "edge": "e2", "offset": 681.92, "facing": "backward", "kind": "neutral_start" },
+    { "id": "g4", "edge": "e2", "offset": 259.92, "facing": "backward", "kind": "neutral_on" },
+    { "id": "g5", "edge": "e3", "offset": 163.78, "facing": "forward", "kind": "neutral_warning" },
+    { "id": "g6", "edge": "e3", "offset": 563.78, "facing": "forward", "kind": "neutral_off" },
+    { "id": "g7", "edge": "e3", "offset": 663.78, "facing": "forward", "kind": "neutral_start" },
+    { "id": "g8", "edge": "e3", "offset": 1085.78, "facing": "forward", "kind": "neutral_on" },
+    { "id": "g9", "edge": "e9", "offset": 5, "facing": "forward", "kind": "speed", "text": "140" },
+    { "id": "g10", "edge": "e19", "offset": 170.34, "facing": "forward", "kind": "neutral_warning" },
+    { "id": "g11", "edge": "e19", "offset": 570.34, "facing": "forward", "kind": "neutral_off" },
+    { "id": "g12", "edge": "e19", "offset": 670.34, "facing": "forward", "kind": "neutral_start" },
+    { "id": "g13", "edge": "e19", "offset": 1092.34, "facing": "forward", "kind": "neutral_on" },
+    { "id": "g14", "edge": "e24", "offset": 5, "facing": "forward", "kind": "speed", "text": "120" },
+    { "id": "g15", "edge": "e30", "offset": 5, "facing": "forward", "kind": "speed", "text": "120" },
+    { "id": "g16", "edge": "e36", "offset": 110, "facing": "forward", "kind": "neutral_warning" },
+    { "id": "g17", "edge": "e36", "offset": 510, "facing": "forward", "kind": "neutral_off" },
+    { "id": "g18", "edge": "e36", "offset": 610, "facing": "forward", "kind": "neutral_start" },
+    { "id": "g19", "edge": "e36", "offset": 1032, "facing": "forward", "kind": "neutral_on" }
+  ],
+  "neutralSections": [
+    { "id": "n1", "edge": "e2", "from": 659.92, "to": 681.92 },
+    { "id": "n2", "edge": "e3", "from": 663.78, "to": 685.78 },
+    { "id": "n3", "edge": "e19", "from": 670.34, "to": 692.34 },
+    { "id": "n4", "edge": "e36", "from": 610, "to": 632 }
+  ]
+}

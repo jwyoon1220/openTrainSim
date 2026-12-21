@@ -1,0 +1,23 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signals": [
+    { "id": "s1", "edge": "e4", "offset": 6332.9, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s2", "edge": "e4", "offset": 5132.9, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s3", "edge": "e4", "offset": 3932.9, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s4", "edge": "e4", "offset": 2732.91, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s5", "edge": "e4", "offset": 1532.91, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s6", "edge": "e4", "offset": 332.91, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s7", "edge": "e6", "offset": 386.54, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s8", "edge": "e6", "offset": 1586.2, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s9", "edge": "e6", "offset": 2785.87, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s10", "edge": "e6", "offset": 3985.54, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s11", "edge": "e6", "offset": 5185.2, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s12", "edge": "e6", "offset": 6384.87, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s13", "edge": "e8", "offset": 842.54, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s14", "edge": "e11", "offset": 382.38, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "shunt1", "edge": "e3", "offset": 20.26, "facing": "forward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt2", "edge": "e3", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 },
+    { "id": "prot3", "edge": "e1", "offset": 295, "facing": "forward", "kind": "protecting", "aspects": 5 },
+    { "id": "prot4", "edge": "e10", "offset": 85, "facing": "forward", "kind": "protecting", "aspects": 5 }
+  ]
+}

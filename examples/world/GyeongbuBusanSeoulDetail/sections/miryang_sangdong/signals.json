@@ -1,0 +1,24 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signals": [
+    { "id": "s1", "edge": "e3", "offset": 368.11, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s2", "edge": "e7", "offset": 437.87, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s3", "edge": "e8", "offset": 1373.57, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s4", "edge": "e8", "offset": 173.68, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s5", "edge": "e10", "offset": 502.97, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s6", "edge": "e10", "offset": 1702.9, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s7", "edge": "e11", "offset": 232.3, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s8", "edge": "e14", "offset": 168.04, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s9", "edge": "e16", "offset": 390.26, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s10", "edge": "e21", "offset": 783.17, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s11", "edge": "e22", "offset": 132.07, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s12", "edge": "e23", "offset": 417.02, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s13", "edge": "e26", "offset": 518.92, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s14", "edge": "e27", "offset": 746.62, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "shunt1", "edge": "e1", "offset": 99.61, "facing": "forward", "kind": "shunt", "aspects": 2 },
+    { "id": "shunt2", "edge": "e2", "offset": 25, "facing": "backward", "kind": "shunt", "aspects": 2 },
+    { "id": "prot3", "edge": "e2", "offset": 80, "facing": "backward", "kind": "protecting", "aspects": 5 },
+    { "id": "prot4", "edge": "e3", "offset": 730.82, "facing": "forward", "kind": "protecting", "aspects": 5 },
+    { "id": "prot5", "edge": "e13", "offset": 70, "facing": "forward", "kind": "protecting", "aspects": 5 }
+  ]
+}

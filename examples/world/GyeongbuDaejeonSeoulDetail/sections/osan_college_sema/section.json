@@ -1,9 +1,0 @@
-// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
-{
-  "id": "kr.national.section.osan_college_sema",
-  "uuid": "7a7a0a83-f7d4-4a8f-9a15-43ceb2c4793c",
-  "frame": { "origin": [37.17888662, 127.05422662, 60.957] },
-  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic" },
-  "verification": "unverified",
-  "existence": "existing"
-}

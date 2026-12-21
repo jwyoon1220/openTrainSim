@@ -22,11 +22,14 @@ class SceneStreamer {
 public:
     SceneStreamer(ObjectLibrary& lib, GPUScene& scene, MeshCache& meshes) : lib_(lib), scene_(scene), meshes_(meshes) {}
     void setWorld(world::WorldScene* world) { world_ = world; }
+    // The far view: an object smaller on screen than this radius (px) where it is nearest is not
+    // kept resident (once its size is known), and farther objects age first in the LRU.
+    void setMinPixels(f32 px) { minPixels_ = px; }
 
     // Batches in and out with the camera (at most 64 new route blocks a frame).
     void update(const Route& route, const FrameView& view);
-    // Requests everything around a track position without drawing (loading screen).
-    void prefetch(const Route& route, double trackPosition, f32 viewDistance);
+    // Requests the levels visible from the initial camera without drawing (loading screen).
+    void prefetch(const Route& route, double trackPosition, const glm::dvec3& camera, f32 viewDistance);
     // The animated placements of a route block (indexes into Route::placements); empty until
     // the block has been streamed in once.
     [[nodiscard]] std::span<const u32> animatedIn(int block) const {
@@ -53,6 +56,10 @@ private:
     };
     std::unordered_map<u32, PartitionBatch> partitionBatches_; // world partition → its batch
     std::vector<GPUScene::Placement> scratch_;
+    // Dense library IDs. Reset only the slots touched in this sweep.
+    std::vector<f32> nearest_;
+    std::vector<ObjectId> touched_;
+    f32 minPixels_ = 0.0f;
 };
 
 } // namespace ots

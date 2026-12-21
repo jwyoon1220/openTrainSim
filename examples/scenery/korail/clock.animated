@@ -1,0 +1,36 @@
+; LED 시계: 시각의 숫자를 글자띠 텍스처를 밀어 보입니다
+[Object]
+States = clock_body.csv
+
+[Object]
+States = clock_digit0f.csv
+TextureShiftXFunction = Floor[Mod[hour, 24] / 10] * 0.1
+
+[Object]
+States = clock_digit0b.csv
+TextureShiftXFunction = Floor[Mod[hour, 24] / 10] * 0.1
+
+[Object]
+States = clock_digit1f.csv
+TextureShiftXFunction = Mod[Mod[hour, 24], 10] * 0.1
+
+[Object]
+States = clock_digit1b.csv
+TextureShiftXFunction = Mod[Mod[hour, 24], 10] * 0.1
+
+[Object]
+States = clock_digit2f.csv
+TextureShiftXFunction = Floor[minute / 10] * 0.1
+
+[Object]
+States = clock_digit2b.csv
+TextureShiftXFunction = Floor[minute / 10] * 0.1
+
+[Object]
+States = clock_digit3f.csv
+TextureShiftXFunction = Mod[minute, 10] * 0.1
+
+[Object]
+States = clock_digit3b.csv
+TextureShiftXFunction = Mod[minute, 10] * 0.1
+

@@ -1,0 +1,14 @@
+; 상태표시반 화면: moving
+CreateMeshBuilder
+AddVertex, -0.36, 2.015, -0.065
+AddVertex, 0.36, 2.015, -0.065
+AddVertex, 0.36, 2.535, -0.065
+AddVertex, -0.36, 2.535, -0.065
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, textures/psd_status_moving.png
+SetTextureCoordinates, 0, 0, 1
+SetTextureCoordinates, 1, 1, 1
+SetTextureCoordinates, 2, 1, 0
+SetTextureCoordinates, 3, 0, 0
+SetBlendMode, Additive

@@ -9,6 +9,10 @@ namespace ots {
 
 struct ScenePipelines {
     std::array<VkPipeline, 2> opaque{}, blend{}; // [two-sided]
+    // the depth pre-pass of the opaque meshes (MeshDepth.frag: only the alpha test; no colour):
+    // the opaque pass then shades each pixel once, depth-tested against it without writing
+    std::array<VkPipeline, 2> depth{};
+    [[nodiscard]] bool prepass() const { return depth[0] != VK_NULL_HANDLE; }
     VkPipeline additive = VK_NULL_HANDLE;   // premultiplied like blend (the shader adds)
     VkPipeline precipitation = VK_NULL_HANDLE; // rain and snow (Precip.vert)
     VkPipeline background = VK_NULL_HANDLE; // openBVE background image

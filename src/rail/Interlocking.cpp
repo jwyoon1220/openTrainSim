@@ -31,7 +31,7 @@ Interlocking::Result Interlocking::request(u32 route, std::vector<u8>& states, s
         if (lockCount_[c.sw.index()] > 0 && states[c.sw.index()] != c.state) return Result::Locked;
     for (const SwitchCond& c : r.switches) states[c.sw.index()] = c.state, ++lockCount_[c.sw.index()];
     set_[route] = true;
-    ++setFrom_[r.entry];
+    ++setFrom_[r.entry], ++version_;
     return Result::Set;
 }
 
@@ -39,7 +39,7 @@ void Interlocking::release(u32 route) {
     if (route >= set_.size() || !set_[route]) return;
     for (const SwitchCond& c : s_.routes[route].switches) --lockCount_[c.sw.index()];
     set_[route] = false;
-    --setFrom_[s_.routes[route].entry];
+    --setFrom_[s_.routes[route].entry], ++version_;
 }
 
 bool Interlocking::throwSwitch(SwitchHandle sw, u8 state, std::vector<u8>& states) const {

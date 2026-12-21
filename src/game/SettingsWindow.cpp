@@ -48,7 +48,7 @@ SettingsWindow::SettingsWindow(phx::UIHost& host, SettingsTargets t) : host_(hos
         cfg.set("display", "vsync", b ? "1" : "0");
     }));
     gfx.add<ui::Label>("View distance");
-    auto& vd = gfx.add<ui::Slider>(300.0f, 6000.0f, rset.viewDistance, 100.0f);
+    auto& vd = gfx.add<ui::Slider>(300.0f, 32000.0f, rset.viewDistance, 100.0f);
     vd.setValueFormatter([](f32 v) { return std::format("{:.0f} m", v); });
     vd.addChangeListener(game([&renderer, &cfg](f32 v) {
         renderer.setViewDistance(v);

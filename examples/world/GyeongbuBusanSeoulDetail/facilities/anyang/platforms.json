@@ -1,0 +1,17 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "platforms": [
+    { "id": "p1", "edge": "e13", "from": 274.43, "to": 480.71, "side": "right", "screenDoors": true, "number": 2 },
+    { "id": "p2", "edge": "e18", "from": 391.65, "to": 597.94, "side": "left", "number": 3 },
+    { "id": "p3", "edge": "e3", "from": 274.96, "to": 493.16, "side": "left", "number": 1 },
+    { "id": "p4", "edge": "e8", "from": 81.82, "to": 300.07, "side": "right", "screenDoors": true, "number": 4 },
+    { "id": "p5", "edge": "e18", "from": 160.43, "to": 391.9, "side": "left", "number": 3 },
+    { "id": "p6", "edge": "e13", "from": 43.15, "to": 274.65, "side": "right", "screenDoors": true, "number": 2 },
+    { "id": "p7", "edge": "e8", "from": 299.66, "to": 527.92, "side": "right", "screenDoors": true, "number": 4 },
+    { "id": "p8", "edge": "e34", "from": 3.64, "to": 60.95, "side": "right", "number": 5 },
+    { "id": "p9", "edge": "e18", "from": 160.26, "to": 391.76, "side": "left", "number": 3 },
+    { "id": "p10", "edge": "e13", "from": 43.07, "to": 274.53, "side": "right", "screenDoors": true, "number": 2 },
+    { "id": "p11", "edge": "e8", "from": 299.66, "to": 527.92, "side": "right", "screenDoors": true, "number": 4 },
+    { "id": "p12", "edge": "e3", "from": 492.77, "to": 720.99, "side": "left", "number": 1 }
+  ]
+}

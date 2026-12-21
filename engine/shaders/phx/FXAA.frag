@@ -5,7 +5,7 @@
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-vec3 tap(vec2 uv) { return texture(gTextures[TEX_LDR], uv).rgb; }
+vec3 tap(vec2 uv) { return textureLod(gTextures[TEX_LDR], uv, 0.0).rgb; }
 void main() {
     vec2 px = 1.0 / vec2(textureSize(gTextures[TEX_LDR], 0));
     vec2 uv = gl_FragCoord.xy * px;
@@ -45,7 +45,8 @@ void main() {
     float dMin = min(d1, d2), len = d1 + d2;
     float pixelOffset = -dMin / len + 0.5;
     bool smaller = lM < lLocal;
-    bool correct = ((dir1 ? e1 : e2) < 0.0) != smaller;
+    // An exhausted search at a long rail edge is not a detected endpoint.
+    bool correct = (dir1 ? r1 : r2) && (((dir1 ? e1 : e2) < 0.0) != smaller);
     float finalOffset = correct ? pixelOffset : 0.0;
     float lAvg = (2.0 * (lNS + lWE) + lNW + lNE + lSW + lSE) / 12.0;
     float sub = clamp(abs(lAvg - lM) / range, 0.0, 1.0);

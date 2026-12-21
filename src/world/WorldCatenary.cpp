@@ -1,3 +1,4 @@
+#include "bve/MeshSimplify.hpp"
 #include "world/WorldCatenary.hpp"
 
 #include "route/MeshMaker.hpp"
@@ -8,6 +9,10 @@
 #include <string>
 
 namespace ots::world {
+
+namespace {
+constexpr f32 kMastLodDistance = 400.0f; // m: the full lattice nearer, its stand-in beyond
+}
 
 using rail::EdgeHandle;
 
@@ -198,6 +203,12 @@ CatenaryStats addCatenary(const WorldTrack& track, ObjectLibrary& lib, u32 part,
         stats.intrudingAfter += intrudes(track::mastPositions(offsets, obstacles));
         const double phase = st.parity == 0 ? 0.0 : cat.span;
         const ObjectId id = lib.addProcedural(key, [offsets, cat, phase, obstacles] { return track::buildMast(offsets, cat, phase, obstacles); });
+        // far away a stand-in of 4 % of its triangles (a lattice mast is thousands; the far view
+        // kept a thousand of them resident: most of the geometry heap)
+        if (lib[id].lod == kNoObject) {
+            lib[id].lod = lib.addProcedural(key + "/far", [offsets, cat, phase, obstacles] { return simplifiedMesh(track::buildMast(offsets, cat, phase, obstacles), 0.04f); });
+            lib[id].lodDistance = kMastLodDistance;
+        }
         out.push_back({id, st.p, glm::dmat3(st.side, st.up, st.dir), std::nullopt});
         ++stats.masts;
     }

@@ -68,7 +68,7 @@
 
 | D4 | 완료 | 세계의 연동 진로를 CTC 진로 제어반에서 설정·해정: 경합 진로 거부, 전철기 전환·쇄정, 진입 신호 출발 허가 |
 
-| D5 | 완료 | AI 열차의 대피·추월: `traffic.json`의 `sidings` 역에서 대피선으로 들어가 뒤 열차를 먼저 보냄. 예제 `examples/world/Overtake` |
+| D5 | 완료 | AI 열차의 대피·추월: `traffic.json`의 `sidings` 역(운행시간표는 `stations`의 `"siding": true`)에서 대피선으로 들어가 뒤 열차를 먼저 보냄. 예제 `examples/world/Overtake` |
 
 | D6 | 완료 | 반대 방향 AI 열차와 단선 교행(구간 허가, 신호 정지), 스스로 대피(뒤의 빠른 열차, 본선 점유, 교행 대기), 세계의 역방향 신호. 예제 `Crossing.traffic.json` |
 

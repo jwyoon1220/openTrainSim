@@ -306,6 +306,7 @@ HudModel makeHudModel(const Simulation& sim, const RenderStats& st, const HUDOpt
         }
         lines.push_back({line, col});
     }
+    lines.insert(lines.end(), opt.serviceLines.begin(), opt.serviceLines.end()); // 운행 모드
     if (const auto sig = sim.signalAhead(); sig && sig->distance < 5000.0)
         lines.push_back({std::format("signal ahead {:.0f} m   aspect {}", sig->distance, sig->aspect), sig->aspect == 0 ? warn : dim});
     if (sim.switchInfoHook) {
@@ -372,7 +373,7 @@ void paintHud(std::vector<phx::ui::Vertex>& out, const HudModel& m, f32 w, f32 h
     using phx::ui::rgba;
     phx::ui::Painter p(out, theme, {0, 0, w, h});
     const f32 lh = p.lineHeight() + 6.0f;
-    const u32 white = rgba(240, 242, 245), dim = rgba(170, 178, 190), warn = rgba(255, 90, 70), ok = rgba(120, 230, 140);
+    const u32 white = rgba(240, 242, 245), dim = rgba(170, 178, 190);
     const u32 panel = rgba(10, 12, 16, 150);
     if (!opt.visible) {
         if (!opt.message.empty()) {

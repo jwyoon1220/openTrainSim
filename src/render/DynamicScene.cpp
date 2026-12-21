@@ -5,7 +5,6 @@
 #include "ctc/ControlCenter.hpp"
 #include "phx/core/Log.hpp"
 #include "render/SceneStreamer.hpp"
-#include "route/ScreenDoors.hpp"
 #include "sim/World.hpp"
 #include "world/WorldScene.hpp"
 
@@ -54,7 +53,7 @@ void DynamicScene::gather(const Simulation& sim, const Inputs& in) {
     rayItems_.clear();
     ScriptContext ctx(sim);
     gatherRoute(sim, ctx);
-    gatherWorld();
+    gatherWorld(ctx);
     gatherPlayerTrain(sim, ctx);
     gatherOtherTrains(sim, ctx);
     gatherControlCenter();
@@ -67,7 +66,7 @@ void DynamicScene::gatherRoute(const Simulation& sim, ScriptContext& ctx) {
     const Route& route = sim.route;
     if (route.blocks.empty()) return;
     const FrameView& v = in_->view;
-    const double d = v.viewDistance;
+    const double d = std::min<double>(v.viewDistance, in_->detailDistance); // (small, moving: not worth running far away)
     const int b0 = route.blockAt(v.trackPosition - d - 50.0), b1 = route.blockAt(v.trackPosition + d + 300.0);
     ctx.trainObject = false;
     for (int b = b0; b <= b1; ++b) {
@@ -85,23 +84,56 @@ void DynamicScene::gatherRoute(const Simulation& sim, ScriptContext& ctx) {
     if (v.frame % 120 == 0) std::erase_if(routeAnim_, [&](const auto& kv) { return kv.second.lastFrame + 600 < v.frame; });
 }
 
-void DynamicScene::gatherWorld() {
-    // static placements are the GPU scene's; signal heads change with their aspect, screen door
-    // leaves slide with their platform's doors
+void DynamicScene::gatherWorld(ScriptContext& ctx) {
+    // static placements are the GPU scene's; signal heads change with their aspect, the route's
+    // animated objects run their functions with the signal and platform they are bound to
     if (!world_) return;
     const FrameView& v = in_->view;
-    world_->forEach([&](const world::ScenePlacement& p) {
-        if (p.door) {
-            if (glm::length(p.position - v.camera) > v.viewDistance + 50.0) return;
-            const double open = worldDoors_ ? std::clamp(worldDoors_(p.door->platform), 0.0, 1.0) : 0.0;
-            emitStatic(p.object, p.rotation, p.position + p.rotation[2] * (double(p.door->dir) * psd::kTravel * open), {});
+    const double detail = std::min<double>(v.viewDistance, in_->detailDistance); // (signal heads, boards: a pixel or two beyond)
+    ctx.trainObject = false;
+    ctx.section.reset();
+    boardFrame_.clear();
+    world_->forEachDynamic([&](const world::ScenePlacement& p) {
+        if (p.animated) {
+            if (glm::length(p.position - v.camera) > detail + 50.0) return;
+            const world::ScenePlacement::Animated& a = *p.animated;
+            ctx.position = p.position;
+            ctx.aspect = a.signal != 0xFFFFFFFFu && worldAspect_ ? std::optional<double>(std::max(0, worldAspect_(a.signal))) : std::nullopt;
+            ctx.signalRoute = a.signal != 0xFFFFFFFFu && worldRoute_ ? worldRoute_(a.signal) : 0;
+            std::array<std::array<int, 5>, 3> board{};
+            ctx.board = nullptr, ctx.boardMode = ctx.boardModeDest = ctx.boardModeKind = ctx.boardModeNext = 0;
+            if (a.board && a.platform != 0xFFFFFFFFu && worldBoard_) {
+                auto it = boardFrame_.find(a.platform);
+                if (it == boardFrame_.end()) it = boardFrame_.emplace(a.platform, worldBoard_(a.platform)).first;
+                for (std::size_t r = 0; r < std::min<std::size_t>(3, it->second.rows.size()); ++r) {
+                    const auto& [dest, kind, where, state, place] = it->second.rows[r];
+                    auto index = [](const std::vector<std::string>& list, const std::string& name) {
+                        const auto d = std::ranges::find(list, name);
+                        return d == list.end() ? 0 : int(d - list.begin()) + 1;
+                    };
+                    board[r] = {index(a.board->destinations, dest), kind, where, state, index(a.board->stations, place)};
+                }
+                ctx.board = &board;
+                ctx.boardMode = it->second.mode;
+                const auto md = std::ranges::find(a.board->destinations, it->second.modeDest);
+                ctx.boardModeDest = md == a.board->destinations.end() ? 0 : int(md - a.board->destinations.begin()) + 1;
+                ctx.boardModeKind = it->second.modeKind;
+                const auto mn = std::ranges::find(a.board->stations, it->second.modeNext);
+                ctx.boardModeNext = mn == a.board->stations.end() ? 0 : int(mn - a.board->stations.begin()) + 1;
+            }
+            ctx.platformDoors = a.platform != 0xFFFFFFFFu && worldDoors_ ? std::clamp(worldDoors_(a.platform), 0.0, 1.0) : 0.0;
+            ctx.switchThrow = a.sw != 0xFFFFFFFFu && worldSwitch_ ? std::optional<double>(worldSwitch_(a.sw)) : std::nullopt;
+            AnimState& st = worldAnim_[a.key];
+            emitAnimated(p.object, p.rotation, p.position, st, ctx, {});
             ++stats_.placementsVisible;
             return;
         }
-        if (!p.signal || glm::length(p.position - v.camera) > v.viewDistance + 200.0) return;
+        if (!p.signal || glm::length(p.position - v.camera) > detail + 200.0) return;
         emitStatic(world_->signalObject(*p.signal, worldAspect_ ? worldAspect_(*p.signal) : 0), p.rotation, p.position, {});
         ++stats_.placementsVisible;
     });
+    ctx.aspect.reset(), ctx.platformDoors.reset(), ctx.switchThrow.reset(), ctx.signalRoute = 0, ctx.board = nullptr, ctx.boardMode = ctx.boardModeDest = ctx.boardModeKind = ctx.boardModeNext = 0;
+    if (v.frame % 120 == 0) std::erase_if(worldAnim_, [&](const auto& kv) { return kv.second.lastFrame + 600 < v.frame; });
 }
 
 void DynamicScene::gatherPlayerTrain(const Simulation& sim, ScriptContext& ctx) {
@@ -179,10 +211,16 @@ void DynamicScene::emitTrainCars(const TrainSim& t, TrainState& ts, ScriptContex
     if (ts.cars.size() != def.cars.size()) ts.cars.assign(def.cars.size(), {});
     if (ts.prev.size() != def.cars.size()) ts.prev.clear();
     ctx.train = &t;
+    const FrameView& v = in_->view;
     for (std::size_t i = 0; i < def.cars.size(); ++i) {
         if (def.cars[i].exterior == kNoObject) continue;
         const CarPose& c = t.cars[i];
+        // the far view: a car under minPixels on screen is not drawn; beyond the detail distance
+        // its animation (doors, pantograph) stays as it was
+        const double d = glm::length(c.position - v.camera);
+        if (0.5 * def.cars[i].length * in_->pixelsPerMetre < in_->minPixels * d) continue;
         Emit e;
+        e.frozen = d > in_->detailDistance;
         e.motion = ts.prev.empty() ? glm::dvec3(0.0) : ts.prev[i] - c.position;
         e.traced = true;
         ctx.car = int(i);
@@ -226,7 +264,7 @@ void DynamicScene::emitStatic(ObjectId id, const glm::dmat3& rot, const glm::dve
     }
     u8 flags = 0;
     if ((e.mask & kView) && v.visible(pos, mesh->radius)) flags |= kView;
-    if ((e.mask & kCaster) && !cascades_.empty() && casterVisible(pos, mesh->radius + glm::length(mesh->center))) flags |= kCaster;
+    if ((e.mask & kCaster) && !cascades_.empty()) flags |= casterMask(pos, mesh->radius + glm::length(mesh->center));
     if (!flags) return;
     const glm::dvec3 rel = pos - v.camera;
     GPUInstance inst = makeInstance(rot, rel, shift, e.brightness);
@@ -236,14 +274,22 @@ void DynamicScene::emitStatic(ObjectId id, const glm::dmat3& rot, const glm::dve
     items_.push_back({id, mesh, inst, f32(glm::length(rel + rot * glm::dvec3(mesh->center))), 0, flags});
 }
 
-bool DynamicScene::casterVisible(const glm::dvec3& centre, f32 radius) const {
+u8 DynamicScene::casterMask(const glm::dvec3& centre, f32 radius) const {
     const glm::vec3 c(centre - in_->view.camera);
     const f32 r = std::max(radius, 0.5f);
-    for (const ShadowCascade& sc : cascades_) {
-        const f32 z = glm::dot(c - sc.center, sc.lightZ);
-        if (z - r <= sc.radius && sc.covers(c, r)) return true; // nothing beyond the slice can shade it
+    // Keep the original broad test (including the minimum radius) separate from
+    // per-slice XY coverage. A caster passing Z in one slice can cover others.
+    bool visible = false;
+    u8 mask = 0;
+    for (std::size_t k = 0; k < cascades_.size(); ++k) {
+        const ShadowCascade& sc = cascades_[k];
+        const bool covered = sc.covers(c, radius);
+        if (covered) mask |= u8(kCaster << k);
+        if (!visible && (covered || (r > radius && sc.covers(c, r))))
+            visible = glm::dot(c - sc.center, sc.lightZ) - r <= sc.radius;
     }
-    return false;
+    // A tiny object may pass only the broad test. Keep its place in the stable group order.
+    return visible ? (mask ? mask : kBroadOnly) : 0;
 }
 
 void DynamicScene::emitAnimated(ObjectId id, const glm::dmat3& rot, const glm::dvec3& pos, AnimState& st, ScriptContext& ctx, const Emit& e) {
@@ -253,6 +299,12 @@ void DynamicScene::emitAnimated(ObjectId id, const glm::dmat3& rot, const glm::d
     const double dt = in_->dt;
     st.lastFrame = v.frame;
     if (st.parts.size() != def->parts.size()) st.parts.assign(def->parts.size(), {});
+    // its states not showing now stay resident too (a clock's next digit, a door's other leaf):
+    // the meshes nothing keeps are evicted (MeshCache::evictIdle)
+    if (v.frame % 15 == 0)
+        for (const AnimatedPart& part : def->parts)
+            for (const ObjectId s : part.states)
+                if (s != kNoObject) meshes_.keep(s, v.frame, v.priority(pos));
     ctx.position = pos;
     ++stats_.animatedEvaluated;
     for (std::size_t i = 0; i < def->parts.size(); ++i) {
@@ -260,7 +312,7 @@ void DynamicScene::emitAnimated(ObjectId id, const glm::dmat3& rot, const glm::d
         PartState& ps = st.parts[i];
         if (part.isStatic()) {
             if (!ps.init) ps.init = true, ps.state = 0, ps.offset = part.position;
-        } else {
+        } else if (!(e.frozen && ps.init)) {
             ps.timer += dt;
             if (!ps.init || part.refreshRate <= 0.0f || ps.timer >= part.refreshRate) {
                 const double edt = !ps.init ? 0.0 : (part.refreshRate > 0.0f ? ps.timer : dt);
@@ -360,11 +412,13 @@ const DynamicDraws& DynamicScene::layOut() {
     DynamicDraws& out = draws_;
     std::vector<GPUInstance>& instances = out.instances;
     instances.clear();
-    instances.reserve(items_.size() * 2);
+    instances.reserve(items_.size());
+    for (const Item& item : items_) instances.push_back(item.instance);
+    instanceIndices_.clear();
     opaque_.clear(), blended_.clear();
     for (auto& v : shadow_) v.clear();
 
-    // instances list by list: the main view, then each shadow cascade; each (object, material)
+    // Indices into the shared transform array, list by list: the main view, then each shadow cascade; each (object, material)
     // of a list is one instanced draw over a contiguous range
     for (std::size_t i = 0; i < items_.size();) {
         std::size_t j = i;
@@ -374,8 +428,8 @@ const DynamicDraws& DynamicScene::layOut() {
         for (std::size_t k = i; k < j; ++k)
             if (items_[k].flags & kView) group_.push_back(u32(k));
         if (!group_.empty()) {
-            const u32 first = u32(instances.size()), count = u32(group_.size());
-            for (const u32 k : group_) instances.push_back(items_[k].instance);
+            const u32 first = u32(instanceIndices_.size()), count = u32(group_.size());
+            for (const u32 k : group_) instanceIndices_.push_back(k);
             for (const GPUDraw& d : mesh.draws) {
                 const AlphaMode m = materials_.mode(d.material);
                 // translucent (not additive): its opaque texels first, with depth (openBVE smooth mode)
@@ -385,14 +439,12 @@ const DynamicDraws& DynamicScene::layOut() {
             }
         }
         for (std::size_t c = 0; c < cascades_.size(); ++c) {
-            const u32 first = u32(instances.size());
+            const u32 first = u32(instanceIndices_.size());
             for (std::size_t k = i; k < j; ++k) {
                 const Item& it = items_[k];
-                if (!(it.flags & kCaster)) continue;
-                const glm::vec3 centre(it.instance.row0.w, it.instance.row1.w, it.instance.row2.w);
-                if (cascades_[c].covers(centre, it.mesh->radius + glm::length(it.mesh->center))) instances.push_back(it.instance);
+                if (it.flags & (kCaster << c)) instanceIndices_.push_back(u32(k));
             }
-            const u32 count = u32(instances.size()) - first;
+            const u32 count = u32(instanceIndices_.size()) - first;
             if (!count) continue;
             for (const GPUDraw& d : mesh.draws)
                 if (materials_.mode(d.material) != AlphaMode::Additive) shadow_[c].push_back({&d, first, count, 0.0f, AlphaMode::Opaque});
@@ -400,6 +452,7 @@ const DynamicDraws& DynamicScene::layOut() {
         i = j;
     }
 
+    out.instanceCount = u32(instanceIndices_.size());
     // translucent: back to front (equal distances keep gather order), then runs of the same
     // draw over consecutive instances merged into one instanced draw (instances rasterise in
     // order, so back-to-front holds)
@@ -422,7 +475,7 @@ const DynamicDraws& DynamicScene::layOut() {
     drawInsts.clear();
     auto remap = [&](Cmd& c) {
         const u32 at = u32(drawInsts.size());
-        for (u32 k = 0; k < c.count; ++k) drawInsts.push_back({(c.firstInstance + k) | kDynamicInstance, c.draw->material, 0});
+        for (u32 k = 0; k < c.count; ++k) drawInsts.push_back({instanceIndices_[c.firstInstance + k] | kDynamicInstance, c.draw->material, 0});
         c.firstInstance = at;
     };
     for (Cmd& c : opaque_) remap(c);

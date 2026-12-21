@@ -1,0 +1,20 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signs": [
+    { "id": "g1", "edge": "e3", "offset": 5, "facing": "forward", "kind": "speed", "text": "135" },
+    { "id": "g2", "edge": "e7", "offset": 12.07, "facing": "forward", "kind": "buffer" },
+    { "id": "g3", "edge": "e12", "offset": 2372.23, "facing": "forward", "kind": "neutral_warning" },
+    { "id": "g4", "edge": "e12", "offset": 2772.23, "facing": "forward", "kind": "neutral_off" },
+    { "id": "g5", "edge": "e12", "offset": 2872.23, "facing": "forward", "kind": "neutral_start" },
+    { "id": "g6", "edge": "e12", "offset": 3294.23, "facing": "forward", "kind": "neutral_on" },
+    { "id": "g7", "edge": "e16", "offset": 1645.9, "facing": "forward", "kind": "neutral_warning" },
+    { "id": "g8", "edge": "e16", "offset": 2045.9, "facing": "forward", "kind": "neutral_off" },
+    { "id": "g9", "edge": "e16", "offset": 2145.9, "facing": "forward", "kind": "neutral_start" },
+    { "id": "g10", "edge": "e16", "offset": 2567.9, "facing": "forward", "kind": "neutral_on" },
+    { "id": "g11", "edge": "e25", "offset": 5, "facing": "forward", "kind": "speed", "text": "135" }
+  ],
+  "neutralSections": [
+    { "id": "n1", "edge": "e12", "from": 2872.23, "to": 2894.23 },
+    { "id": "n2", "edge": "e16", "from": 2145.9, "to": 2167.9 }
+  ]
+}

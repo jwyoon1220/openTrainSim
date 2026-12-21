@@ -1,0 +1,37 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "default": { "gauge": 1435, "electrification": "ac25k", "signalling": "ats", "maxSpeedKmh": 150, "axleLoadT": 22 },
+  "edges": {
+    "e1": { "maxSpeedKmh": 140, "direction": "forward", "main": true, "track": 2 },
+    "e2": { "maxSpeedKmh": 140, "direction": "forward", "main": true, "track": 2 },
+    "e3": { "maxSpeedKmh": 140, "direction": "forward", "main": true, "track": 2 },
+    "e4": { "maxSpeedKmh": 140, "direction": "forward", "main": true, "track": 2 },
+    "e5": { "maxSpeedKmh": 45 },
+    "e6": { "maxSpeedKmh": 45, "track": 3 },
+    "e7": { "maxSpeedKmh": 45, "track": 11 },
+    "e8": { "maxSpeedKmh": 45, "track": 22 },
+    "e9": { "maxSpeedKmh": 45, "track": 7 },
+    "e10": { "maxSpeedKmh": 45, "track": 4 },
+    "e11": { "maxSpeedKmh": 45, "track": 8 },
+    "e12": { "maxSpeedKmh": 45, "track": 15 },
+    "e13": { "maxSpeedKmh": 45, "track": 19 },
+    "e14": { "maxSpeedKmh": 45, "track": 16 },
+    "e15": { "maxSpeedKmh": 45, "track": 12 },
+    "e16": { "maxSpeedKmh": 45, "track": 10 },
+    "e17": { "maxSpeedKmh": 45, "track": 9 },
+    "e18": { "maxSpeedKmh": 45, "track": 20 },
+    "e19": { "maxSpeedKmh": 45, "track": 17 },
+    "e20": { "maxSpeedKmh": 45, "track": 14 },
+    "e21": { "maxSpeedKmh": 45, "track": 21 },
+    "e22": { "maxSpeedKmh": 140, "direction": "forward", "main": true, "track": 1 },
+    "e23": { "maxSpeedKmh": 140, "direction": "forward", "main": true, "track": 1 },
+    "e24": { "maxSpeedKmh": 140, "direction": "forward", "main": true, "track": 1 },
+    "e25": { "maxSpeedKmh": 150, "direction": "forward", "main": true, "track": 2 },
+    "e26": { "maxSpeedKmh": 140, "direction": "forward", "main": true, "track": 1 },
+    "e27": { "maxSpeedKmh": 150, "direction": "forward", "main": true, "track": 1 },
+    "e28": { "maxSpeedKmh": 45, "track": 5 },
+    "e29": { "maxSpeedKmh": 45, "track": 18 },
+    "e30": { "maxSpeedKmh": 45, "track": 6 },
+    "e31": { "maxSpeedKmh": 45, "track": 13 }
+  }
+}

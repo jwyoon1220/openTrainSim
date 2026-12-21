@@ -1,0 +1,5 @@
+// 관제센터 배치 (docs/ctc.md "배치 파일"): 이 노선을 운영하는 기관과 시간대
+{
+  "operator": "KORAIL",
+  "clockZone": "KST"
+}

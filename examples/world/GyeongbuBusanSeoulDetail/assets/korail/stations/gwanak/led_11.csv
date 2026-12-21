@@ -1,0 +1,14 @@
+; 관악 출입문 위 LED 11쪽
+CreateMeshBuilder
+AddVertex, 0.677, 2.3117, -0.65
+AddVertex, 0.677, 2.3117, 0.65
+AddVertex, 0.677, 2.5283, 0.65
+AddVertex, 0.677, 2.5283, -0.65
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, ../../textures/st_gwanak_led.png
+SetTextureCoordinates, 0, 0, 0.9231
+SetTextureCoordinates, 1, 1, 0.9231
+SetTextureCoordinates, 2, 1, 0.8462
+SetTextureCoordinates, 3, 0, 0.8462
+SetBlendMode, Additive

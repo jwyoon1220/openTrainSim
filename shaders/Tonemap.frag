@@ -39,8 +39,11 @@ void main() {
     if (fr.post.x > 0.0) {
         // the bloom chain sums its 6 levels: average, then what is brighter than white glows
         vec3 b = texture(gTextures[TEX_BLOOM0], vUV).rgb / 6.0 * adapt;
-        vec3 over = max(b - 1.0, 0.0);
-        c += fr.post.x * 0.6 * over / (1.0 + over * 0.125); // softly limited: night lamps glow, they do not flood
+        // A continuous knee and one gain for RGB preserve coloured signal halos.
+        float peak = max(b.r, max(b.g, b.b));
+        float knee = clamp(peak - 0.75, 0.0, 0.5);
+        float over = max(peak - 1.0, knee * knee);
+        if (over > 0.0) c += fr.post.x * 0.6 * (b / max(peak, 1e-5)) * (over / (1.0 + over * 0.125)); // softly limited: night lamps glow, they do not flood
     }
     // night vision (scotopic): the more the eye has adapted to the dark, the less colour it
     // sees, and what it sees shifts blue (the Purkinje effect)

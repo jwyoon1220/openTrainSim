@@ -1,0 +1,13 @@
+; 송탄 스크린도어 위 역명판
+CreateMeshBuilder
+AddVertex, 0.677, 2.24, 3.8
+AddVertex, 0.677, 2.24, 6.2
+AddVertex, 0.677, 2.54, 6.2
+AddVertex, 0.677, 2.54, 3.8
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, ../../textures/st_songtan_sign_up_l.png
+SetTextureCoordinates, 0, 0, 1
+SetTextureCoordinates, 1, 1, 1
+SetTextureCoordinates, 2, 1, 0
+SetTextureCoordinates, 3, 0, 0

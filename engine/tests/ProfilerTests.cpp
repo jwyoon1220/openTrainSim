@@ -187,7 +187,10 @@ void nested() {
         // exclusive = inclusive minus the children (to within the bookkeeping between them)
         const i64 diff = i64(o->exclusiveNs) - i64(o->inclusiveNs - in->inclusiveNs);
         CHECK(diff > -1000 && diff < 1000);
-        CHECK(o->exclusiveNs >= 10 * 200000ull && o->exclusiveNs < 10 * 400000ull);
+        // A descheduled outer scope can legitimately take longer. Its upper
+        // bound excludes at least the work done by both children on every call.
+        CHECK(o->exclusiveNs >= 10 * 200000ull);
+        CHECK(o->exclusiveNs + 20 * 300000ull <= o->inclusiveNs);
         CHECK(in->exclusiveNs == in->inclusiveNs); // a leaf
         CHECK(o->maxNs >= 800000ull);
     }
@@ -225,7 +228,8 @@ void threadsAndEnd() {
             }
         });
     for (auto& t : ts) t.join();
-    const prof::Stat* s = find(prof::stats(), "mt.scope");
+    const auto snapshot = prof::stats();
+    const prof::Stat* s = find(snapshot, "mt.scope");
     CHECK(s && s->calls == u64(kThreads) * kScopes); // nothing lost between threads
     // every thread: its own ring, its events in time order, and it is reported ended
     std::map<u64, std::vector<PhxProfileEvent>> per;
@@ -407,17 +411,24 @@ void gc() {
 
 void cpuTime() {
     // CPU time apart from wall time: sleeping costs wall time, not CPU time
+    // Preemption consumes wall time without consuming this thread's CPU time.
+    // Bound the loop independently so a broken CPU clock still fails the test.
+    const auto work = [] {
+        const u64 cpu = prof::threadCpuNs(), deadline = prof::now() + 250000000;
+        while (prof::threadCpuNs() - cpu < 3000000 && prof::now() < deadline) spin(50000);
+    };
     const u64 c0 = prof::threadCpuNs();
-    spin(3000000);
+    work();
     CHECK(prof::threadCpuNs() - c0 >= 2500000);
     if (!prof::cpuTiming()) return std::puts("cpu time per scope: not checked (PHX_PROFILE_CPU=1 runs it)"), void();
     prof::setMode(PHX_PROFILE_COUNTERS);
     {
         PHX_PROFILE_SCOPE("cpu.sleepAndSpin");
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        spin(3000000);
+        work();
     }
-    const prof::Stat* s = find(prof::stats(), "cpu.sleepAndSpin");
+    const auto snapshot = prof::stats();
+    const prof::Stat* s = find(snapshot, "cpu.sleepAndSpin");
     CHECK(s && s->inclusiveNs >= 13000000 && s->cpuNs >= 2500000 && s->cpuNs < 8000000);
     // utilisation samples of each thread (trace mode: the collector takes them)
     prof::setMode(PHX_PROFILE_TRACE);
@@ -457,7 +468,8 @@ void locks() {
         prof::ProfiledLock l(m, name);
     }
     holder.join();
-    const prof::Stat* s = find(prof::stats(), "lock.test");
+    const auto snapshot = prof::stats();
+    const prof::Stat* s = find(snapshot, "lock.test");
     CHECK(s && s->calls == 1 && s->inclusiveNs >= 2000000);
     bool event = false;
     for (const auto& e : mine(t0)) event |= e.type == PHX_EV_LOCK && e.name == name && e.dur >= 2000000;

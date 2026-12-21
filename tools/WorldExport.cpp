@@ -84,9 +84,31 @@ std::optional<Osm> loadOsm(const fs::path& file) {
     return o;
 }
 
-std::vector<long long> idsOf(const JSON& list) {
+// A survey way list (docs/survey.md): OSM way ids, or {"way", "from", "to"} for the part of a way
+// between two of its nodes, which becomes a way of its own with a negative id.
+std::vector<long long> idsOf(const JSON& list, Osm& osm) {
     std::vector<long long> out;
-    for (const JSON& v : list.items()) out.push_back(static_cast<long long>(v.number()));
+    for (const JSON& v : list.items()) {
+        if (!v.isObject()) {
+            out.push_back(static_cast<long long>(v.number()));
+            continue;
+        }
+        const long long id = static_cast<long long>(v.num("way", 0.0)), from = static_cast<long long>(v.num("from", 0.0)),
+                        to = static_cast<long long>(v.num("to", 0.0));
+        const auto it = osm.ways.find(id);
+        if (it == osm.ways.end()) continue;
+        const auto& n = it->second.nodes;
+        const auto a = std::ranges::find(n, from) - n.begin(), b = std::ranges::find(n, to) - n.begin();
+        if (a >= std::ssize(n) || b >= std::ssize(n) || a == b) {
+            phx::log::warn("way {}: nodes {} and {} are not two of its nodes", id, from, to);
+            continue;
+        }
+        long long part = -1;
+        while (osm.ways.contains(part)) --part;
+        OsmWay w{part, it->second.tags, {n.begin() + std::min(a, b), n.begin() + std::max(a, b) + 1}};
+        osm.ways[part] = std::move(w);
+        out.push_back(part);
+    }
     return out;
 }
 
@@ -315,15 +337,16 @@ void advance(dvec2& p, double& az, const Element& e) {
 }
 
 // The biarc from (p0, a0) to (p1, a1) (both tangents along the travel): two arcs meeting with
-// one tangent, the equal-length-tangents solution.
-std::vector<Element> biarc(dvec2 p0, double a0, dvec2 p1, double a1) {
+// one tangent. The two tangent lengths are d and ratio*d. Solve for d
+// with the positive root, rationalised for nearly parallel tangents.
+std::vector<Element> biarc(dvec2 p0, double a0, dvec2 p1, double a1, double ratio = 1.0) {
     const dvec2 t0 = dirOf(a0), t1 = dirOf(a1), v = p1 - p0;
-    const dvec2 t = t0 + t1;
-    const double denom = 2.0 * (1.0 - glm::dot(t0, t1));
-    double d;
-    if (denom < 1e-10) d = glm::dot(v, v) / std::max(1e-9, 4.0 * glm::dot(v, t1));
-    else d = (-glm::dot(v, t) + std::sqrt(glm::dot(v, t) * glm::dot(v, t) + denom * glm::dot(v, v))) / denom;
-    const dvec2 joint = 0.5 * (p0 + t0 * d + p1 - t1 * d);
+    const double a = 2.0 * ratio * (1.0 - glm::dot(t0, t1));
+    const double b = glm::dot(v, t0 + ratio * t1);
+    const double vv = glm::dot(v, v);
+    const double root = std::sqrt(std::max(0.0, b * b + a * vv));
+    const double d = b < 0.0 && a > 1e-10 ? (root - b) / a : vv / std::max(1e-9, b + root);
+    const dvec2 joint = p0 + (v + ratio * d * (t0 - t1)) / (1.0 + ratio);
     std::vector<Element> out;
     const Element e1 = arcTo(p0, a0, joint);
     dvec2 p = p0;
@@ -566,6 +589,13 @@ double offsetFrom(const std::vector<dvec2>& a, const std::vector<dvec2>& b) {
     return worst;
 }
 
+constexpr double kTightCurvature = 1.0 / 100.0; // compare complete fits, never clip an arc
+double peakCurvature(const std::vector<Element>& elements) {
+    double peak = 0.0;
+    for (const auto& e : elements) peak = std::max(peak, std::abs(e.curvature));
+    return peak;
+}
+
 constexpr double kFairShift = 0.5; // m the fairing may move the track off the pursuit's line
 
 // The fairing tried from the smoothest down: σ 12 m then 6 m, with the ends' curvature asked for
@@ -573,11 +603,14 @@ constexpr double kFairShift = 0.5; // m the fairing may move the track off the p
 std::vector<Element> fair(const std::vector<Element>& els, dvec2 p0, double a0, dvec2 p1, double a1, std::optional<double> kA = std::nullopt,
                           std::optional<double> kB = std::nullopt, double maxShift = kFairShift) {
     const std::vector<dvec2> base = traceElements(els, p0, a0);
+    // On short links the endpoint correction can concentrate the whole
+    // turn in a few samples while staying well inside the position tolerance.
+    const double peakLimit = std::max(kTightCurvature, peakCurvature(els));
     for (const double sigma : {12.0, 6.0})
         for (const bool ends : {true, false}) {
             if (!ends && !kA && !kB) continue;
             const auto r = fairOnce(els, p0, a0, p1, a1, ends ? kA : std::nullopt, ends ? kB : std::nullopt, sigma);
-            if (r && offsetFrom(traceElements(*r, p0, a0), base) <= maxShift) return *r;
+            if (r && peakCurvature(*r) <= peakLimit && offsetFrom(traceElements(*r, p0, a0), base) <= maxShift) return *r;
         }
     double total = 0.0;
     for (const Element& e : els) total += e.length;
@@ -622,9 +655,59 @@ struct Part {
     dvec2 origin;              // lat, lon
 };
 
+// The scenery's per-number models (--scenery), written next to its other models: textures from
+// its textures/ folder.
+// 선번호표지: a black plate on the signal mast (world/WorldScene: the mast at the origin, the lamps
+// facing −z), the number's digits cut from plate_digits.png (ten cells).
+void writeSceneryPlate(const fs::path& file, const std::string& digits) {
+    if (fs::exists(file)) return;
+    fs::create_directories(file.parent_path());
+    const double dw = 0.24, h = 0.46, y0 = 2.95, w = std::max(0.42, double(digits.size()) * dw + 0.14), z = -0.142; // (under the indicator)
+    std::string t = std::format("; 선번호표지 {}\nCreateMeshBuilder\nCube, {}, {}, 0.02\nTranslate, 0, {}, -0.12\nSetColor, 16, 16, 18\n", digits, w / 2, h / 2 + 0.03,
+                                y0 + h / 2);
+    t += std::format("CreateMeshBuilder\nCube, 0.03, {}, 0.05\nTranslate, 0, {}, -0.07\nSetColor, 120, 122, 126\n", h / 2, y0 + h / 2);
+    for (std::size_t i = 0; i < digits.size(); ++i) {
+        const double x0 = -double(digits.size()) * dw / 2 + double(i) * dw, x1 = x0 + dw, u0 = (digits[i] - '0') * 0.1, u1 = u0 + 0.1;
+        t += std::format("CreateMeshBuilder\nAddVertex, {0}, {2}, {4}\nAddVertex, {1}, {2}, {4}\nAddVertex, {1}, {3}, {4}\nAddVertex, {0}, {3}, {4}\nAddFace2, 0, 1, 2, 3\n"
+                         "LoadTexture, ../textures/plate_digits.png\nSetTextureCoordinates, 0, {5}, 1\nSetTextureCoordinates, 1, {6}, 1\nSetTextureCoordinates, 2, {6}, 0\n"
+                         "SetTextureCoordinates, 3, {5}, 0\n",
+                         num(x0, 3), num(x1, 3), num(y0, 3), num(y0 + h, 3), z, num(u0, 2), num(u1, 2));
+    }
+    writeFile(file, t);
+}
+
+// 진로표시기 showing `text` (상/하 and digits; "" dark): a black box under the signal head, its
+// LED glyphs cut from indicator_glyphs.png (12 cells: 상, 하, 0 … 9), drawn as light.
+void writeSceneryIndicator(const fs::path& file, const std::string& text) {
+    if (fs::exists(file)) return;
+    fs::create_directories(file.parent_path());
+    std::vector<int> cells;
+    for (std::size_t i = 0; i < text.size();) {
+        if (text.compare(i, 3, "상") == 0) cells.push_back(0), i += 3;
+        else if (text.compare(i, 3, "하") == 0) cells.push_back(1), i += 3;
+        else if (text[i] >= '0' && text[i] <= '9') cells.push_back(2 + (text[i] - '0')), ++i;
+        else ++i;
+    }
+    // (about as wide as the signal head, its glyphs big enough to read from a train's length away)
+    const double gw = 0.30, gh = 0.52, h = 0.70, y0 = 3.55, z = -0.302, w = std::max(0.64, double(cells.size()) * gw + 0.12);
+    std::string t = std::format("; 진로표시기 {}\nCreateMeshBuilder\nCube, {}, {}, 0.1\nTranslate, 0, {}, -0.2\nSetColor, 20, 20, 22\n", text.empty() ? "(꺼짐)" : text, w / 2, h / 2,
+                                y0 + h / 2);
+    t += std::format("CreateMeshBuilder\nCube, 0.03, {}, 0.06\nTranslate, 0, {}, -0.07\nSetColor, 120, 122, 126\n", h / 2, y0 + h / 2);
+    const double yc = y0 + h / 2;
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        const double x0 = -double(cells.size()) * gw / 2 + double(i) * gw, x1 = x0 + gw, u0 = cells[i] / 12.0, u1 = (cells[i] + 1) / 12.0;
+        t += std::format("CreateMeshBuilder\nAddVertex, {0}, {2}, {4}\nAddVertex, {1}, {2}, {4}\nAddVertex, {1}, {3}, {4}\nAddVertex, {0}, {3}, {4}\nAddFace2, 0, 1, 2, 3\n"
+                         "LoadTexture, ../textures/indicator_glyphs.png\nSetTextureCoordinates, 0, {5}, 1\nSetTextureCoordinates, 1, {6}, 1\nSetTextureCoordinates, 2, {6}, 0\n"
+                         "SetTextureCoordinates, 3, {5}, 0\nSetBlendMode, Additive\n",
+                         num(x0, 3), num(x1, 3), num(yc - gh / 2, 3), num(yc + gh / 2, 3), z, num(u0, 4), num(u1, 4));
+    }
+    writeFile(file, t);
+}
+
 int usage() {
     std::fprintf(stderr, "usage: ots_world_export <survey.json> <macro package dir> --out <dir> --package <id> [--line <line id>] [--reference main] "
-                         "[--geoid 25.0] [--zone 350] [--yard-width 600] [--no-cant] [--neutral-every 25000] [--track-spacing 4.0] [--exclude <facility,…>]\n");
+                         "[--geoid 25.0] [--zone 350] [--yard-width 600] [--no-cant] [--neutral-every 25000] [--track-spacing 4.0] [--exclude <facility,…>] "
+                         "[--scenery <dir>]\n");
     return 2;
 }
 
@@ -633,6 +716,7 @@ int usage() {
 int main(int argc, char** argv) {
     std::vector<std::string> pos;
     std::string out, package, lineId = "kr.national.line.gyeongbu", refId = "main";
+    fs::path scenery; // --scenery: the station and trackside models (examples/scenery/korail), copied to assets/ and placed by objects.json
     double geoid = 25.0, zone = 350.0, yardWidth = 600.0, neutralEvery = 25000.0, trackSpacing = 4.0;
     bool withCant = true;
     std::set<std::string> exclude; // --exclude a,b: facilities joined only by tracks not surveyed (left to the macro)
@@ -649,6 +733,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-cant") withCant = false;
         else if (a == "--neutral-every") neutralEvery = std::atof(value().c_str());
         else if (a == "--track-spacing") trackSpacing = std::atof(value().c_str());
+        else if (a == "--scenery") scenery = value();
         else if (a == "--exclude") {
             std::string v = value();
             for (std::size_t p0 = 0; p0 <= v.size();) {
@@ -663,8 +748,16 @@ int main(int argc, char** argv) {
     const fs::path surveyFile = pos[0], macroDir = pos[1], outDir = out, dir = surveyFile.parent_path();
     const auto cfg = JSON::parseFile(surveyFile);
     if (!cfg) return phx::log::error("{}", cfg.error()), 1;
-    const auto osm = loadOsm(dir / cfg->str("osm", "osm.json"));
+    auto osm = loadOsm(dir / cfg->str("osm", "osm.json"));
     if (!osm) return 1;
+    // the platforms ots_survey laid out from the stations' track layouts (where OSM has none)
+    if (const fs::path laid = dir / (cfg->str("output") + ".platforms.osm.json"); fs::exists(laid)) {
+        const auto extra = loadOsm(laid);
+        if (!extra) return 1;
+        for (auto& [id, w] : extra->ways) osm->ways[id] = w;
+        for (const auto& [id, p] : extra->node) osm->node[id] = p;
+        phx::log::info("{}: {} laid-out platforms", laid.filename().string(), extra->ways.size());
+    }
     const auto terrain = JSON::parseFile(dir / (cfg->str("output") + ".terrain.json"));
     if (!terrain) return phx::log::error("{}.terrain.json: {} (run ots_survey first)", cfg->str("output"), terrain.error()), 1;
     const auto macro = JSON::parseFile(macroDir / "macro.json");
@@ -673,10 +766,12 @@ int main(int argc, char** argv) {
 
     // ---- tracks: the reference, the other surveyed tracks, the crossovers between them
     std::vector<std::string> trackNames{(*cfg)["reference"].str("name", "reference")};
-    std::vector<std::vector<long long>> trackWays{idsOf((*cfg)["reference"]["ways"])};
+    std::vector<std::vector<long long>> trackWays{idsOf((*cfg)["reference"]["ways"], *osm)};
     std::vector<bool> trackScreenDoors{(*cfg)["reference"].flag("screenDoors", false)}; // its platforms have screen doors
+    std::vector<bool> trackMain{(*cfg)["reference"].flag("main", false)};                // the main line (본선)
     for (const JSON& t : (*cfg)["tracks"].items())
-        trackNames.push_back(t.str("name")), trackWays.push_back(idsOf(t["ways"])), trackScreenDoors.push_back(t.flag("screenDoors", false));
+        trackNames.push_back(t.str("name")), trackWays.push_back(idsOf(t["ways"], *osm)), trackScreenDoors.push_back(t.flag("screenDoors", false)),
+            trackMain.push_back(t.flag("main", false));
     const auto ref = makeReference(*osm, trackWays[0], (*terrain)["anchors"]);
     if (!ref) return 1;
     const double routeLength = ref->anchorT.back();
@@ -833,9 +928,15 @@ int main(int argc, char** argv) {
         m.t = Reference::interp(ref->anchorU, ref->anchorT, u), m.side = side;
         if (std::abs(side) > 300.0 || m.t < -200.0 || m.t > routeLength + 200.0) continue;
         // on one of our tracks (a station of a line beside ours is not ours)
+        // (to the track lines, not their nodes: a station's long platform tracks have few nodes)
         double nearestTrack = 1e18;
         const dvec2 mp = ref->project(m.ll);
-        for (const long long n : trackNodes) nearestTrack = std::min(nearestTrack, glm::length(ref->project(ll.at(n)) - mp));
+        for (const Segment& sg : segs)
+            for (std::size_t i = 0; i + 1 < sg.nodes.size(); ++i) {
+                const dvec2 a = ref->project(ll.at(sg.nodes[i])), d = ref->project(ll.at(sg.nodes[i + 1])) - a;
+                const double len2 = glm::dot(d, d), t = len2 > 0.0 ? std::clamp(glm::dot(mp - a, d) / len2, 0.0, 1.0) : 0.0;
+                nearestTrack = std::min(nearestTrack, glm::length(a + d * t - mp));
+            }
         if (nearestTrack > 120.0) continue;
         facilities.push_back(m);
     }
@@ -875,6 +976,18 @@ int main(int argc, char** argv) {
             if (s.track == -1) // (a siding is plain track: a cut may cross it)
                 for (const long long n : s.nodes) busy.push_back(ref->tOf(ll.at(n)));
         std::ranges::sort(busy);
+        // and not right beside a node of the running lines: the port would leave an edge of a metre
+        // or so there, too short to turn through its end tangents (arcs of 20 m radius, ports off by
+        // tenths of a degree)
+        std::vector<double> nodeAt;
+        for (const Segment& s : segs)
+            if (s.track >= 0)
+                for (const long long n : s.nodes) nodeAt.push_back(ref->tOf(ll.at(n)));
+        std::ranges::sort(nodeAt);
+        auto clearOfNodes = [&](double c) {
+            const auto it = std::lower_bound(nodeAt.begin(), nodeAt.end(), c - 8.0);
+            return it == nodeAt.end() || *it > c + 8.0;
+        };
         for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
             const double want = parts[i].hi;
             double best = want;
@@ -883,14 +996,14 @@ int main(int argc, char** argv) {
             std::vector<double> tries;
             if (parts[i].section != parts[i + 1].section) {
                 const double out = parts[i].section ? -1.0 : 1.0;
-                for (double d = 0.0; d <= 1200.0; d += 10.0) tries.push_back(want + out * d);
-                for (double d = 10.0; d <= 300.0; d += 10.0) tries.push_back(want - out * d);
+                for (double d = 0.0; d <= 1200.0; d += 5.0) tries.push_back(want + out * d);
+                for (double d = 5.0; d <= 300.0; d += 5.0) tries.push_back(want - out * d);
             } else
-                for (double d = 0.0; d <= 300.0; d += 10.0) tries.push_back(want + d), tries.push_back(want - d);
+                for (double d = 0.0; d <= 300.0; d += 5.0) tries.push_back(want + d), tries.push_back(want - d);
             for (const double c : tries) {
                 if (c <= parts[i].lo + 20.0 || c >= parts[i + 1].hi - 20.0) continue;
                 const auto it = std::lower_bound(busy.begin(), busy.end(), c - 60.0);
-                if (it == busy.end() || *it > c + 60.0) {
+                if ((it == busy.end() || *it > c + 60.0) && clearOfNodes(c)) {
                     best = c;
                     break;
                 }
@@ -953,6 +1066,23 @@ int main(int argc, char** argv) {
         const dvec2 d = far - n;
         return glm::length(d) > 1e-9 ? d / glm::length(d) : dvec2(0.0, 1.0);
     };
+    // A partial survey may include both branches but omit the switch toe. The two
+    // outgoing directions then point to the same side. Subtracting them gives a
+    // transverse tangent, and a degree-two node would imply a U-turn. Keep both
+    // endpoints at the surveyed position, with independent terminal nodes.
+    for (auto& [n, es] : ends) {
+        if (es.size() != 2 || portName.contains(n)) continue;
+        const auto [i, first] = es.front();
+        const auto [j, second] = es.back();
+        if (glm::dot(awayDir(i, first), awayDir(j, second)) <= 0.0) continue;
+        const long long terminal = nextCut--;
+        ll.emplace(terminal, ll.at(n));
+        phx::log::info("node {}: same-side ways {} and {} end independently", n, segs[i].way, segs[j].way);
+        auto& nodes = segs[j].nodes;
+        (second ? nodes.front() : nodes.back()) = terminal;
+        ends[terminal].push_back(es.back());
+        es.pop_back();
+    }
     std::map<long long, dvec2> axis;
     for (const auto& [n, es] : ends) {
         dvec2 a = awayDir(es[0].first, es[0].second);
@@ -964,6 +1094,71 @@ int main(int argc, char** argv) {
             }
         axis[n] = a;
     }
+
+    // A short biarc cannot absorb the same heading error as a long approach.
+    // For tangent offsets a,b from the chord, its two curvatures to first
+    // order are -(3a+b)/L and (a+3b)/L. Minimise their squared sum jointly
+    // at shared nodes. Longer approaches retain the measured axis as a prior
+    // (the follower corrects heading at 2/25 per metre). Keep the original
+    // axis for switch classification, independent of these small rotations.
+    struct Approach {
+        long long other;
+        double offset, opposite, weight;
+    };
+    std::map<long long, std::vector<Approach>> approaches;
+    std::map<long long, double> headingWeight;
+    std::set<long long> adjustable;
+    std::map<long long, double> rotation;
+    for (const auto& s : segs) {
+        const auto a = s.nodes.front(), b = s.nodes.back();
+        const dvec2 chord = ref->project(ll.at(b)) - ref->project(ll.at(a));
+        // Give faster through tracks more weight than yard links: the
+        // lateral acceleration for the same curvature grows with speed².
+        const double speed = s.track < 0 ? 45.0 : (s.maxSpeed > 0.0 ? s.maxSpeed : designSpeed);
+        const double priority = std::max(1.0, speed * speed / (45.0 * 45.0));
+        const double length = glm::length(chord);
+        if (length < 1e-6) continue;
+        double along = 0.0;
+        for (std::size_t i = 1; i < s.nodes.size() && along < 70.0; ++i)
+            along += glm::length(ref->project(ll.at(s.nodes[i])) - ref->project(ll.at(s.nodes[i - 1])));
+        if (along >= 70.0) { // follow() uses a single biarc below 70 m
+            const double weight = priority * (2.0 / 25.0) * (2.0 / 25.0);
+            headingWeight[a] += weight;
+            headingWeight[b] += weight;
+            continue;
+        }
+        auto offset = [&](long long n) { return std::remainder(azimuthOf(axis.at(n)) - azimuthOf(chord), kPi); };
+        // Only move nodes of tight links, but include *all* incident short
+        // links in the objective so a shorter neighbour cannot take the bend.
+        const double da = offset(a), db = offset(b);
+        if (std::max(std::abs(3 * da + db), std::abs(da + 3 * db)) > length * kTightCurvature) {
+            adjustable.insert(a);
+            adjustable.insert(b);
+        }
+        const double weight = priority / (length * length);
+        approaches[a].push_back({b, da, db, weight});
+        approaches[b].push_back({a, db, da, weight});
+    }
+    for (int pass = 0; pass < 24; ++pass) {
+        double change = 0.0;
+        for (const auto n : adjustable) {
+            const auto& incident = approaches.at(n);
+            double sum = 0.0, weight = headingWeight[n];
+            for (const auto& e : incident) {
+                sum += e.weight * (10.0 * e.offset + 6.0 * (e.opposite + rotation[e.other]));
+                weight += 10.0 * e.weight;
+            }
+            double& angle = rotation[n];
+            change = std::max(change, std::abs(angle + sum / weight));
+            angle = -sum / weight;
+        }
+        if (change < 1e-9) break;
+    }
+    auto fittedAxis = [&](long long n, dvec2 away) {
+        const auto original = axis.at(n);
+        const auto tangent = rotation.contains(n) ? dirOf(azimuthOf(original) + rotation.at(n)) : original;
+        return glm::dot(away, original) > 0.0 ? tangent : -tangent;
+    };
 
     // ---- per part: its edges, written
     std::map<std::string, std::vector<std::string>> implemented; // part id → components
@@ -1019,6 +1214,7 @@ int main(int argc, char** argv) {
             std::vector<dvec2> path; // plane points every ~5 m (for platforms and signals)
             std::vector<double> at;  // their distance along the edge
             double t0, t1;
+            std::string props;       // its attributes (attributes.json; the track number added below)
         };
         std::vector<Written> written;
         // the plane line of each edge and its end tangents; a first fairing gives the curvature at
@@ -1038,9 +1234,8 @@ int main(int argc, char** argv) {
             Plan& pl = plans[k];
             for (const long long n : s.nodes) pl.line.push_back(local(ll.at(n)));
             const dvec2 awayA = awayDir(mine[k], true), awayB = awayDir(mine[k], false);
-            const dvec2 axA = axis.at(a), axB = axis.at(b);
-            pl.a0 = azimuthOf(localDir(a, glm::dot(awayA, axA) > 0.0 ? axA : -axA));
-            pl.a1 = azimuthOf(-localDir(b, glm::dot(awayB, axB) > 0.0 ? axB : -axB)); // arriving
+            pl.a0 = azimuthOf(localDir(a, fittedAxis(a, awayA)));
+            pl.a1 = azimuthOf(-localDir(b, fittedAxis(b, awayB))); // arriving
             ends[a].push_back({k, true}), ends[b].push_back({k, false});
         }
         // 궤도중심간격: OSM draws neighbouring tracks a little off, sometimes nearer than tracks
@@ -1121,6 +1316,31 @@ int main(int argc, char** argv) {
         auto fitEdge = [&](std::size_t k) {
             Plan& pl = plans[k];
             pl.rough = follow(pl.line, pl.line.front(), pl.a0, pl.line.back(), pl.a1, isPartner(k) ? 1 : 8); // (a 하행's line is its 상행's offset: smooth already)
+            // Just above the short-edge cutoff the follower can spend most
+            // of the link settling, leaving a tight corrective tail. Try using
+            // the entire link if it follows the surveyed line just as well.
+            double length = 0.0;
+            for (const auto& e : pl.rough) length += e.length;
+            if (pl.rough.size() > 2 && length < 120.0 && peakCurvature(pl.rough) > kTightCurvature) {
+                const auto start = pl.line.front();
+                const auto direct = biarc(start, pl.a0, pl.line.back(), pl.a1);
+                if (!direct.empty() && peakCurvature(direct) < peakCurvature(pl.rough) &&
+                    offsetFrom(traceElements(direct, start, pl.a0), pl.line) <= offsetFrom(traceElements(pl.rough, start, pl.a0), pl.line))
+                    pl.rough = direct;
+            }
+            // Equal tangent lengths can put nearly all of a short S-bend
+            // in one arc. Move the joint, keeping both endpoint poses and
+            // the same lateral tolerance as fairing.
+            if (pl.rough.size() == 2 && peakCurvature(pl.rough) > kTightCurvature) {
+                const auto start = pl.line.front();
+                const auto base = traceElements(pl.rough, start, pl.a0);
+                for (double ratio : {0.5, 2.0 / 3.0, 0.8, 1.25, 1.5, 2.0}) {
+                    const auto candidate = biarc(start, pl.a0, pl.line.back(), pl.a1, ratio);
+                    if (candidate.size() == 2 && peakCurvature(candidate) < peakCurvature(pl.rough) &&
+                        offsetFrom(traceElements(candidate, start, pl.a0), base) <= (isPartner(k) ? 0.1 : kFairShift))
+                        pl.rough = candidate;
+                }
+            }
             pl.first = fair(pl.rough, pl.line.front(), pl.a0, pl.line.back(), pl.a1, std::nullopt, std::nullopt, isPartner(k) ? 0.1 : kFairShift);
         };
         for (std::size_t k = 0; k < mine.size(); ++k)
@@ -1448,9 +1668,9 @@ int main(int argc, char** argv) {
             std::string props;
             if (speed > 0.0) props += std::format("\"maxSpeedKmh\": {}", num(speed, 0));
             if (!dirAttr.empty()) props += std::format("{}\"direction\": \"{}\"", props.empty() ? "" : ", ", dirAttr), ++oneWayEdges;
-            if (!props.empty()) attr += std::format("{}\n    \"{}\": {{ {} }}", attr.empty() ? "" : ",", name, props);
+            if (s.track >= 0 && trackMain[std::size_t(s.track)]) props += std::format("{}\"main\": true", props.empty() ? "" : ", ");
             // the edge's path, for platforms and signals
-            Written w{mine[k], name, plan.length(), {}, {}, ref->tOf(ll.at(a)), ref->tOf(ll.at(b))};
+            Written w{mine[k], name, plan.length(), {}, {}, ref->tOf(ll.at(a)), ref->tOf(ll.at(b)), props};
             for (double x = 0.0;; x += 5.0) {
                 const double xc = std::min(x, plan.length());
                 const rail::AlignmentPoint p = plan.at(xc);
@@ -1538,6 +1758,15 @@ int main(int argc, char** argv) {
         // platforms: OSM outlines whose centre lies in this part, beside one of its tracks
         int platformCount = 0;
         std::vector<std::tuple<std::size_t, double, double>> platformsOn; // (written index, from, to)
+        struct PlatformOut {
+            std::size_t k;
+            double lo, hi;
+            int side;
+            std::string id;
+            bool screenDoors;
+            unsigned number = 0; // its number in the station (one face along one track), below
+        };
+        std::vector<PlatformOut> platformsOut; // (the scenery's objects)
         for (const auto& [id, way] : osm->ways) {
             const auto r = way.tags.find("railway"), pt = way.tags.find("public_transport");
             if (!((r != way.tags.end() && r->second == "platform") || (pt != way.tags.end() && pt->second == "platform"))) continue;
@@ -1553,12 +1782,16 @@ int main(int argc, char** argv) {
                 double dist = 1e18;
                 int side = 0;
             };
-            std::optional<Hit> best[2];
+            std::optional<Hit> best[2]; // by the side of the outline a track runs on (an island platform has one on each)
+            dvec2 centre(0.0), along = pts.size() > 2 ? pts[pts.size() / 2 - 1] - pts.front() : dvec2(1.0, 0.0);
+            for (const dvec2& p : pts) centre += p / double(pts.size());
+            if (glm::length(along) < 1e-6) along = dvec2(1.0, 0.0);
             for (std::size_t k = 0; k < written.size(); ++k) {
                 if (segs[written[k].seg].track == -1) continue; // (not on a crossover; a station loop may be a siding)
                 const Written& w = written[k];
                 double dmin = 1e18;
                 int side = 0;
+                dvec2 foot(0.0);
                 for (const dvec2& p : pts)
                     for (std::size_t i = 0; i + 1 < w.path.size(); ++i) {
                         const dvec2 d = w.path[i + 1] - w.path[i];
@@ -1567,10 +1800,11 @@ int main(int argc, char** argv) {
                         const double kk = glm::dot(p - w.path[i], d) / l2;
                         if (kk < 0.0 || kk > 1.0) continue;
                         const dvec2 f = w.path[i] + d * kk;
-                        if (const double dist = glm::length(p - f); dist < dmin) dmin = dist, side = d.x * (p.y - f.y) - d.y * (p.x - f.x) > 0.0 ? -1 : 1;
+                        if (const double dist = glm::length(p - f); dist < dmin) dmin = dist, foot = f, side = d.x * (p.y - f.y) - d.y * (p.x - f.x) > 0.0 ? -1 : 1;
                     }
                 if (dmin < 6.0) {
-                    auto& slot = best[side < 0 ? 0 : 1];
+                    const dvec2 off = foot - centre;
+                    auto& slot = best[along.x * off.y - along.y * off.x > 0.0 ? 0 : 1];
                     if (!slot || dmin < slot->dist) slot = Hit{k, dmin, side};
                 }
             }
@@ -1592,9 +1826,85 @@ int main(int argc, char** argv) {
                 platformsOn.emplace_back(hit->edge, std::max(0.0, lo), std::min(w.length, hi));
                 const int track = segs[w.seg].track;
                 const bool screenDoors = track >= 0 && trackScreenDoors[std::size_t(track)];
-                plats += std::format("{}\n    {{ \"id\": \"p{}\", \"edge\": \"{}\", \"from\": {}, \"to\": {}, \"side\": \"{}\"{} }}", plats.empty() ? "" : ",", ++platformCount, w.name,
-                                     num(std::max(0.0, lo), 2), num(std::min(w.length, hi), 2), hit->side < 0 ? "left" : "right", screenDoors ? ", \"screenDoors\": true" : "");
-                ++platformsWritten;
+                platformsOut.push_back({hit->edge, std::max(0.0, lo), std::min(w.length, hi), hit->side < 0 ? -1 : 1, std::format("p{}", platformCount + 1), screenDoors});
+                ++platformCount, ++platformsWritten;
+            }
+        }
+        // the platforms' numbers (platforms.json "number", what timetables stop at): one per face of
+        // a platform along one track (its pieces on the track's edges: the same edge, or ends within 1 m
+        // on the same side), counted from the left looking the up way (survey "up": the place
+        // it faces, else the way the route position grows)
+        if (!platformsOut.empty()) {
+            auto pointAt = [&](const Written& w, double x) -> std::pair<dvec2, dvec2> {
+                std::size_t i = 0;
+                while (i + 2 < w.at.size() && w.at[i + 1] < x) ++i;
+                const dvec2 d = w.path[i + 1] - w.path[i];
+                const double f = std::clamp((x - w.at[i]) / std::max(w.at[i + 1] - w.at[i], 1e-9), 0.0, 1.0);
+                return {w.path[i] + d * f, glm::length(d) > 1e-9 ? glm::normalize(d) : dvec2(0.0, 1.0)};
+            };
+            const std::size_t n = platformsOut.size();
+            std::vector<dvec2> mid(n), tan(n);
+            dvec2 centre(0.0);
+            for (std::size_t i = 0; i < n; ++i) {
+                std::tie(mid[i], tan[i]) = pointAt(written[platformsOut[i].k], 0.5 * (platformsOut[i].lo + platformsOut[i].hi));
+                centre += mid[i] / double(n);
+            }
+            dvec2 up;
+            if (const JSON& u = (*cfg)["up"]; u.size() == 2) up = local(dvec2(u[0].number(), u[1].number())) - centre;
+            else {
+                const rail::Geodetic a = frame.inverse(centre), b = frame.inverse(centre + tan[0] * 20.0);
+                up = ref->tOf({b.lat, b.lon}) >= ref->tOf({a.lat, a.lon}) ? tan[0] : -tan[0];
+            }
+            up = glm::length(up) > 1e-9 ? glm::normalize(up) : dvec2(0.0, 1.0);
+            const dvec2 left(-up.y, up.x);
+            std::vector<int> wl(n); // +1: the platform is on the left of its track, looking the up way
+            std::vector<std::size_t> root(n);
+            for (std::size_t i = 0; i < n; ++i) wl[i] = (glm::dot(tan[i], up) >= 0.0 ? -1 : 1) * platformsOut[i].side, root[i] = i;
+            auto find = [&](std::size_t i) { while (root[i] != i) i = root[i] = root[root[i]]; return i; };
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t j = 0; j < i; ++j) {
+                    if (wl[i] != wl[j]) continue;
+                    const PlatformOut &a = platformsOut[i], &b = platformsOut[j];
+                    bool joined = a.k == b.k;
+                    for (const double x : {a.lo, a.hi})
+                        for (const double y : {b.lo, b.hi}) joined = joined || glm::length(pointAt(written[a.k], x).first - pointAt(written[b.k], y).first) < 1.0;
+                    if (joined) root[find(i)] = find(j);
+                }
+            std::map<std::size_t, std::pair<double, int>> faces; // root → (sum of its lateral positions, count)
+            for (std::size_t i = 0; i < n; ++i) faces[find(i)].first += glm::dot(mid[i] - centre, left) + 0.5 * wl[i], ++faces[find(i)].second;
+            std::vector<std::pair<double, std::size_t>> order;
+            for (const auto& [r, f] : faces) order.emplace_back(-f.first / f.second, r);
+            std::ranges::sort(order);
+            std::map<std::size_t, unsigned> number;
+            for (std::size_t i = 0; i < order.size(); ++i) number[order[i].second] = unsigned(i + 1);
+            // metro platforms (screen doors) take a 10-car train (10 × 20 m and the 2 m stop margin, so
+            // 210 m): a face drawn short in OSM grows evenly both ways along its edge, shifted back
+            // where it meets the edge's end. A face drawn in pieces grows as one (its span); a face over several edges is left as drawn.
+            constexpr double kTenCars = 210.0;
+            std::map<std::size_t, std::set<std::size_t>> edgesOf; // a face's edges and its span on them
+            std::map<std::size_t, std::pair<double, double>> span;
+            for (std::size_t i = 0; i < n; ++i) {
+                edgesOf[find(i)].insert(platformsOut[i].k);
+                auto [it, fresh] = span.try_emplace(find(i), platformsOut[i].lo, platformsOut[i].hi);
+                if (!fresh) it->second = {std::min(it->second.first, platformsOut[i].lo), std::max(it->second.second, platformsOut[i].hi)};
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                PlatformOut& pf = platformsOut[i];
+                const auto [flo, fhi] = span[find(i)];
+                if (!pf.screenDoors || edgesOf[find(i)].size() != 1 || fhi - flo >= kTenCars) continue;
+                const double len = written[pf.k].length, want = std::min(kTenCars, len), grow = 0.5 * (want - (fhi - flo));
+                double lo = flo - grow, hi = fhi + grow;
+                if (lo < 0.0) hi -= lo, lo = 0.0;
+                if (hi > len) lo -= hi - len, hi = len;
+                pf.lo = std::max(0.0, lo), pf.hi = hi;
+                std::get<1>(platformsOn[i]) = pf.lo, std::get<2>(platformsOn[i]) = pf.hi; // (pushed together)
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                PlatformOut& pf = platformsOut[i];
+                pf.number = number[find(i)];
+                const Written& w = written[pf.k];
+                plats += std::format("{}\n    {{ \"id\": \"{}\", \"edge\": \"{}\", \"from\": {}, \"to\": {}, \"side\": \"{}\"{}, \"number\": {} }}", plats.empty() ? "" : ",", pf.id, w.name,
+                                     num(pf.lo, 2), num(pf.hi, 2), pf.side < 0 ? "left" : "right", pf.screenDoors ? ", \"screenDoors\": true" : "", pf.number);
             }
         }
         // the way trains run an edge: +1 along it only, -1 against it only, 0 both (by the track's
@@ -1609,9 +1919,19 @@ int main(int argc, char** argv) {
         };
         // a station: a facility with switches. Its own signals take over from the block signals.
         const bool station = !part.section && switches > 0;
-        // automatic block signals every 1.2 km on the running lines, for their direction
+        // automatic block signals every 1.2 km on the running lines, for their direction; not within
+        // 150 m of a switch (the junction signals below guard those). They end the routes of the
+        // junction signals of a section (`blockExits`)
+        struct BlockExit {
+            std::string id;
+            std::size_t k;
+            double off;
+            bool fwd;
+        };
+        std::vector<BlockExit> blockExits;
         int signalCount = 0;
-        for (const Written& w : written) {
+        for (std::size_t wk = 0; wk < written.size(); ++wk) {
+            const Written& w = written[wk];
             const Segment& s = segs[w.seg];
             if (s.track < 0 || station) continue;
             const std::string& tn = trackNames[std::size_t(s.track)];
@@ -1622,10 +1942,58 @@ int main(int argc, char** argv) {
                 const double frac = (ts - w.t0) / (w.t1 - w.t0);
                 const double off = std::clamp(frac * w.length, 0.0, w.length);
                 if (off < 5.0 || off > w.length - 5.0) continue;
+                const bool nearSwitch = (at[s.nodes.front()].size() >= 3 && off < 150.0) || (at[s.nodes.back()].size() >= 3 && w.length - off < 150.0);
+                if (nearSwitch) continue;
                 const bool forward = (w.t1 > w.t0) == up; // trains run along the edge
                 sigs += std::format("{}\n    {{ \"id\": \"s{}\", \"edge\": \"{}\", \"offset\": {}, \"facing\": \"{}\", \"kind\": \"block\", \"aspects\": 5 }}", sigs.empty() ? "" : ",",
                                     ++signalCount, w.name, num(off, 2), forward ? "forward" : "backward");
+                blockExits.push_back({std::format("s{}", signalCount), wk, off, forward});
                 ++signalsWritten;
+            }
+        }
+        // the tightest circle through points ~30 m apart on an edge's plane line between two distances
+        auto minRadius = [&](const Written& w, double from, double to) { // the tightest circle through points ~30 m apart on [from, to]
+            double best = 1e9;
+            std::vector<dvec2> pts;
+            double lastAt = -1e9;
+            for (std::size_t i = 0; i < w.path.size(); ++i)
+                if (w.at[i] >= from && w.at[i] <= to && w.at[i] - lastAt >= 30.0) pts.push_back(w.path[i]), lastAt = w.at[i];
+            for (std::size_t i = 0; i + 2 < pts.size(); ++i) {
+                const dvec2 a = pts[i], b = pts[i + 1], c = pts[i + 2];
+                const double area2 = std::abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
+                if (area2 < 1e-9) continue;
+                best = std::min(best, glm::length(b - a) * glm::length(c - b) * glm::length(c - a) / (2.0 * area2));
+            }
+            return best;
+        };
+        // 원방신호기: where a section's running line leaves it by a port (towards a station, with its
+        // 장내신호기), 800 m before the port (the distance is an assumption, not verified: the
+        // braking distance ahead of the home signal). Shows the main signal ahead (WorldSignals).
+        if (part.section) {
+            constexpr double kDistantAhead = 800.0;
+            int distantCount = 0;
+            for (std::size_t wk = 0; wk < written.size(); ++wk) {
+                const Written& w = written[wk];
+                const Segment& sgm = segs[w.seg];
+                if (sgm.track < 0) continue;
+                const int r = runs(w);
+                for (const bool fwd : {true, false}) {
+                    if (r != 0 && (r > 0) != fwd) continue;
+                    if (!portName.contains(fwd ? sgm.nodes.back() : sgm.nodes.front())) continue;
+                    const double d = std::min(kDistantAhead, w.length - 5.0);
+                    if (d < 300.0) continue; // (too short an approach for it)
+                    sigs += std::format("{}\n    {{ \"id\": \"d{}\", \"edge\": \"{}\", \"offset\": {}, \"facing\": \"{}\", \"kind\": \"distant\", \"aspects\": 3 }}", sigs.empty() ? "" : ",",
+                                        ++distantCount, w.name, num(fwd ? w.length - d : d, 2), fwd ? "forward" : "backward");
+                    ++signalsWritten;
+                    // 중계신호기: where the line bends tighter than R 800 m in the 300 m before the port
+                    // (the home signal beyond is not seen far): 250 m before the port, the distance an assumption
+                    const double bendFrom = fwd ? w.length - 300.0 : 0.0, bendTo = fwd ? w.length : 300.0;
+                    if (w.length >= 400.0 && minRadius(w, std::max(0.0, bendFrom), std::min(w.length, bendTo)) < 800.0) {
+                        sigs += std::format("{}\n    {{ \"id\": \"r{}\", \"edge\": \"{}\", \"offset\": {}, \"facing\": \"{}\", \"kind\": \"repeating\", \"aspects\": 3 }}", sigs.empty() ? "" : ",",
+                                            distantCount, w.name, num(fwd ? w.length - 250.0 : 250.0, 2), fwd ? "forward" : "backward");
+                        ++signalsWritten;
+                    }
+                }
             }
         }
         // ---- station signalling (철도신호 규정: 장내·출발·입환신호기) and its interlocking routes
@@ -1635,9 +2003,48 @@ int main(int argc, char** argv) {
         //  * 입환 (shunt): on a siding, 25 m before an end at a switch, facing it.
         //  * Routes: from each, along the track (every way the switches can lie) to the next signal
         //    facing the same way, the station's edge (a port) or a buffer stop; 2.5 km at most.
+        // a part's track numbers (a station's: attributes "track", what timetables name a way through it by):
+        // one per surveyed track through it (a yard track: one per piece), counted from the left
+        // looking the up way, as the platforms (survey "up", else the way the route position grows)
+        std::map<std::size_t, unsigned> trackNumber; // written index → its number
+        { // (a section's too: the route indicators name the track a route leads to; only a station's go into attributes.json)
+            std::map<long long, std::vector<std::size_t>> byTrack;
+            for (std::size_t k = 0; k < written.size(); ++k)
+                if (const int tr = segs[written[k].seg].track; tr != -1) byTrack[tr >= 0 ? tr : -2 - (long long)written[k].seg].push_back(k);
+            auto midOf = [&](const Written& w) { return w.path[w.path.size() / 2]; };
+            dvec2 centre(0.0);
+            for (const Written& w : written) centre += midOf(w) / double(written.size());
+            dvec2 up(0.0, 1.0);
+            if (const JSON& u = (*cfg)["up"]; u.size() == 2) up = local(dvec2(u[0].number(), u[1].number())) - centre;
+            else if (!written.empty() && written[0].path.size() > 1) {
+                const dvec2 d = written[0].path.back() - written[0].path.front();
+                up = written[0].t1 >= written[0].t0 ? d : -d;
+            }
+            up = glm::length(up) > 1e-9 ? glm::normalize(up) : dvec2(0.0, 1.0);
+            const dvec2 left(-up.y, up.x);
+            std::vector<std::pair<double, long long>> order;
+            for (const auto& [key, ks] : byTrack) {
+                double lat = 0.0;
+                for (const std::size_t k : ks) lat += glm::dot(midOf(written[k]) - centre, left) / double(ks.size());
+                order.emplace_back(-lat, key);
+            }
+            std::ranges::sort(order);
+            for (std::size_t i = 0; i < order.size(); ++i)
+                for (const std::size_t k : byTrack[order[i].second]) trackNumber[k] = unsigned(i + 1);
+        }
         std::string routesText;
         int routeCount = 0, stationSignals = 0;
-        if (station) {
+        // the scenery's signal furniture: 선번호표지 under starting signals, and per entry signal
+        // the route indicator's text for each of its routes in order ("" none: the main line)
+        struct SignalOut {
+            std::size_t k;
+            double off;
+            bool fwd;
+            std::string id, track;
+            std::vector<std::string> labels;
+        };
+        std::vector<SignalOut> signalsOut;
+        if (switches > 0) { // a station or a section with switches: signals and interlocking routes
             struct Sig {
                 std::string id;
                 std::size_t k;
@@ -1645,6 +2052,7 @@ int main(int argc, char** argv) {
                 bool fwd;
                 const char* kind;
                 std::string track; // 선번호 (starting signals)
+                bool automatic = false; // an automatic block signal (written above): a route's end, never its start
             };
             std::vector<Sig> list;
             // 선번호: the platform tracks' numbers, OSM railway:track_ref where the way has one,
@@ -1675,12 +2083,23 @@ int main(int argc, char** argv) {
             auto near = [&](std::size_t k, double off, bool fwd) {
                 return std::ranges::any_of(list, [&](const Sig& g) { return g.k == k && g.fwd == fwd && std::abs(g.off - off) < 30.0; });
             };
+            // the id's prefix by kind (home1, start2, junc3, prot4, call5, pass6, rep7, shunt8)
+            auto idPrefix = [](std::string_view kind) -> const char* {
+                if (kind == "home") return "home";
+                if (kind == "starting") return "start";
+                if (kind == "block") return "junc";
+                if (kind == "protecting") return "prot";
+                if (kind == "calling_on") return "call";
+                if (kind == "passing") return "pass";
+                if (kind == "repeating") return "rep";
+                return "shunt";
+            };
             auto add = [&](std::size_t k, double off, bool fwd, const char* kind, std::string track = {}) {
                 off = std::clamp(off, 3.0, written[k].length - 3.0);
                 if (written[k].length < 8.0 || near(k, off, fwd)) return;
-                list.push_back({std::format("{}{}", kind[0] == 'h' ? "home" : kind[0] == 's' && kind[1] == 't' ? "start" : "shunt", list.size() + 1), k, off, fwd, kind, std::move(track)});
+                list.push_back({std::format("{}{}", idPrefix(kind), list.size() + 1), k, off, fwd, kind, std::move(track)});
             };
-            for (std::size_t k = 0; k < written.size(); ++k) { // 장내
+            for (std::size_t k = 0; k < written.size() && station; ++k) { // 장내
                 const Written& w = written[k];
                 if (segs[w.seg].track < 0) continue;
                 const Segment& s = segs[w.seg];
@@ -1705,10 +2124,76 @@ int main(int argc, char** argv) {
                 if (at[s.nodes.back()].size() >= 3) add(k, w.length - 25.0, true, "shunt");
                 if (at[s.nodes.front()].size() >= 3) add(k, 25.0, false, "shunt");
             }
+            // 분기 신호기: before every switch, on each edge a train arrives by, so it stands clear
+            // of the other tracks and the interlocking's routes (which set and lock the switches)
+            // guard the switch, not the driver. The signal stands 50 m before the toe of a switch
+            // (the facing points); on a leg it stands where the leg is a car's width clear of the
+            // other legs at that switch (the fouling point, 차량접촉한계) and 15 m further back.
+            constexpr double kClear = 3.5, kReach = 150.0, kMargin = 15.0, kToe = 50.0;
+            auto fromNode = [&](const Written& w, bool atStart, std::size_t i) { return atStart ? w.at[i] : w.length - w.at[i]; };
+            auto clearFrom = [&](std::size_t k, bool atStart, long long n) {
+                const Written& w = written[k];
+                const dvec2 mine = awayDir(w.seg, atStart);
+                std::vector<std::pair<dvec2, dvec2>> lines; // the other legs on its side of the node, within reach
+                for (const auto& [j, js] : at[n]) {
+                    if (j == k || glm::dot(awayDir(written[j].seg, js), mine) <= 0.0) continue;
+                    const Written& o = written[j];
+                    for (std::size_t i = 0; i + 1 < o.path.size(); ++i)
+                        if (std::min(fromNode(o, js, i), fromNode(o, js, i + 1)) <= kReach) lines.emplace_back(o.path[i], o.path[i + 1]);
+                }
+                if (lines.empty()) return 0.0;
+                auto dist = [](dvec2 p, dvec2 a, dvec2 b) {
+                    const dvec2 ab = b - a;
+                    const double t = std::clamp(glm::dot(p - a, ab) / std::max(1e-9, glm::dot(ab, ab)), 0.0, 1.0);
+                    return glm::length(p - (a + ab * t));
+                };
+                for (std::size_t m = 0; m < w.path.size(); ++m) {
+                    const std::size_t i = atStart ? m : w.path.size() - 1 - m;
+                    double nearest = 1e30;
+                    for (const auto& [a, b] : lines) nearest = std::min(nearest, dist(w.path[i], a, b));
+                    if (nearest >= kClear) return fromNode(w, atStart, i);
+                }
+                return w.length;
+            };
+            for (const auto& [n, es] : at) {
+                if (es.size() < 3 || station) continue; // (a station's own routes, from its home to its starting signals, set whole ways at once)
+                for (const auto& [k, atStart] : es) {
+                    const Written& w = written[k];
+                    const bool fwd = !atStart; // the way a train arrives by
+                    if (const int r = runs(w); r != 0 && (r > 0) != fwd) continue;
+                    const double c = clearFrom(k, atStart, n);
+                    const double d = c > 0.0 ? std::max(25.0, c + kMargin) : kToe;
+                    add(k, atStart ? d : w.length - d, fwd, "protecting"); // (엄호신호기: protects the switch)
+                }
+            }
+            // The signals beside a 장내신호기 (assumptions, not regulation: the distances are not verified):
+            //  유도 (calling-on): 1.5 m on, the home signal's routes again (cleared when the home signal fails);
+            //  통과 (passing): 6 m before it, repeats the starting signal ahead for a train that passes;
+            //  (중계 (repeating) stands in the section before it: below.)
+            if (station) {
+                const std::vector<Sig> homes = [&] {
+                    std::vector<Sig> v;
+                    for (const Sig& g : list)
+                        if (std::string_view(g.kind) == "home") v.push_back(g);
+                    return v;
+                }();
+                for (const Sig& h : homes) {
+                    const double len = written[h.k].length, step = h.fwd ? 1.0 : -1.0;
+                    auto place = [&](double off, const char* kind) {
+                        if (off < 3.0 || off > len - 3.0) return;
+                        list.push_back({std::format("{}{}", idPrefix(kind), list.size() + 1), h.k, off, h.fwd, kind, {}});
+                    };
+                    place(h.off + 1.5 * step, "calling_on");
+                    place(h.off - 6.0 * step, "passing");
+                }
+            }
+            for (const BlockExit& b : blockExits) list.push_back({b.id, b.k, b.off, b.fwd, "block", {}, true});
             for (const Sig& g : list) {
-                const bool shunt = g.kind[1] == 'h' && g.kind[0] == 's';
+                if (g.automatic) continue;
+                const std::string_view kindName = g.kind;
+                const int aspectCount = kindName == "shunt" || kindName == "calling_on" ? 2 : kindName == "passing" || kindName == "repeating" ? 3 : 5;
                 sigs += std::format("{}\n    {{ \"id\": \"{}\", \"edge\": \"{}\", \"offset\": {}, \"facing\": \"{}\", \"kind\": \"{}\", \"aspects\": {}{} }}", sigs.empty() ? "" : ",",
-                                    g.id, written[g.k].name, num(g.off, 2), g.fwd ? "forward" : "backward", g.kind, shunt ? 2 : 5,
+                                    g.id, written[g.k].name, num(g.off, 2), g.fwd ? "forward" : "backward", g.kind, aspectCount,
                                     g.track.empty() ? std::string() : std::format(", \"track\": \"{}\"", g.track));
                 ++signalsWritten, ++stationSignals;
             }
@@ -1717,12 +2202,56 @@ int main(int argc, char** argv) {
                 const Sig* best = nullptr;
                 for (const Sig& g : list) {
                     if (g.k != k || g.fwd != fwd) continue;
+                    if (std::string_view kd = g.kind; kd == "calling_on" || kd == "passing" || kd == "repeating") continue; // (no end of a route)
                     if (after && (fwd ? g.off <= *after + 1e-6 : g.off >= *after - 1e-6)) continue;
                     if (!best || (fwd ? g.off < best->off : g.off > best->off)) best = &g;
                 }
                 return best;
             };
+            for (const Sig& g : list)
+                if (!g.automatic) signalsOut.push_back({g.k, g.off, g.fwd, g.id, g.track, {}});
+            // 진로표시기: the track a route leads to, "상2" (up, track 2): the running track it ends on
+            // (one that ends on a crossover or siding leads on to the one track it joins, none
+            // where that splits again), by the starting signal's 선번호 plate where the route ends
+            // at one, else the part's track number
+            // the number counts the tracks of one way only (상1, 상2, 하1, 하2: a double-double line has
+            // two each), from the left looking the up way — not across every track of the part
+            std::map<int, unsigned> rankInWay; // surveyed track → its number among those running its way
+            {
+                std::map<int, unsigned> across; // surveyed track → its number across the part
+                for (std::size_t k = 0; k < written.size(); ++k)
+                    if (const int tr = segs[written[k].seg].track; tr >= 0)
+                        if (const auto it = trackNumber.find(k); it != trackNumber.end()) across[tr] = it->second;
+                for (const char* way : {"상행", "하행"}) {
+                    std::vector<std::pair<unsigned, int>> mine;
+                    for (const auto& [tr, n] : across)
+                        if (trackNames[std::size_t(tr)].find(way) != std::string::npos) mine.emplace_back(n, tr);
+                    std::ranges::sort(mine);
+                    for (std::size_t i = 0; i < mine.size(); ++i) rankInWay[mine[i].second] = unsigned(i + 1);
+                }
+            }
+            auto leadsTo = [&](std::size_t k, bool fwd, const Sig* exit) -> std::pair<int, std::string> {
+                for (int hop = 0; hop < 6; ++hop) {
+                    const int tr = segs[written[k].seg].track;
+                    if (tr >= 0) {
+                        const std::string& tn = trackNames[std::size_t(tr)];
+                        const std::string way = tn.find("상행") != std::string::npos ? "상" : tn.find("하행") != std::string::npos ? "하" : "";
+                        std::string number;
+                        if (exit && exit->k == k && !exit->track.empty()) number = exit->track;
+                        else if (const auto it = rankInWay.find(tr); it != rankInWay.end()) number = std::to_string(it->second);
+                        else if (const auto it2 = trackNumber.find(k); it2 != trackNumber.end()) number = std::to_string(it2->second);
+                        return {tr, number.empty() ? std::string() : way + number};
+                    }
+                    const auto nx = link.find(End{k, !fwd});
+                    if (nx == link.end() || nx->second.size() != 1) return {-1, {}};
+                    k = nx->second[0].first, fwd = nx->second[0].second;
+                }
+                return {-1, {}};
+            };
             for (const Sig& entry : list) {
+                if (entry.automatic || std::string_view(entry.kind) == "passing" || std::string_view(entry.kind) == "repeating") continue; // (no routes of their own)
+                std::vector<std::string>& labels = std::ranges::find(signalsOut, entry.id, &SignalOut::id)->labels;
+                const int et = segs[written[entry.k].seg].track;
                 int made = 0;
                 struct Walk {
                     std::size_t k;
@@ -1742,12 +2271,16 @@ int main(int argc, char** argv) {
                     if (exit || leaves || buffer) {
                         std::string path;
                         for (const std::size_t e : wk.path) path += (path.empty() ? "" : ", ") + q(written[e].name);
+                        // the indicator shows the track the route leads to; nothing for the track the
+                        // signal stands on (straight on)
+                        const auto [destTrack, label] = leadsTo(wk.k, wk.fwd, exit);
+                        labels.push_back(destTrack >= 0 && destTrack == et ? std::string() : label);
                         routesText += std::format("{}\n    {{ \"id\": \"r{}\", \"entry\": \"{}\"{}, \"path\": [{}] }}", routesText.empty() ? "" : ",", ++routeCount, entry.id,
                                                   exit ? std::format(", \"exit\": \"{}\"", exit->id) : std::string(), path);
                         ++made;
                         continue;
                     }
-                    if (wk.run > 2500.0 || wk.path.size() > 40) continue;
+                    if (wk.run > 6000.0 || wk.path.size() > 160) continue;
                     for (const End& to : nexts->second) {
                         if (std::ranges::find(wk.path, to.first) != wk.path.end()) continue;
                         Walk nw{to.first, to.second, wk.path, wk.run + written[to.first].length};
@@ -1755,18 +2288,30 @@ int main(int argc, char** argv) {
                         todo.push_back(std::move(nw));
                     }
                 }
+                // an indicator only where the signal's routes lead to different tracks (a starting
+                // signal, or one on a line, with a branch to another track)
+                if (std::set<std::string>(labels.begin(), labels.end()).size() < 2 || std::string_view(entry.kind) == "calling_on") labels.clear();
             }
         }
         stationSignalsWritten += std::size_t(stationSignals), routesWritten += std::size_t(routeCount);
 
         // the drive: from the first facility's reference track to the last one's platform
-        if (pi == 0 || pi + 1 == parts.size())
+        // (the reference edge nearest the line's start, and the one nearest its end: the terminal's platform)
+        if (pi == 0 || pi + 1 == parts.size()) {
+            const Written* first = nullptr;
+            const Written* last = nullptr;
+            double tFirst = 1e18, tLast = -1e18;
             for (const Written& w : written)
                 if (segs[w.seg].track == 0) {
-                    const std::string addr = std::format("{}:edge.{}@{}", part.id, w.name, num(std::min(w.length * 0.5, 100.0), 0));
-                    if (pi == 0 && driveFrom.empty()) driveFrom = addr;
-                    if (pi + 1 == parts.size()) driveTo = addr;
+                    const auto& nodes = segs[w.seg].nodes;
+                    const double ta = ref->tOf(ll.at(nodes.front())), tb = ref->tOf(ll.at(nodes.back()));
+                    if (std::min(ta, tb) < tFirst) tFirst = std::min(ta, tb), first = &w;
+                    if (std::max(ta, tb) > tLast) tLast = std::max(ta, tb), last = &w;
                 }
+            auto addr = [&](const Written& w) { return std::format("{}:edge.{}@{}", part.id, w.name, num(std::min(w.length * 0.5, 100.0), 0)); };
+            if (pi == 0 && first && driveFrom.empty()) driveFrom = addr(*first);
+            if (pi + 1 == parts.size() && last) driveTo = addr(*last);
+        }
 
         // the part's files
         const std::string leaf = part.id.substr(part.id.rfind('.') + 1);
@@ -1780,6 +2325,11 @@ int main(int argc, char** argv) {
                                        plats.empty() ? "" : ", \"platforms\": \"approximate\""));
         writeFile(pdir / "topology.json", notice + topo);
         writeFile(pdir / "geometry.json", notice + geo);
+        for (std::size_t k = 0; k < written.size(); ++k) {
+            std::string props = written[k].props;
+            if (const auto it = trackNumber.find(k); it != trackNumber.end() && !part.section) props += std::format("{}\"track\": {}", props.empty() ? "" : ", ", it->second);
+            if (!props.empty()) attr += std::format("{}\n    \"{}\": {{ {} }}", attr.empty() ? "" : ",", written[k].name, props);
+        }
         writeFile(pdir / "attributes.json", notice + std::format("{{\n  \"default\": {{ \"gauge\": 1435, \"electrification\": \"ac25k\", \"signalling\": \"ats\", "
                                                                  "\"maxSpeedKmh\": 150, \"axleLoadT\": 22 }}{}\n}}\n",
                                                                  attr.empty() ? "" : ",\n  \"edges\": {" + attr + "\n  }"));
@@ -1838,11 +2388,16 @@ int main(int argc, char** argv) {
                     sign(k, atStart ? 2.0 : w.length - 2.0, !atStart, "buffer");
                 }
         }
-        // 정지위치: 10 m before a platform's end, for each way the track is run
+        // 정지위치: 10 m before a platform's end, for each way the track is run; 2 m at screen doors
+        // (where the trains stop with their doors at the doorways: world/WorldDriver::stopShort)
         for (const auto& [k, lo, hi] : platformsOn) {
             const int r = runs(written[k]);
-            if (r >= 0) sign(k, hi - 10.0, true, "stop");
-            if (r <= 0) sign(k, lo + 10.0, false, "stop");
+            const bool psd = std::ranges::any_of(platformsOut, [&](const PlatformOut& p) { return p.k == k && p.screenDoors && std::abs(p.lo - lo) < 1e-6; });
+            const double back = psd ? 2.0 : 10.0;
+            // the number of cars it stops on its plate (20 m cars, 4 to 16)
+            const std::string cars = std::to_string(std::clamp(int(std::floor((hi - lo) / 20.0)), 4, 16));
+            if (r >= 0) sign(k, hi - back, true, "stop", cars);
+            if (r <= 0) sign(k, lo + back, false, "stop", cars);
         }
         signsWritten += std::size_t(signCount);
         if (!signsText.empty() || !neutralText.empty()) {
@@ -1851,6 +2406,87 @@ int main(int argc, char** argv) {
             writeFile(pdir / "signs.json", body + "\n}\n"), comps.push_back("signs");
         }
         if (!plats.empty()) writeFile(pdir / "platforms.json", notice + "{\n  \"platforms\": [" + plats + "\n  ]\n}\n"), comps.push_back("platforms");
+        // the scenery (--scenery): the models of examples/scenery/<set> placed beside the track
+        if (!scenery.empty()) {
+            const std::string set = "assets/" + scenery.filename().string() + "/";
+            std::string objs;
+            int objectCount = 0;
+            auto obj = [&](const std::string& file, std::size_t k, double off, bool fwd, double x, double y, std::string extra = {}) {
+                objs += std::format("{}\n    {{ \"id\": \"o{}\", \"file\": \"{}{}\", \"edge\": \"{}\", \"offset\": {}, \"facing\": \"{}\", \"x\": {}, \"y\": {}{} }}",
+                                    objs.empty() ? "" : ",", ++objectCount, set, file, written[k].name, num(std::clamp(off, 0.0, written[k].length), 2), fwd ? "forward" : "backward",
+                                    num(x, 3), num(y, 3), extra);
+            };
+            constexpr double edgeX = 1.7, deck = 1.15, width = 4.0; // as world/WorldScene draws the platforms
+            // the set's stations (stations.json): their screen door headers (LED pages, station sign)
+            // by the way the trains run (up: towards the up neighbour, its latitude / longitude) and the
+            // side they go as seen from the platform, and the pillar sign
+            static const auto stationSet = JSON::parseFile(scenery / "stations.json");
+            const JSON* station = stationSet && (*stationSet).has(leaf) ? &(*stationSet)[leaf] : nullptr;
+            for (const PlatformOut& pf : platformsOut) {
+                const bool right = pf.side > 0; // the platform's models face it with +x towards the platform
+                const std::string bind = std::format(", \"platform\": \"{}\"", pf.id);
+                const int r = runs(written[pf.k]);
+                // the doors stop 2 m short of a departure end: the status panel stands there,
+                // past them, where the driver sees it
+                const double doorsFrom = pf.lo + (r <= 0 ? 2.0 : 0.0), doorsTo = pf.hi - (r >= 0 ? 2.0 : 0.0);
+                if (pf.screenDoors && doorsTo - doorsFrom >= 10.0) {
+                    // 10 m pieces flush with the departure end (where the train's doors line up)
+                    const double n = std::floor((doorsTo - doorsFrom) / 10.0), from = r >= 0 ? doorsTo - 10.0 * n : doorsFrom, to = from + 10.0 * n;
+                    const double first = right ? from : from + 10.0, last = right ? to - 10.0 : to;
+                    const std::string run = std::format(", \"to\": {}, \"every\": 10", num(last, 2));
+                    obj("psd_frame.csv", pf.k, first, right, edgeX, deck, run);
+                    obj("psd_leaves.animated", pf.k, first, right, edgeX, deck, run + bind);
+                    if (station) {
+                        // which way the trains go here (the edge's way where the doors are, against it
+                        // when run backward), towards the up neighbour or not; and to the platform
+                        // viewer's left or right (the pieces' +z: the edge forward when `right`)
+                        const Written& w = written[pf.k];
+                        const double at = 0.5 * (doorsFrom + doorsTo);
+                        std::size_t i = 0;
+                        while (i + 2 < w.at.size() && w.at[i + 1] < at) ++i;
+                        const dvec2 along = (w.path[i + 1] - w.path[i]) * (r >= 0 ? 1.0 : -1.0);
+                        std::string way = "down";
+                        if (const JSON& up = (*station)["up"]; up.size() == 2 && glm::dot(along, local(dvec2(up[0].number(), up[1].number())) - w.path[i]) > 0.0) way = "up";
+                        const bool toRight = right == (r >= 0);
+                        std::string variant = way + (toRight ? "_r" : "_l");
+                        bool have = false, any = false;
+                        for (const JSON& v : (*station)["headers"].items()) have |= v.string() == variant, any = true;
+                        if (!have && any) variant = (*station)["headers"][0].string().substr(0, (*station)["headers"][0].string().find('_')) + (toRight ? "_r" : "_l");
+                        if (any) obj(std::format("stations/{}/header_{}.animated", leaf, variant), pf.k, first, right, edgeX, deck, run);
+                    }
+                    // the status panel past the doors' end, facing the arriving train; the control box
+                    if (r >= 0) obj("psd_status.animated", pf.k, pf.hi - 1.0, true, pf.side * (edgeX + 0.45), deck, bind);
+                    if (r <= 0) obj("psd_status.animated", pf.k, pf.lo + 1.0, false, -pf.side * (edgeX + 0.45), deck, bind);
+                    obj("control_box.csv", pf.k, r >= 0 ? pf.hi - 9.0 : pf.lo + 9.0, right, edgeX + 1.2, deck);
+                }
+                if (pf.hi - pf.lo >= 60.0) { // a clock in the middle, train information boards either side
+                    const double mid = 0.5 * (pf.lo + pf.hi), x = pf.side * (edgeX + 0.5 * width);
+                    obj("clock.animated", pf.k, mid, true, x, deck);
+                    for (const double d : {-25.0, 25.0}) obj("train_info.animated", pf.k, mid + d, true, x, deck, bind); // (the AI trains stopping here: WorldSession::board)
+                    if (station && pf.hi - pf.lo >= 100.0)
+                        for (const double d : {-45.0, 45.0}) obj(std::format("stations/{}/pillar.csv", leaf), pf.k, mid + d, true, x, deck);
+                }
+            }
+            constexpr double signalX = -2.8; // world/WorldScene: the masts on the left of the way they face
+            for (const SignalOut& g : signalsOut) {
+                if (!g.track.empty()) {
+                    const std::string f = std::format("plates/track_{}.csv", g.track);
+                    writeSceneryPlate(outDir / set / f, g.track);
+                    obj(f, g.k, g.off, g.fwd, signalX, 0.0);
+                }
+                if (g.id.starts_with("shunt") || std::ranges::all_of(g.labels, &std::string::empty)) continue; // (dwarfs: none)
+                writeSceneryIndicator(outDir / set / "indicators/off.csv", "");
+                std::string states = "off.csv"; // state 0: no route set
+                for (const std::string& t : g.labels) {
+                    if (!t.empty()) writeSceneryIndicator(outDir / set / std::format("indicators/{}.csv", t), t);
+                    states += std::format(", {}.csv", t.empty() ? "off" : t);
+                }
+                const std::string f = std::format("indicators/{}_{}.animated", leaf, g.id);
+                writeFile(outDir / set / f, std::format("; 진로표시기: 설정된 진로(signalroute)의 글자\n[Object]\nStates = {}\nStateFunction = signalroute\n", states));
+                obj(f, g.k, g.off, g.fwd, signalX, 0.0, std::format(", \"signal\": \"{}\"", g.id));
+            }
+            if (!objs.empty()) writeFile(pdir / "objects.json", notice + "{\n  \"objects\": [" + objs + "\n  ]\n}\n"), comps.push_back("objects");
+        }
         if (!sigs.empty()) writeFile(pdir / "signals.json", notice + "{\n  \"signals\": [" + sigs + "\n  ]\n}\n"), comps.push_back("signals");
         if (!routesText.empty()) writeFile(pdir / "interlocking.json", notice + "{\n  \"routes\": [" + routesText + "\n  ]\n}\n"), comps.push_back("interlocking");
         if (!refs.empty())
@@ -1862,6 +2498,13 @@ int main(int argc, char** argv) {
     for (const auto& [n, ps] : portParts)
         if (ps.size() == 2) connections.emplace_back(ps[0] + ":port." + portName.at(n), ps[1] + ":port." + portName.at(n));
 
+    // ---- the scenery's models and textures (--scenery): copied into assets/<set>/
+    if (!scenery.empty()) {
+        std::error_code ec;
+        fs::create_directories(outDir / "assets" / scenery.filename(), ec);
+        fs::copy(scenery, outDir / "assets" / scenery.filename(), fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+        if (ec) return phx::log::error("--scenery {}: {}", scenery.string(), ec.message()), 1;
+    }
     // ---- the package
     std::string impl;
     for (const Part& p : parts) {

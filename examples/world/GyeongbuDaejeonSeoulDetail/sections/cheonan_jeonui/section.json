@@ -1,9 +1,0 @@
-// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
-{
-  "id": "kr.national.section.cheonan_jeonui",
-  "uuid": "d2a73b0d-050b-4093-830f-3ecb59c51c40",
-  "frame": { "origin": [36.73154513, 127.15094503, 63.352] },
-  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic" },
-  "verification": "unverified",
-  "existence": "existing"
-}

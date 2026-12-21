@@ -2,6 +2,7 @@
 
 #include "audio/SoundManager.hpp"
 #include "route/ExternalAssets.hpp"
+#include "util/Paths.hpp"
 #include "sim/World.hpp"
 #include "world/WorldFollower.hpp"
 #include "world/WorldRun.hpp"
@@ -39,8 +40,21 @@ std::array<bool, 2> besideWorld(const TrainSim& t, const world::WorldFollower& f
 }
 } // namespace
 
-void PlatformDoors::update(const Simulation& sim, const world::WorldRun* world, SoundManager& sound) {
+void PlatformDoors::update(const Simulation& sim, const world::WorldRun* world, SoundManager& sound, bool playerCommuter) {
     const TrainSim& t = *sim.train;
+    // the doors' sounds: the world's operator's recordings (world.json "operator.screenDoors"),
+    // else the game's own (a door motor, a two-tone chime)
+    auto pick = [](const std::filesystem::path& given, std::string_view fallback) {
+        return !given.empty() && fileExists(given) ? given : assets::sound(fallback);
+    };
+    const content::OperatorRules none;
+    const content::OperatorRules& r = world ? world->config.rules : none;
+    const std::filesystem::path openFile = pick(r.screenDoorOpen, "psd-open"), closeFile = pick(r.screenDoorClose, "psd-close"),
+                                chimeFile = pick(r.screenDoorChime, "psd-chime");
+    // 전철 출입문 닫힘 안내 (the operator's recording only; none: no announcement)
+    const std::filesystem::path doorChime = !r.doorChime.empty() && fileExists(r.doorChime) ? r.doorChime : std::filesystem::path();
+    // a train told to close a side's doors (left or right was open, now is not)
+    auto closing = [](const std::array<bool, 2>& now, const std::array<bool, 2>& last) { return (last[0] && !now[0]) || (last[1] && !now[1]); };
     std::array<bool, 2> psd{}; // screen doors beside the player's train: left, right
     if (world) {
         const rail::RailSnapshot& s = *world->snapshot;
@@ -58,6 +72,9 @@ void PlatformDoors::update(const Simulation& sim, const world::WorldRun* world, 
             const TrainSim& at = tt.train();
             const std::array<bool, 2> side = besideWorld(at, *f, s, opening_);
             const std::array<bool, 2> target{at.leftDoorsTarget, at.rightDoorsTarget};
+            const bool announce = tt.options().commuter && !doorChime.empty() && !at.cars.empty() && closing(target, aiDoors_[k]);
+            if (announce) // inside its cars, heard on the platform through the open doors
+                for (const CarPose& car : at.cars) sound.playAt(doorChime, car.position + car.Y * 2.0, 1.0, 25.0);
             for (int j = 0; j < 2; ++j) {
                 if (target[std::size_t(j)] == aiDoors_[k][std::size_t(j)] || !side[std::size_t(j)] || at.cars.empty()) continue;
                 const std::size_t n = at.cars.size();
@@ -65,10 +82,10 @@ void PlatformDoors::update(const Simulation& sim, const world::WorldRun* world, 
                     const CarPose& car = at.cars[c];
                     const glm::dvec3 p = car.position + car.X * (j == 0 ? -2.2 : 2.2);
                     if (target[std::size_t(j)]) {
-                        sound.playAt(assets::sound("psd-open"), p + car.Y * 1.3, 0.8, 6.0);
+                        sound.playAt(openFile, p + car.Y * 1.3, 0.8, 6.0);
                     } else {
-                        sound.playAt(assets::sound("psd-chime"), p + car.Y * 2.3, 0.5, 8.0);
-                        sound.playAt(assets::sound("psd-close"), p + car.Y * 1.3, 0.8, 6.0);
+                        if (!announce) sound.playAt(chimeFile, p + car.Y * 2.3, 0.5, 8.0);
+                        sound.playAt(closeFile, p + car.Y * 1.3, 0.8, 6.0);
                     }
                 }
             }
@@ -85,6 +102,9 @@ void PlatformDoors::update(const Simulation& sim, const world::WorldRun* world, 
     // the sounds: when the train's doors on a side with screen doors are told to open or close,
     // at a few cars along the train (its ends and middle), on the platform side
     const std::array<bool, 2> target{t.leftDoorsTarget, t.rightDoorsTarget};
+    const bool announce = world && playerCommuter && !doorChime.empty() && closing(target, target_);
+    if (announce) // the train's own announcement, in every car
+        for (int c = 0; c < int(t.cars.size()); ++c) sound.playOnCar(doorChime, c, {0.0, 2.0, 0.0}, 1.0, 0.8, 10.0);
     for (int k = 0; k < 2; ++k) {
         if (target[std::size_t(k)] == target_[std::size_t(k)] || !psd[std::size_t(k)]) continue;
         const bool opening = target[std::size_t(k)];
@@ -95,10 +115,10 @@ void PlatformDoors::update(const Simulation& sim, const world::WorldRun* world, 
         if (cars > 1) at.push_back(cars - 1);
         for (const int car : at) {
             if (opening) {
-                sound.playOnCar(assets::sound("psd-open"), car, {x, 1.3, 0.0}, 1.0, 0.8, 6.0);
+                sound.playOnCar(openFile, car, {x, 1.3, 0.0}, 1.0, 0.8, 6.0);
             } else {
-                sound.playOnCar(assets::sound("psd-chime"), car, {x, 2.3, 0.0}, 1.0, 0.5, 8.0);
-                sound.playOnCar(assets::sound("psd-close"), car, {x, 1.3, 0.0}, 1.0, 0.8, 6.0);
+                if (!announce) sound.playOnCar(chimeFile, car, {x, 2.3, 0.0}, 1.0, 0.5, 8.0);
+                sound.playOnCar(closeFile, car, {x, 1.3, 0.0}, 1.0, 0.8, 6.0);
             }
         }
     }

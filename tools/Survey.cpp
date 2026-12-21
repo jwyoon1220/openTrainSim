@@ -54,6 +54,10 @@ V2 project(double lat, double lon) {
     const glm::dvec2 p = gMap->forward(lat, lon);
     return {p.x, p.y};
 }
+std::pair<double, double> unproject(V2 p) {
+    const rail::Geodetic g = gMap->inverse({p.x, p.y});
+    return {g.lat, g.lon};
+}
 
 // ---------------------------------------------------------------- OSM
 
@@ -300,16 +304,16 @@ double roundRadius(double r) {
 // over `transition` after `at`).
 struct CurvatureModel {
     std::vector<CurveEntry> entries;
+    // only the last entry at or before s counts (ramping from the one before it): a binary search,
+    // since a long route has some 900 entries and the fit traces the model thousands of times
     [[nodiscard]] double at(double s) const {
-        double prev = 0.0, out = 0.0;
-        for (const CurveEntry& c : entries) {
-            if (c.at > s) break;
-            const double target = c.radius != 0.0 ? 1.0 / c.radius : 0.0;
-            const double f = c.transition > 0.0 ? std::clamp((s - c.at) / c.transition, 0.0, 1.0) : 1.0;
-            out = prev + (target - prev) * f;
-            prev = target;
-        }
-        return out;
+        const auto it = std::upper_bound(entries.begin(), entries.end(), s, [](double v, const CurveEntry& c) { return v < c.at; });
+        if (it == entries.begin()) return 0.0;
+        const CurveEntry& c = *(it - 1);
+        const double prev = it - 1 == entries.begin() ? 0.0 : (it - 2)->radius != 0.0 ? 1.0 / (it - 2)->radius : 0.0;
+        const double target = c.radius != 0.0 ? 1.0 / c.radius : 0.0;
+        const double f = c.transition > 0.0 ? std::clamp((s - c.at) / c.transition, 0.0, 1.0) : 1.0;
+        return prev + (target - prev) * f;
     }
 };
 
@@ -402,10 +406,18 @@ Alignment fitAlignment(const Poly& ref, double s0, double s1, double window, dou
         for (std::size_t i = 0; i < elems.size(); ++i) {
             Seg& g = elems[i];
             if (!g.curve) continue;
-            const double target = i + 1 < elems.size() && !elems[i + 1].curve ? elems[i + 1].thetaMean + bias[i + 1] : g.thetaEnd;
+            // a curve followed by a curve (reverse curves in the mountains) aims at its own surveyed
+            // end heading, corrected like a straight so that the position error doesn't build up
+            const double target = i + 1 < elems.size() && !elems[i + 1].curve ? elems[i + 1].thetaMean + bias[i + 1] : g.thetaEnd + bias[i];
             g.k = (target - heading) / std::max(g.b - g.a, 1.0);
-            heading = target;
-            if (std::abs(g.k) < 1.0 / 60000.0) g.curve = false, g.k = 0.0; // the carried error left nothing of it: a straight
+            if (std::abs(g.k) < 1.0 / 60000.0) {
+                g.curve = false, g.k = 0.0; // the carried error left nothing of it: a straight
+                continue;
+            }
+            // the heading the rounded radius really reaches: the next curve makes up the rounding
+            // (on mountain lines, chains of reverse curves without a straight would build it up)
+            g.k = 1.0 / roundRadius(1.0 / g.k);
+            heading += g.k * std::max(g.b - g.a, 1.0);
         }
         // entries with transition curves from the design rules (KR C-14020 3.5), centred on the
         // boundary between two elements and short enough to leave room for the neighbours
@@ -562,13 +574,45 @@ int main(int argc, char** argv) {
     const auto cfgParsed = JSON::parseFile(configFile);
     if (!cfgParsed) return phx::log::error("{}", cfgParsed.error()), 1;
     const JSON& cfg = *cfgParsed;
-    const auto osm = loadOsm(dir / cfg.str("osm", "osm.json"));
+    auto osm = loadOsm(dir / cfg.str("osm", "osm.json"));
     if (!osm) return phx::log::error("{}", osm.error()), 1;
-    auto idsOf = [](const JSON& list) {
+    // A way list holds OSM way ids, or {"way", "from", "to"} for the part of a way between two of
+    // its nodes (where a track runs into the middle of a way at a switch): that part becomes a way
+    // of its own with a negative id.
+    std::map<std::tuple<long long, long long, long long>, long long> slices;
+    std::string sliceError;
+    auto idsOf = [&](const JSON& list) {
         std::vector<long long> ids;
-        for (const JSON& v : list.items()) ids.push_back(static_cast<long long>(v.number()));
+        for (const JSON& v : list.items()) {
+            if (!v.isObject()) {
+                ids.push_back(static_cast<long long>(v.number()));
+                continue;
+            }
+            const auto key = std::tuple{static_cast<long long>(v.num("way", 0.0)), static_cast<long long>(v.num("from", 0.0)), static_cast<long long>(v.num("to", 0.0))};
+            if (const auto it = slices.find(key); it != slices.end()) {
+                ids.push_back(it->second);
+                continue;
+            }
+            const auto it = osm->find(std::get<0>(key));
+            const auto a = it == osm->end() ? -1 : std::ranges::find(it->second.nodes, std::get<1>(key)) - it->second.nodes.begin();
+            const auto b = it == osm->end() ? -1 : std::ranges::find(it->second.nodes, std::get<2>(key)) - it->second.nodes.begin();
+            if (it == osm->end() || a >= std::ssize(it->second.nodes) || b >= std::ssize(it->second.nodes) || a == b) {
+                sliceError = std::format("way {}: nodes {} and {} are not two of its nodes", std::get<0>(key), std::get<1>(key), std::get<2>(key));
+                continue;
+            }
+            Way part{-1 - static_cast<long long>(slices.size()), it->second.tags, {}, {}, {}};
+            for (auto i = std::min(a, b); i <= std::max(a, b); ++i)
+                part.lat.push_back(it->second.lat[std::size_t(i)]), part.lon.push_back(it->second.lon[std::size_t(i)]),
+                    part.nodes.push_back(it->second.nodes[std::size_t(i)]);
+            slices[key] = part.id;
+            ids.push_back(part.id);
+            (*osm)[part.id] = std::move(part);
+        }
         return ids;
     };
+    idsOf(cfg["reference"]["ways"]);
+    for (const JSON& t : cfg["tracks"].items()) idsOf(t["ways"]);
+    if (!sliceError.empty()) return phx::log::error("{}", sliceError), 1;
 
     // ---- the plane: about the middle of the reference ways' extent
     {
@@ -593,6 +637,119 @@ int main(int argc, char** argv) {
     }
     phx::log::info("reference track '{}': {:.0f} m, {} points; {} more tracks", cfg["reference"].str("name"), ref->total(), ref->p.size(), others.size());
 
+    // ---- platforms a station's "layout" lays out (where OSM has no outline: the platforms are
+    // built from the station's published track layout, docs/survey.md "승강장 배치"). Each is an
+    // outline beside one surveyed track: `length` along it, centred on the station's `position`,
+    // its edge `edge` (1.7 m) from the track centre and `width` wide, on the track's "outer" side
+    // (away from the other line of its pair: 상행 ↔ 하행), "inner", "left" or "right". The outlines
+    // join the OSM ways (ids from 8e15) and are written to <output>.platforms.osm.json, which
+    // ots_world_export reads with the OSM file.
+    std::map<std::size_t, std::vector<long long>> layoutOwn; // station index → its outlines beside the reference
+    std::string layoutOsm;
+    {
+        long long nextWay = 8'000'000'000'000'000LL, nextNode = 8'000'000'000'000'000LL;
+        std::size_t si = 0, made = 0;
+        for (const JSON& js : cfg["stations"].items()) {
+            const std::size_t station = si++;
+            if (!js.has("layout")) continue;
+            const std::string name = js.str("name");
+            if (!js.has("position")) return phx::log::error("station {}: a \"layout\" needs a \"position\"", name), 1;
+            const V2 at = project(js["position"].num("lat", 0.0), js["position"].num("lon", 0.0));
+            for (const JSON& pl : js["layout"].items()) {
+                const std::string trackName = pl.str("track");
+                const Poly* track = trackName == cfg["reference"].str("name") ? &*ref : nullptr;
+                for (const auto& [n, poly] : others)
+                    if (n == trackName) track = &poly;
+                if (!track) return phx::log::error("station {}: layout track '{}' is not surveyed", name, trackName), 1;
+                const Poly::Hit c = track->nearest(at);
+                if (c.dist > 400.0) return phx::log::error("station {}: track '{}' is {:.0f} m from the station", name, trackName, c.dist), 1;
+                V2 cp, cd;
+                track->at(c.s, cp, cd);
+                const V2 rightN{cd.y, -cd.x};
+                int side = 0;
+                const std::string how = pl.str("side", "outer");
+                if (how == "left") side = -1;
+                else if (how == "right") side = 1;
+                else { // the other line of the pair: 상행 ↔ 하행
+                    std::string partner = trackName;
+                    if (const auto k = partner.find("상행"); k != std::string::npos) partner.replace(k, std::string("상행").size(), "하행");
+                    else if (const auto k2 = partner.find("하행"); k2 != std::string::npos) partner.replace(k2, std::string("하행").size(), "상행");
+                    const Poly* other = partner == cfg["reference"].str("name") ? &*ref : nullptr;
+                    for (const auto& [n, poly] : others)
+                        if (n == partner) other = &poly;
+                    if (!other || other == track) return phx::log::error("station {}: '{}' has no pair line for side '{}'", name, trackName, how), 1;
+                    const int towards = dot(other->pos(other->nearest(cp).s) - cp, rightN) > 0.0 ? 1 : -1;
+                    side = how == "inner" ? towards : -towards;
+                }
+                const double len = pl.num("length", js.num("platformLength", 300.0)), edge = pl.num("edge", 1.7);
+                double width = pl.num("width", 4.0);
+                if (pl["width"].isString() && pl.str("width") == "loop") {
+                    // an island between this track and the loop beside it: as wide as OSM draws the
+                    // loop off the track, less an edge each side. Measured across the middle of the
+                    // platform (the nearest other rail line on that side at each of five points,
+                    // their median: a turnout leg near one end doesn't count); 6 m where OSM draws
+                    // no loop at most of them
+                    std::vector<double> found;
+                    for (int q = -2; q <= 2; ++q) {
+                        V2 p, d;
+                        track->at(c.s + 0.15 * len * q, p, d);
+                        const V2 n = V2{d.y, -d.x} * double(side);
+                        double nearest = kInf;
+                        for (const auto& [id, w] : *osm) {
+                            const auto r = w.tags.find("railway");
+                            if (r == w.tags.end() || r->second != "rail" || (w.tags.contains("service") && w.tags.at("service") == "crossover")) continue;
+                            for (std::size_t i = 0; i + 1 < w.lat.size(); ++i) {
+                                const V2 a0 = project(w.lat[i], w.lon[i]), a1 = project(w.lat[i + 1], w.lon[i + 1]), e = a1 - a0;
+                                const double den = n.x * e.y - n.y * e.x;
+                                if (std::abs(den) < 1e-9) continue;
+                                const V2 q0 = a0 - p;
+                                const double t = (q0.x * e.y - q0.y * e.x) / den, u = (q0.x * n.y - q0.y * n.x) / den;
+                                if (u >= 0.0 && u <= 1.0 && t > 2.0 * edge + 0.5 && t < 20.0) nearest = std::min(nearest, t);
+                            }
+                        }
+                        if (nearest < kInf) found.push_back(nearest);
+                    }
+                    std::ranges::sort(found);
+                    const bool loop = found.size() >= 3;
+                    width = loop ? std::clamp(found[found.size() / 2] - 2.0 * edge, 2.0, 12.0) : 6.0;
+                    phx::log::info("station {}: island beside '{}' {:.1f} m wide ({})", name, trackName, width, loop ? "to the loop OSM draws" : "no loop in OSM");
+                }
+                const double a = std::max(c.s - 0.5 * len, 0.0), b = std::min(c.s + 0.5 * len, track->total());
+                std::vector<V2> ring;
+                for (double sv = a;; sv = std::min(sv + 10.0, b)) {
+                    V2 p, d;
+                    track->at(sv, p, d);
+                    ring.push_back(p + V2{d.y, -d.x} * (side * edge));
+                    if (sv >= b) break;
+                }
+                for (double sv = b;; sv = std::max(sv - 10.0, a)) {
+                    V2 p, d;
+                    track->at(sv, p, d);
+                    ring.push_back(p + V2{d.y, -d.x} * (side * (edge + width)));
+                    if (sv <= a) break;
+                }
+                ring.push_back(ring.front());
+                Way w;
+                w.id = nextWay++;
+                w.tags = {{"railway", "platform"}, {"public_transport", "platform"}, {"train", "yes"}, {"name", name}, {"source", "ots_survey layout"}};
+                std::string nodes, geom;
+                for (std::size_t i = 0; i < ring.size(); ++i) {
+                    const long long nid = i + 1 == ring.size() ? w.nodes.front() : nextNode++;
+                    const auto [la, lo] = unproject(ring[i]);
+                    w.lat.push_back(la), w.lon.push_back(lo), w.nodes.push_back(nid);
+                    nodes += std::format("{}{}", i ? "," : "", nid);
+                    geom += std::format("{}{{\"lat\":{:.8f},\"lon\":{:.8f}}}", i ? "," : "", la, lo);
+                }
+                layoutOsm += std::format("{}\n  {{\"type\":\"way\",\"id\":{},\"nodes\":[{}],\"geometry\":[{}],\"tags\":{{\"railway\":\"platform\",\"public_transport\":\"platform\",\"train\":\"yes\",\"name\":\"{}\",\"source\":\"ots_survey layout\"}}}}",
+                                         layoutOsm.empty() ? "" : ",", w.id, nodes, geom, name);
+                if (track == &*ref) layoutOwn[station].push_back(w.id);
+                (*osm)[w.id] = std::move(w);
+                ++made;
+            }
+        }
+        if (made) phx::log::info("layout: {} platforms laid out from the stations' track layouts", made);
+    }
+
     // ---- stations and platforms: where the route starts and ends
     struct Station {
         std::string name;
@@ -605,18 +762,31 @@ int main(int argc, char** argv) {
         int side = 1;                   // −1 left, +1 right
     };
     std::vector<Station> stations;
+    std::size_t stationIndex = 0;
     for (const JSON& js : cfg["stations"].items()) {
+        std::vector<long long> ownPlatforms = idsOf(js["platforms"]);
+        if (const auto it = layoutOwn.find(stationIndex++); it != layoutOwn.end()) ownPlatforms.insert(ownPlatforms.end(), it->second.begin(), it->second.end());
         Station st;
         st.name = js.str("name"), st.terminal = js.flag("terminal", false), st.stop = js.flag("stop", true);
         if (js.has("at")) { // a stop without a platform at a map position (a yard: trains start or end there)
             const Poly::Hit h = ref->nearest(project(js["at"].num("lat", 0.0), js["at"].num("lon", 0.0)));
             if (h.dist > 400.0) return phx::log::error("station {}: \"at\" is {:.0f} m from the reference track", st.name, h.dist), 1;
-            st.bare = true, st.lo = st.hi = h.s, st.edge = st.far = 0.0;
-            phx::log::info("station {}: a stop without a platform, s {:.0f} ({:.0f} m from the track)", st.name, h.s, h.dist);
+            st.lo = st.hi = h.s, st.edge = st.far = 0.0;
+            if (st.stop) st.bare = true;
+            else st.pass = true; // "stop": false — a passed station where OSM has neither platform nor station node
+            phx::log::info("station {}: {} at a map position, s {:.0f} ({:.0f} m from the track)", st.name, st.stop ? "a stop without a platform" : "passed",
+                           h.s, h.dist);
             stations.push_back(std::move(st));
             continue;
         }
-        if (js["platforms"].size() == 0) { // a station without a platform on the reference: where its OSM node projects
+        if (ownPlatforms.empty() && js.has("position")) { // laid out beside other tracks only: passed here, at its position
+            const Poly::Hit h = ref->nearest(project(js["position"].num("lat", 0.0), js["position"].num("lon", 0.0)));
+            st.pass = true, st.lo = st.hi = h.s, st.edge = st.far = 0.0;
+            phx::log::info("station {}: passed (its platforms are beside other tracks), s {:.0f}", st.name, h.s);
+            stations.push_back(std::move(st));
+            continue;
+        }
+        if (ownPlatforms.empty()) { // a station without a platform on the reference: where its OSM node projects
             std::optional<Poly::Hit> at;
             for (const auto& [id, tags] : gNodeTags) {
                 const auto n = tags.find("name"), r = tags.find("railway");
@@ -631,7 +801,7 @@ int main(int argc, char** argv) {
             continue;
         }
         std::vector<Poly::Hit> hits;
-        for (const long long id : idsOf(js["platforms"])) {
+        for (const long long id : ownPlatforms) {
             const auto it = osm->find(id);
             if (it == osm->end()) return phx::log::error("station {}: platform way {} is not in the OSM file", st.name, id), 1;
             for (std::size_t i = 0; i < it->second.lat.size(); ++i) {
@@ -917,6 +1087,8 @@ int main(int argc, char** argv) {
         for (std::size_t i = 0; i < stations.size(); ++i)
             if (!stations[i].pass)
                 for (const long long id : idsOf(cfg["stations"][i]["platforms"])) own.insert(id);
+        for (const auto& [i, ids] : layoutOwn)
+            if (i < stations.size() && !stations[i].pass) own.insert(ids.begin(), ids.end());
         for (const auto& [id, w] : *osm) {
             const auto r = w.tags.find("railway"), pt = w.tags.find("public_transport");
             if (!((r != w.tags.end() && r->second == "platform") || (pt != w.tags.end() && pt->second == "platform"))) continue;
@@ -1280,10 +1452,24 @@ int main(int argc, char** argv) {
     // ---- terrain: anchors every 500 m, the survey position and the route's rail height
     std::string terr;
     terr += "// ots_survey가 만든 지형 설정 (docs/terrain.md). 기준점은 기준선 500 m마다의 실제 위치와 레일 표고입니다.\n{\n  \"anchors\": [\n";
-    for (double t = 0.0; t <= length + 1e-6; t += 500.0) {
+    std::vector<double> anchorAt;
+    for (double t = 0.0; t <= length + 1e-6; t += 500.0) anchorAt.push_back(t);
+    if (length - anchorAt.back() > 1.0) anchorAt.push_back(length); // and the route's end: what lies past the last 500 m stays on the map
+    for (std::size_t i = 0; i < anchorAt.size(); ++i) {
+        const double t = anchorAt[i];
         double la, lo;
-        ref->latLon(s0 + t, la, lo);
-        terr += std::format("    {{ \"track\": {:.0f}, \"lat\": {:.6f}, \"lon\": {:.6f}, \"elevation\": {:.1f} }}{}\n", t, la, lo, railHeight(t), t + 500.0 <= length + 1e-6 ? "," : "");
+        const double surveyAt = s0 + t;
+        if (surveyAt < 0.0 || surveyAt > ref->total()) {
+            // Station margins can extend past the surveyed polyline. Clamping
+            // both anchors to its end compresses or collapses the terrain.
+            V2 end, tangent;
+            ref->at(surveyAt, end, tangent);
+            const auto geo = unproject(end + tangent * (surveyAt - std::clamp(surveyAt, 0.0, ref->total())));
+            la = geo.first, lo = geo.second;
+        } else {
+            ref->latLon(surveyAt, la, lo);
+        }
+        terr += std::format("    {{ \"track\": {:.0f}, \"lat\": {:.6f}, \"lon\": {:.6f}, \"elevation\": {:.1f} }}{}\n", t, la, lo, railHeight(t), i + 1 < anchorAt.size() ? "," : "");
     }
     terr += std::format("  ],\n  \"zoom\": {},\n  \"width\": {:.0f}", zoom, demWidth);
     const int buildingCount = writeBuildings(cfg, dir, base, [&](double la, double lo) { return ref->nearest(project(la, lo)).dist; });
@@ -1296,6 +1482,10 @@ int main(int argc, char** argv) {
         terr += "  ]";
     }
     terr += "\n}\n";
+    if (!layoutOsm.empty()) {
+        std::ofstream f(dir / (base + ".platforms.osm.json"));
+        f << "{\"generator\":\"ots_survey (station layouts, docs/survey.md)\",\"elements\":[" << layoutOsm << "\n]}\n";
+    }
     {
         std::ofstream f(dir / (base + ".terrain.json"));
         f << terr;

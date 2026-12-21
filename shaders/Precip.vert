@@ -18,13 +18,15 @@ void main() {
     float amount = max(rain, snowAmt);
     if (float(id) >= amount * float(pc.cascade)) { gl_Position = vec4(0.0, 0.0, -1.0, 1.0); return; } // not this many
     vec3 h = fract(sin(vec3(float(id) * 12.9898, float(id) * 78.233, float(id) * 37.719)) * 43758.5453);
-    float t = fr.misc.z;
-    float fall = snow ? 1.1 : 8.5;
-    vec3 wind = snow ? vec3(sin(t * 0.7 + h.x * 6.28) * 0.4, 0.0, cos(t * 0.5 + h.z * 6.28) * 0.3) : vec3(0.8, 0.0, 0.3);
-    vec3 q = h * kBox + (wind - vec3(0.0, fall, 0.0)) * t;
+    vec3 wind = vec3(fr.precipWind.x, 0.0, fr.precipWind.y);
+    vec3 q = h * kBox;
+    if (snow) {
+        float t = fr.misc.z;
+        q.xz += vec2(sin(t * 0.7 + h.x * 6.28), cos(t * 0.5 + h.z * 6.28)) * 0.35;
+    }
     vec3 rel = mod(q - fr.precipitation.xyz, kBox) - 0.5 * kBox; // camera-relative, world-locked
     float dist = length(rel);
-    vec3 v = normalize(wind - vec3(0.0, fall, 0.0));
+    vec3 v = normalize(wind - vec3(0.0, 8.5, 0.0));
     vec3 toCam = -rel / max(dist, 1e-3);
     vec2 c = vec2(corner == 1u || corner == 2u || corner == 4u ? 1.0 : -1.0, corner == 2u || corner == 4u || corner == 5u ? 1.0 : -1.0);
     vec3 p;
@@ -40,6 +42,6 @@ void main() {
     vUv = c * 0.5 + 0.5;
     vSnow = snow ? 1.0 : 0.0;
     float near = float(pc.pad); // nearer than this: inside what the eye is in (the cab)
-    vFade = smoothstep(0.5 * kBox, 0.3 * kBox, dist) * smoothstep(near + 0.3, near + 1.2, dist); // soft at the box's edge and near the eye
+    vFade = (1.0 - smoothstep(0.3 * kBox, 0.5 * kBox, dist)) * smoothstep(near + 0.3, near + 1.2, dist); // soft at the box's edge and near the eye
     gl_Position = fr.viewProj * vec4(p, 1.0);
 }

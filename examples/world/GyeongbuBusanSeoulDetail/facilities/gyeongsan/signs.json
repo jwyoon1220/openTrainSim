@@ -1,0 +1,18 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signs": [
+    { "id": "g1", "edge": "e13", "offset": 45.88, "facing": "forward", "kind": "buffer" },
+    { "id": "g2", "edge": "e15", "offset": 115.4, "facing": "forward", "kind": "buffer" },
+    { "id": "g3", "edge": "e16", "offset": 115.34, "facing": "forward", "kind": "buffer" },
+    { "id": "g4", "edge": "e20", "offset": 106.58, "facing": "forward", "kind": "buffer" },
+    { "id": "g5", "edge": "e25", "offset": 5, "facing": "forward", "kind": "speed", "text": "150" },
+    { "id": "g6", "edge": "e26", "offset": 5, "facing": "forward", "kind": "speed", "text": "140" },
+    { "id": "g7", "edge": "e7", "offset": 520.38, "facing": "forward", "kind": "stop", "text": "16" },
+    { "id": "g8", "edge": "e7", "offset": 96.16, "facing": "backward", "kind": "stop", "text": "16" },
+    { "id": "g9", "edge": "e24", "offset": 565.96, "facing": "forward", "kind": "stop", "text": "16" },
+    { "id": "g10", "edge": "e9", "offset": 291.48, "facing": "forward", "kind": "stop", "text": "6" },
+    { "id": "g11", "edge": "e9", "offset": 185.04, "facing": "backward", "kind": "stop", "text": "6" },
+    { "id": "g12", "edge": "e30", "offset": 35.82, "facing": "forward", "kind": "stop", "text": "4" },
+    { "id": "g13", "edge": "e30", "offset": 10.16, "facing": "backward", "kind": "stop", "text": "4" }
+  ]
+}

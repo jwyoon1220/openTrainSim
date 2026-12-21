@@ -1,0 +1,38 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "default": { "gauge": 1435, "electrification": "ac25k", "signalling": "ats", "maxSpeedKmh": 150, "axleLoadT": 22 },
+  "edges": {
+    "e1": { "maxSpeedKmh": 45, "track": 2 },
+    "e2": { "maxSpeedKmh": 45, "track": 6 },
+    "e3": { "maxSpeedKmh": 45, "track": 13 },
+    "e4": { "maxSpeedKmh": 45, "track": 5 },
+    "e5": { "maxSpeedKmh": 45, "track": 9 },
+    "e6": { "maxSpeedKmh": 45, "track": 7 },
+    "e7": { "maxSpeedKmh": 45, "track": 1 },
+    "e8": { "maxSpeedKmh": 45, "track": 4 },
+    "e9": { "maxSpeedKmh": 45, "track": 10 },
+    "e10": { "maxSpeedKmh": 45, "track": 3 },
+    "e11": { "maxSpeedKmh": 140, "direction": "forward", "main": true, "track": 12 },
+    "e12": { "maxSpeedKmh": 140, "direction": "forward", "main": true, "track": 14 },
+    "e13": { "maxSpeedKmh": 120, "direction": "forward", "track": 11 },
+    "e14": { "maxSpeedKmh": 120, "direction": "forward", "track": 11 },
+    "e15": { "maxSpeedKmh": 120, "direction": "forward", "track": 11 },
+    "e16": { "maxSpeedKmh": 120, "direction": "forward", "track": 11 },
+    "e17": { "maxSpeedKmh": 120, "direction": "forward", "track": 11 },
+    "e18": { "maxSpeedKmh": 120, "direction": "forward", "track": 8 },
+    "e19": { "maxSpeedKmh": 120, "direction": "forward", "track": 8 },
+    "e20": { "maxSpeedKmh": 120, "direction": "forward", "track": 8 },
+    "e21": { "maxSpeedKmh": 120, "direction": "forward", "track": 8 },
+    "e22": { "maxSpeedKmh": 135, "direction": "forward", "main": true, "track": 12 },
+    "e23": { "maxSpeedKmh": 135, "direction": "forward", "main": true, "track": 12 },
+    "e24": { "maxSpeedKmh": 135, "direction": "forward", "main": true, "track": 12 },
+    "e25": { "maxSpeedKmh": 135, "direction": "forward", "main": true, "track": 14 },
+    "e26": { "maxSpeedKmh": 135, "direction": "forward", "main": true, "track": 14 },
+    "e27": { "maxSpeedKmh": 135, "direction": "forward", "main": true, "track": 14 },
+    "e28": { "maxSpeedKmh": 135, "direction": "forward", "main": true, "track": 14 },
+    "e29": { "maxSpeedKmh": 45 },
+    "e30": { "maxSpeedKmh": 45 },
+    "e31": { "maxSpeedKmh": 45 },
+    "e32": { "maxSpeedKmh": 45 }
+  }
+}

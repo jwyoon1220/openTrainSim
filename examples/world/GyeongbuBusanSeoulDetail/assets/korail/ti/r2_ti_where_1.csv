@@ -1,0 +1,27 @@
+; 열차 안내 칸
+CreateMeshBuilder
+AddVertex, -0.034, 2.72, -0.133
+AddVertex, 0.526, 2.72, -0.133
+AddVertex, 0.526, 2.88, -0.133
+AddVertex, -0.034, 2.88, -0.133
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, ../textures/ti_where.png
+SetTextureCoordinates, 0, 0, 0.1176
+SetTextureCoordinates, 1, 1, 0.1176
+SetTextureCoordinates, 2, 1, 0.0588
+SetTextureCoordinates, 3, 0, 0.0588
+SetBlendMode, Additive
+CreateMeshBuilder
+AddVertex, 0.034, 2.72, 0.133
+AddVertex, -0.526, 2.72, 0.133
+AddVertex, -0.526, 2.88, 0.133
+AddVertex, 0.034, 2.88, 0.133
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, ../textures/ti_where.png
+SetTextureCoordinates, 0, 0, 0.1176
+SetTextureCoordinates, 1, 1, 0.1176
+SetTextureCoordinates, 2, 1, 0.0588
+SetTextureCoordinates, 3, 0, 0.0588
+SetBlendMode, Additive

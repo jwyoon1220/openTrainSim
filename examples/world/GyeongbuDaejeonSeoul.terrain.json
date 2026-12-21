@@ -1,9 +1,0 @@
-// GyeongbuDaejeonSeoul 세계의 지형 (docs/terrain.md "세계 모드"): DEM(Terrain Tiles)과 OpenStreetMap 건물.
-// 세계가 자기 위치를 알므로 기준점은 적지 않습니다. 지오이드고는 세계 파일의 drive.geoidHeight(25 m)입니다.
-// 갈라지는 선로의 높이는 본선 거리정에서 오므로(docs/world-export.md "한계") 터널은 토피 25 m, 150 m 이상에서만 만듭니다.
-{
-  "zoom": 14,
-  "width": 2000,
-  "tunnels": { "cover": 25, "minLength": 150 },
-  "buildings": "../routes/gyeongbu-daejeon-seoul/gyeongbu-daejeon-seoul.buildings.json"
-}

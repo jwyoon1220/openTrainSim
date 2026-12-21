@@ -1,0 +1,19 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "objects": [
+    { "id": "o1", "file": "assets/korail/clock.animated", "edge": "e43", "offset": 84.9, "facing": "forward", "x": 3.7, "y": 1.15 },
+    { "id": "o2", "file": "assets/korail/train_info.animated", "edge": "e43", "offset": 59.9, "facing": "forward", "x": 3.7, "y": 1.15, "platform": "p1" },
+    { "id": "o3", "file": "assets/korail/train_info.animated", "edge": "e43", "offset": 109.9, "facing": "forward", "x": 3.7, "y": 1.15, "platform": "p1" },
+    { "id": "o4", "file": "assets/korail/clock.animated", "edge": "e31", "offset": 222.57, "facing": "forward", "x": 3.7, "y": 1.15 },
+    { "id": "o5", "file": "assets/korail/train_info.animated", "edge": "e31", "offset": 197.57, "facing": "forward", "x": 3.7, "y": 1.15, "platform": "p2" },
+    { "id": "o6", "file": "assets/korail/train_info.animated", "edge": "e31", "offset": 247.57, "facing": "forward", "x": 3.7, "y": 1.15, "platform": "p2" },
+    { "id": "o7", "file": "assets/korail/clock.animated", "edge": "e60", "offset": 85.13, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o8", "file": "assets/korail/train_info.animated", "edge": "e60", "offset": 60.13, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p3" },
+    { "id": "o9", "file": "assets/korail/train_info.animated", "edge": "e60", "offset": 110.13, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p3" },
+    { "id": "o10", "file": "assets/korail/plates/track_14.csv", "edge": "e43", "offset": 158.31, "facing": "forward", "x": -2.8, "y": 0 },
+    { "id": "o11", "file": "assets/korail/plates/track_14.csv", "edge": "e43", "offset": 11.49, "facing": "backward", "x": -2.8, "y": 0 },
+    { "id": "o12", "file": "assets/korail/plates/track_14.csv", "edge": "e31", "offset": 382.19, "facing": "forward", "x": -2.8, "y": 0 },
+    { "id": "o13", "file": "assets/korail/plates/track_14.csv", "edge": "e31", "offset": 47.16, "facing": "backward", "x": -2.8, "y": 0 },
+    { "id": "o14", "file": "assets/korail/plates/track_6.csv", "edge": "e60", "offset": 124.1, "facing": "forward", "x": -2.8, "y": 0 }
+  ]
+}

@@ -1,0 +1,25 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signs": [
+    { "id": "g1", "edge": "e3", "offset": 5, "facing": "forward", "kind": "speed", "text": "140" },
+    { "id": "g2", "edge": "e5", "offset": 5, "facing": "forward", "kind": "speed", "text": "150" },
+    { "id": "g3", "edge": "e8", "offset": 5, "facing": "forward", "kind": "speed", "text": "140" },
+    { "id": "g4", "edge": "e12", "offset": 5, "facing": "forward", "kind": "speed", "text": "150" },
+    { "id": "g5", "edge": "e15", "offset": 5, "facing": "forward", "kind": "speed", "text": "140" },
+    { "id": "g6", "edge": "e16", "offset": 5, "facing": "forward", "kind": "speed", "text": "140" },
+    { "id": "g7", "edge": "e17", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g8", "edge": "e18", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g9", "edge": "e19", "offset": 5, "facing": "forward", "kind": "speed", "text": "150" },
+    { "id": "g10", "edge": "e20", "offset": 5, "facing": "forward", "kind": "speed", "text": "150" },
+    { "id": "g11", "edge": "e21", "offset": 5, "facing": "forward", "kind": "speed", "text": "140" },
+    { "id": "g12", "edge": "e24", "offset": 5, "facing": "forward", "kind": "speed", "text": "140" },
+    { "id": "g13", "edge": "e25", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g14", "edge": "e26", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g15", "edge": "e27", "offset": 5, "facing": "forward", "kind": "speed", "text": "150" },
+    { "id": "g16", "edge": "e31", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g17", "edge": "e32", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g18", "edge": "e33", "offset": 5, "facing": "forward", "kind": "speed", "text": "120" },
+    { "id": "g19", "edge": "e34", "offset": 5, "facing": "forward", "kind": "speed", "text": "120" },
+    { "id": "g20", "edge": "e35", "offset": 5, "facing": "forward", "kind": "speed", "text": "150" }
+  ]
+}

@@ -39,12 +39,24 @@ Simulation::Simulation(const Route& r, const TrainDef& def) : route(r) {
 void Simulation::interpolate(double alpha) {
     PHX_PROFILE_SCOPE("Simulation::interpolate");
     alpha = std::clamp(alpha, 0.0, 1.0);
+    ++poseFrame_;
     if (playerPresent_) train->showAt(prevFront_ + (train->front - prevFront_) * alpha); // the train coordinate is continuous
-    // (meso trains are out of sight: their cars are not posed every frame)
+    // (meso trains: posed from their front while within poseDistance of the camera, the far view)
     for (std::size_t i = 0; i < traffic.size() && i < prevTrafficFront_.size(); ++i) {
         TrafficTrain& t = traffic[i];
-        if (t.active() && !std::isnan(prevTrafficFront_[i]) && !(i < meso_.size() && meso_[i]))
-            t.train().showAt(prevTrafficFront_[i] + (t.train().front - prevTrafficFront_[i]) * alpha);
+        if (!t.active() || std::isnan(prevTrafficFront_[i])) continue;
+        const double front = prevTrafficFront_[i] + (t.train().front - prevTrafficFront_[i]) * alpha;
+        if (!(i < meso_.size() && meso_[i])) {
+            t.train().showAt(front);
+            continue;
+        }
+        // beyond 3 km every 4th frame (a 30 m/s train moves under a pixel there in that time),
+        // staggered by train; where it is from its first car (posed last time) or its front
+        if (!cameraKnown || poseDistance <= 0.0) continue;
+        const TrainSim& ts = t.train();
+        const glm::dvec3 at = ts.cars.empty() ? ts.trackPose(ts.front).position : ts.cars.front().position;
+        const double d = glm::length(at - cameraPosition);
+        if (d < poseDistance && (d < 3000.0 || (poseFrame_ + i) % 4 == 0)) t.train().showAt(front);
     }
 }
 
@@ -279,7 +291,11 @@ bool Simulation::spawnAreaClear(const TrafficTrain& t, SpawnCache& cache) const 
     // passing place that has no room left
     if (clear && !passingPlaces().empty())
         if (const auto k = stretchAt(t.direction() > 0 ? front : lo + 30.0)) {
-            if (!cache.valid) cache.held = heldStretches(), cache.load = placeLoad(), cache.valid = true;
+            if (!cache.valid) {
+                heldStretches(cache.held);
+                placeLoad(cache.load);
+                cache.valid = true;
+            }
             clear = !(cache.held[*k] & directionBit(-t.direction()));
             const std::size_t places = passingPlaces().size();
             const std::optional<std::size_t> to = t.direction() > 0 ? (*k < places ? std::optional(*k) : std::nullopt) : (*k > 0 ? std::optional(*k - 1) : std::nullopt);
@@ -571,7 +587,8 @@ void Simulation::updatePlugin(double dt) {
         const std::size_t k = behind > 0 ? behind - 1 : 0;
         // which block it is in: its signal's position (the list is rebuilt each time)
         const std::size_t cur = behind > 0 ? std::size_t(std::llround(ts.signalPosition(k) * 16.0)) : sections.size();
-        std::vector<std::pair<int, double>> sig;
+        auto& sig = signalScratch_;
+        sig.clear();
         for (std::size_t j = k; j < ts.sectionCount() && sig.size() < 16; ++j) {
             sig.push_back({ts.aspect(j), ts.signalPosition(j) - lead});
             if (ts.aspect(j) == 0) break;
@@ -580,7 +597,7 @@ void Simulation::updatePlugin(double dt) {
         for (std::size_t i = 0; !changed && i < sig.size(); ++i) changed = sig[i].first != lastSignals_[i].first;
         if (changed) plugin->signal(sig);
         lastSection_ = cur;
-        lastSignals_ = std::move(sig);
+        lastSignals_.swap(sig);
     } else {
         std::vector<safety::PathSection>& order = pathScratch_; // (reused capacity)
         if (!pathSectionsInto(t, order)) order.clear();
@@ -589,7 +606,8 @@ void Simulation::updatePlugin(double dt) {
         std::size_t k = 0; // the current block: the last beginning behind the lead
         while (k + 1 < order.size() && rh * order[k + 1].trackPos <= rh * lead) ++k;
         const std::size_t cur = order.empty() ? sections.size() : order[k].index;
-        std::vector<std::pair<int, double>> sig;
+        auto& sig = signalScratch_;
+        sig.clear();
         for (std::size_t j = k; j < order.size() && sig.size() < 16; ++j) {
             const std::size_t i = order[j].index;
             sig.push_back({sections[i].pluginAspect, rh * (order[j].trackPos - lead)});
@@ -599,7 +617,7 @@ void Simulation::updatePlugin(double dt) {
         for (std::size_t i = 0; !changed && i < sig.size(); ++i) changed = sig[i].first != lastSignals_[i].first;
         if (changed) plugin->signal(sig);
         lastSection_ = cur;
-        lastSignals_ = std::move(sig);
+        lastSignals_.swap(sig);
     }
     // driver handle changes
     const int brk = t.emergency ? t.maxBrake() + 1 : t.brakeNotch;
@@ -803,10 +821,10 @@ std::optional<std::size_t> Simulation::stretchAt(double s) const {
     return k;
 }
 
-std::vector<int> Simulation::heldStretches() const {
+void Simulation::heldStretches(std::vector<int>& held) const {
     const auto& places = passingPlaces();
-    std::vector<int> held(places.size() + 1, 0); // bit 1: up, bit 2: down
-    if (places.empty()) return held;
+    held.assign(places.size() + 1, 0); // bit 1: up, bit 2: down
+    if (places.empty()) return;
     // trains inside a stretch (not at a passing place) by their direction, and AI trains granted one
     forEachTrain([&](const TrainSim& o, auto&&, bool) {
         if (lineOf(o) != 0 && stretchAt(o.routePosition(o.lead()))) return; // on a track of its own (a double track's other line)
@@ -816,7 +834,6 @@ std::vector<int> Simulation::heldStretches() const {
     });
     for (const TrafficTrain& t : traffic)
         if (t.active() && t.grant && *t.grant < held.size()) held[*t.grant] |= directionBit(t.direction());
-    return held;
 }
 
 void Simulation::lockStretchSignals() {
@@ -840,20 +857,21 @@ void Simulation::lockStretchSignals() {
     }
 }
 
-std::vector<int> Simulation::placeLoad() const {
+void Simulation::placeLoad(std::vector<int>& load) const {
     // per passing place: trains at it, and trains on their way to it (in the stretch before it,
     // or granted the stretch that leads there)
     const auto& places = passingPlaces();
-    std::vector<int> load(places.size(), 0);
+    load.assign(places.size(), 0);
     auto target = [&](std::size_t stretch, int d) -> std::optional<std::size_t> {
         if (d > 0) return stretch < places.size() ? std::optional(stretch) : std::nullopt;
         return stretch > 0 ? std::optional(stretch - 1) : std::nullopt;
     };
     forEachTrain([&](const TrainSim& o, auto&&, bool) {
         const double lead = o.routePosition(o.lead());
-        if (lineOf(o) != 0 && stretchAt(lead)) return; // on a track of its own between the places (a double track's other line)
-        if (const auto k = stretchAt(lead)) {
-            if (const auto p = target(*k, o.routeHeading())) ++load[*p];
+        const auto stretch = stretchAt(lead);
+        if (lineOf(o) != 0 && stretch) return; // on a track of its own between the places (a double track's other line)
+        if (stretch) {
+            if (const auto p = target(*stretch, o.routeHeading())) ++load[*p];
         } else {
             for (std::size_t p = 0; p < places.size(); ++p)
                 if (lead >= placeStop(p) - kPlaceBefore && lead <= placeStop(p) + kPlaceAfter) ++load[p];
@@ -862,15 +880,16 @@ std::vector<int> Simulation::placeLoad() const {
     for (const TrafficTrain& t : traffic)
         if (t.active() && t.grant && !stretchAt(t.train().routePosition(t.train().lead())))
             if (const auto p = target(*t.grant, t.direction())) ++load[*p]; // at a place, bound for the next
-    return load;
 }
 
 void Simulation::grantStretches() {
     PHX_PROFILE_SCOPE("Simulation::grantStretches");
     const auto& places = passingPlaces();
     if (places.empty()) return;
-    std::vector<int> held = heldStretches();
-    std::vector<int> load = placeLoad();
+    auto& held = grantHeld_;
+    auto& load = grantLoad_;
+    heldStretches(held);
+    placeLoad(load);
     auto bit = directionBit;
     for (TrafficTrain& t : traffic) {
         if (!t.active()) continue;
@@ -1086,7 +1105,7 @@ void Simulation::updateSections() {
         sectionTrains_.push_back({&t, &progress, player, t.routeHeading() > 0 && t.frontOnMain(), t.routePosition(t.lead()), lo, hi});
     });
     // the single-track stretches held (once per update: the locks below and the skip test use them)
-    heldNow_ = heldStretches();
+    heldStretches(heldNow_);
     heldSame_ = heldNow_ == heldBefore_;
     PHX_PROFILE_SCOPE("sim.sections.lines");
     // a line no train can be on, idle when last worked out, at this dispatch version and with the
@@ -1100,7 +1119,7 @@ void Simulation::updateSections() {
         for (const int dir : {1, -1}) updateSections(line, dir);
     }
     lockStretchSignals();
-    heldBefore_ = heldNow_;
+    heldBefore_.swap(heldNow_);
 }
 
 // One direction of one line, from the last signal back (its aspect depends on the blocks ahead).
@@ -1416,8 +1435,14 @@ std::string Simulation::kilometrePostOf(const TrainSim& t) const {
     if (chainageHook) return chainageHook(t).value_or("이정 없음"); // the world runtime: its lines' references
     const auto lk = t.linkAt(t.lead());
     const u32 ln = lk ? route.network.edges[lk->edge].line : 0;
-    const Chainage& ch = route.chainageOf(ln);
-    return kilometrePostLabel(route.lineName(ln), ch.origin, ch.km(lk ? lk->s(t.lead()) : t.routePosition(t.lead())));
+    const double at = lk ? lk->s(t.lead()) : t.routePosition(t.lead());
+    // rail 0 of a route made from a world: the line it runs along there
+    if (ln == 0 && !route.chainageSpans.empty()) {
+        const auto it = std::ranges::upper_bound(route.chainageSpans, at, {}, &ChainageSpan::from);
+        const ChainageSpan& sp = *(it == route.chainageSpans.begin() ? it : std::prev(it));
+        return kilometrePostLabel(sp.line, sp.km0 + double(sp.dir) * (at - sp.from) / 1000.0);
+    }
+    return kilometrePostLabel(route.lineName(ln), route.chainageOf(ln).km(at));
 }
 
 std::optional<Simulation::SignalAhead> Simulation::signalAhead() const {
@@ -1529,9 +1554,28 @@ double ScriptContext::variable(Var v, int index) const {
     case Var::BrakeCylinder: return pressure(t.brakeCylinder);
     case Var::StraightAirPipe: return pressure(t.straightAirPipe);
     case Var::EqualizingReservoir: return pressure(t.brakePipe);
-    case Var::SwitchPosition: // switch objects carry the switch index in `section`
+    case Var::SwitchPosition: // switch objects carry the switch index in `section` (world turnouts: their throw)
+        if (switchThrow) return *switchThrow;
         return section && *section < sim_.switchThrow.size() ? sim_.switchThrow[*section] : 0.0;
+    case Var::SignalRoute: return signalRoute;
+    case Var::BoardMode: return boardMode;
+    case Var::BoardModeDest: return boardModeDest;
+    case Var::BoardModeKind: return boardModeKind;
+    case Var::BoardModeNext: return boardModeNext;
+    case Var::BoardDest:
+    case Var::BoardKind:
+    case Var::BoardWhere:
+    case Var::BoardState:
+    case Var::BoardPlace: {
+        const int row = std::max(index, 0);
+        if (!board || row > 2) return 0.0;
+        return (*board)[std::size_t(row)][std::size_t(int(v) - int(Var::BoardDest))];
+    }
+    case Var::PlatformDoors: // screen doors: the world's platform, else the train's doors while alongside
+        if (platformDoors) return *platformDoors;
+        return trainObject ? 0.0 : variable(Var::Distance, -1) == 0.0 ? std::max(t.leftDoors, t.rightDoors) : 0.0;
     case Var::Section:
+        if (aspect) return *aspect;
         if (section && *section < sim_.sections.size()) return sim_.sections[*section].currentAspect;
         return 0.0;
     case Var::Klaxon:

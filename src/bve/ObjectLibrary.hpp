@@ -11,9 +11,13 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace ots {
+
+class AssetPack;
 
 enum class ObjectKind : u8 { Static, Animated, Unsupported };
 enum class LoadState : u8 { Unloaded, Loading, Ready, Failed };
@@ -72,6 +76,10 @@ public:
     // `forget` (so a later request re-parses it), else stays Ready with bounds only.
     void releaseMesh(ObjectId id, bool forget);
     [[nodiscard]] static ObjectKind kindOf(const std::filesystem::path& p);
+    // A compiled object pack (bve/AssetPack): objects under its package directory load from it
+    // instead of being parsed (before the first load of any of them).
+    void addPack(std::shared_ptr<const AssetPack> pack);
+    [[nodiscard]] std::size_t packLoads() const { return packLoads_.load(); }
 
     std::atomic<u64> parseCount{0}, failCount{0};
 
@@ -81,6 +89,9 @@ private:
     std::unique_ptr<std::unique_ptr<ObjectRecord[]>[]> chunks_;
     std::atomic<u32> count_{0};
     std::unordered_map<std::string, ObjectId> index_;
+    std::vector<std::shared_ptr<const AssetPack>> packs_;
+    std::atomic<std::size_t> packLoads_{0};
+    [[nodiscard]] const AssetPack* packOf(const std::filesystem::path& path) const;
 };
 
 // .animated loader: fills `out`; state objects are interned into `lib` (not loaded).

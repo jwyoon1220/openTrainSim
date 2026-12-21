@@ -30,12 +30,15 @@ public:
     // An entry signal shows proceed while a route it starts is set.
     [[nodiscard]] bool proceed(u32 signal) const { return signal < setFrom_.size() && setFrom_[signal] > 0; }
     [[nodiscard]] static const char* name(Result r);
+    // Counts every route set or released (the signals work out their aspects again on a change).
+    [[nodiscard]] u64 version() const { return version_; }
 
 private:
     const RailSnapshot& s_;
     std::vector<bool> set_;
     std::vector<u32> lockCount_; // per switch: set routes locking it
     std::vector<u32> setFrom_;   // per signal: set routes it is the entry of
+    u64 version_ = 0;
 };
 
 } // namespace ots::rail

@@ -60,13 +60,92 @@ std::filesystem::path cloudNoiseFile() {
     if (!phx::writePngRgba(pathString(file), n, n, px.data())) log::warn("Clouds: cannot write {}", pathString(file));
     return file;
 }
+// The clouds' 3D noise (shaders/Clouds.glsl cloudVol): 64³ voxels, tileable on every axis, as an
+// atlas of 8 × 8 slices of 66² (a texel of the opposite side around each, so the bilinear lookup
+// wraps). R: Perlin-Worley (the heaps' billowed body), G, B, A: Worley at 2×, 4×, 8× that
+// frequency (inverted: 1 at the cells' centres), what erodes their edges into cauliflower.
+std::filesystem::path cloudVolumeFile() {
+    const std::filesystem::path file = userCacheDir() / "clouds" / "v1" / "volume.png";
+    if (fileExists(file)) return file;
+    constexpr int n = 64, tile = n + 2, atlas = tile * 8;
+    auto hash3 = [](int x, int y, int z, int seed) {
+        u32 h = u32(x) * 374761393u + u32(y) * 668265263u + u32(z) * 1274126177u + u32(seed) * 2246822519u;
+        h = (h ^ (h >> 13)) * 1274126177u;
+        h ^= h >> 16;
+        return h;
+    };
+    auto unit = [](u32 h) { return f32(h & 0xFFFFFF) / f32(0xFFFFFF); };
+    auto wrap = [](int i, int p) { return ((i % p) + p) % p; };
+    // gradient noise, periodic over `p` cells
+    auto perlin = [&](glm::vec3 q, int p, int seed) {
+        const glm::ivec3 c(glm::floor(q));
+        const glm::vec3 f = q - glm::vec3(c), u = f * f * f * (f * (f * 6.0f - 15.0f) + 10.0f);
+        auto grad = [&](int i, int j, int k, glm::vec3 d) {
+            const u32 h = hash3(wrap(c.x + i, p), wrap(c.y + j, p), wrap(c.z + k, p), seed);
+            const f32 th = unit(h) * 6.2831853f, z = unit(h >> 8 ^ h * 2654435761u) * 2.0f - 1.0f, r = std::sqrt(std::max(0.0f, 1.0f - z * z));
+            return glm::dot(glm::vec3(r * std::cos(th), r * std::sin(th), z), d);
+        };
+        f32 v[2][2][2];
+        for (int i = 0; i < 2; ++i)
+            for (int j = 0; j < 2; ++j)
+                for (int k = 0; k < 2; ++k) v[i][j][k] = grad(i, j, k, f - glm::vec3(i, j, k));
+        const f32 x00 = glm::mix(v[0][0][0], v[1][0][0], u.x), x10 = glm::mix(v[0][1][0], v[1][1][0], u.x);
+        const f32 x01 = glm::mix(v[0][0][1], v[1][0][1], u.x), x11 = glm::mix(v[0][1][1], v[1][1][1], u.x);
+        return glm::mix(glm::mix(x00, x10, u.y), glm::mix(x01, x11, u.y), u.z); // about −0.9 … 0.9
+    };
+    // 1 − distance to the nearest feature point (one per cell), periodic over `p` cells
+    auto worley = [&](glm::vec3 q, int p, int seed) {
+        const glm::ivec3 c(glm::floor(q));
+        f32 best = 9.0f;
+        for (int i = -1; i <= 1; ++i)
+            for (int j = -1; j <= 1; ++j)
+                for (int k = -1; k <= 1; ++k) {
+                    const glm::ivec3 cc = c + glm::ivec3(i, j, k);
+                    const u32 h = hash3(wrap(cc.x, p), wrap(cc.y, p), wrap(cc.z, p), seed);
+                    const glm::vec3 fp = glm::vec3(cc) + glm::vec3(unit(h), unit(h * 747796405u + 1u), unit(h * 2891336453u + 7u));
+                    best = std::min(best, glm::length(fp - q));
+                }
+        return std::clamp(1.0f - best, 0.0f, 1.0f);
+    };
+    auto worleyFbm = [&](glm::vec3 t, int f, int seed) {
+        return worley(t * f32(f), f, seed) * 0.625f + worley(t * f32(2 * f), 2 * f, seed + 1) * 0.25f + worley(t * f32(4 * f), 4 * f, seed + 2) * 0.125f;
+    };
+    auto remap = [](f32 v, f32 a, f32 b, f32 c, f32 d) { return c + (v - a) / (b - a) * (d - c); };
+    std::vector<u8> vox(std::size_t(n) * n * n * 4);
+    auto b8 = [](f32 v) { return u8(std::clamp(v * 255.0f + 0.5f, 0.0f, 255.0f)); };
+    for (int z = 0; z < n; ++z)
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) {
+                const glm::vec3 t = (glm::vec3(x, y, z) + 0.5f) / f32(n); // 0..1: one period
+                f32 pf = 0.0f, amp = 1.0f, norm = 0.0f;
+                for (int o = 0, f = 4; o < 4; ++o, f *= 2, amp *= 0.5f) pf += amp * perlin(t * f32(f), f, 11 + o), norm += amp;
+                pf = std::clamp(pf / norm * 0.9f + 0.5f, 0.0f, 1.0f);
+                const f32 w = worleyFbm(t, 4, 41);
+                const f32 pw = std::clamp(remap(pf, w - 1.0f, 1.0f, 0.0f, 1.0f), 0.0f, 1.0f); // Perlin-Worley
+                u8* p = &vox[((std::size_t(z) * n + std::size_t(y)) * n + std::size_t(x)) * 4];
+                p[0] = b8(pw), p[1] = b8(worleyFbm(t, 8, 61)), p[2] = b8(worleyFbm(t, 16, 71)), p[3] = b8(worleyFbm(t, 32, 81));
+            }
+    std::vector<u8> px(std::size_t(atlas) * atlas * 4);
+    for (int z = 0; z < n; ++z)
+        for (int j = 0; j < tile; ++j)
+            for (int i = 0; i < tile; ++i) {
+                const int x = wrap(i - 1, n), y = wrap(j - 1, n);
+                const u8* s = &vox[((std::size_t(z) * n + std::size_t(y)) * n + std::size_t(x)) * 4];
+                u8* d = &px[((std::size_t((z / 8) * tile + j)) * atlas + std::size_t((z % 8) * tile + i)) * 4];
+                std::copy(s, s + 4, d);
+            }
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    if (!phx::writePngRgba(pathString(file), atlas, atlas, px.data())) log::warn("Clouds: cannot write {}", pathString(file));
+    return file;
+}
 glm::vec3 unpackRgb(u32 c) { return glm::vec3(f32(c & 0xFF), f32((c >> 8) & 0xFF), f32((c >> 16) & 0xFF)) / 255.0f; }
 } // namespace
 
 bool Weather::preset(std::string_view name, Weather& w) {
     w = {};
     if (name == "clear") return true;
-    if (name == "fair") return w.cloudCover = 0.25f, true; // fair-weather cumulus
+    if (name == "fair") return w.cloudCover = 0.35f, true; // fair-weather cumulus
     if (name == "cloudy") return w.cloudCover = 0.5f, true;
     if (name == "overcast") return w.cloudCover = 1.0f, true;
     if (name == "rain") return w.cloudCover = 1.0f, w.rain = 0.6f, w.fog = 0.15f, true;
@@ -141,6 +220,8 @@ GPUFrame FrameLighting::constants(const Simulation& sim, const FrameView& view, 
         if (cloudNoise_ == kNone) cloudNoise_ = textures_.acquireRaw(pathString(cloudNoiseFile()), 256, 0.0f, JobPriority::Near);
         const u32 noiseSlot = textures_.slot(cloudNoise_, false); // (repeating sampler; 0 until loaded: no clouds yet)
         fr.skyMaps = glm::vec4(f32(starSlot), f32(gaiaSlot), settings.sky.starMapHdrScale, f32(noiseSlot));
+        if (cloudVolume_ == kNone) cloudVolume_ = textures_.acquireRaw(pathString(cloudVolumeFile()), 528, 0.0f, JobPriority::Near);
+        fr.cloudVolume = glm::vec2(f32(textures_.slot(cloudVolume_, false)), 0.0f);
         fr.fogSun = glm::vec4(skyLight_.fogSun, 1.0f);
     }
     // the openBVE background image (replaced by the physical sky)
@@ -172,9 +253,7 @@ GPUFrame FrameLighting::constants(const Simulation& sim, const FrameView& view, 
         const f32 step = f32(std::clamp(frameSeconds, 0.0, 0.5));
         wetness_ = w.rain > wetness_ ? std::min(w.rain, wetness_ + step / 60.0f) : std::max(w.rain, wetness_ - step / 600.0f);
         if (static const bool instant = std::getenv("OTS_WEATHER_INSTANT") != nullptr; instant) wetness_ = w.rain; // scripted runs: no waiting
-        constexpr double kBox = 40.0; // the precipitation particles' repeating box
         fr.weather = glm::vec4(w.cloudCover, std::min(1.0f, wetness_ * 1.2f), w.snow, w.fog > 0.0f ? 0.02f * w.fog * w.fog + 0.0005f * w.fog : 0.0f);
-        fr.precipitation = glm::vec4(f32(std::fmod(view.camera.x, kBox)), f32(std::fmod(view.camera.y, kBox)), f32(std::fmod(view.camera.z, kBox)), w.rain);
     }
     cloudConstants(fr, sim, view, settings.weather, frameSeconds);
     fr.post = glm::vec4(settings.bloom, settings.saturation, settings.contrast, settings.vignette);
@@ -199,7 +278,16 @@ void FrameLighting::cloudConstants(GPUFrame& fr, const Simulation& sim, const Fr
     const double dt = cloudTime_ < 0.0 ? 0.0 : std::clamp(sim.time - cloudTime_, 0.0, 600.0);
     cloudTime_ = sim.time;
     const double from = glm::radians(double(w.windDirection)); // the wind blows towards the opposite way
-    cloudDrift_ -= glm::dvec2(std::sin(from), std::cos(from)) * double(w.wind) * dt;
+    const glm::dvec2 wind = -glm::dvec2(std::sin(from), std::cos(from)) * double(w.wind);
+    cloudDrift_ += wind * dt;
+    // Integrate a weaker ground wind so a change in direction never teleports particles.
+    constexpr double kBox = 40.0; // Precip.vert
+    const glm::dvec2 groundWind = wind * 0.2;
+    precipDrift_ = glm::mod(precipDrift_ + groundWind * dt, glm::dvec2(kBox));
+    fr.precipWind = glm::vec2(groundWind);
+    const double fall = w.snow > w.rain ? 1.1 : 8.5;
+    const glm::dvec3 offset(precipDrift_.x, -fall * sim.time, precipDrift_.y);
+    fr.precipitation = glm::vec4(glm::vec3(glm::mod(view.camera - offset, glm::dvec3(kBox))), w.rain);
     cloudDrift_ = glm::mod(cloudDrift_, glm::dvec2(kCloudPeriod));
     const f32 c = cloudCover_, rain = std::max(w.rain, w.snow);
     const f32 stratus = glm::smoothstep(0.65f, 0.95f, c);
@@ -279,9 +367,13 @@ void FrameLighting::gatherLamps(const Simulation& sim, const FrameView& view) {
             }
             if (!p.signal || glm::length(p.position - view.camera) > 600.0) return;
             const int a = worldAspect_(*p.signal);
+            if (a < 0) return; // extinguished: no light
             Lamp l;
-            l.position = glm::vec3(p.position + p.rotation * glm::dvec3(0.0, 5.0, -0.6) - view.camera);
-            l.color = (a == 0 ? glm::vec3(1.0f, 0.08f, 0.04f) : a <= 2 ? glm::vec3(1.0f, 0.65f, 0.1f) : glm::vec3(0.15f, 1.0f, 0.55f)) * 0.004f;
+            // 3 m in front of the lens (0.6 m lit the head itself far past the eye's adaptation at night:
+            // the lens and its housing went white): it lights the ground and the mast, not the lamps
+            l.position = glm::vec3(p.position + p.rotation * glm::dvec3(0.0, 4.9, -3.0) - view.camera);
+            const bool starting = world_->signalIsStarting(*p.signal); // (stop red, 출발진행 blue)
+            l.color = (a == 0 ? glm::vec3(1.0f, 0.08f, 0.04f) : starting ? glm::vec3(0.1f, 0.35f, 1.0f) : a <= 2 ? glm::vec3(1.0f, 0.65f, 0.1f) : glm::vec3(0.15f, 1.0f, 0.55f)) * 0.0012f;
             l.range = 12.0f;
             lamps.push_back(l);
         });

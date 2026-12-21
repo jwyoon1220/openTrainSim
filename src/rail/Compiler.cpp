@@ -94,6 +94,7 @@ struct PartBuild {
         double from = 0.0, to = 0.0;
         i8 side = 0;
         bool screenDoors = false;
+        u32 number = 0;
     };
     std::vector<Platform> platforms;
     struct Sign {
@@ -104,6 +105,13 @@ struct PartBuild {
         std::string kind, text;
     };
     std::vector<Sign> signs;
+    struct Object {
+        std::string name, file, signal, platform;
+        u32 edge = 0;
+        double offset = 0.0, x = 0.0, y = 0.0, yaw = 0.0, to = 0.0, every = 0.0;
+        Direction facing = Direction::Forward;
+    };
+    std::vector<Object> objects;
     struct Neutral {
         std::string name;
         u32 edge = 0;
@@ -381,6 +389,9 @@ void Compiler::readTopology(PartBuild& p) {
     for (const JSON& s : (*j)["switches"].items()) {
         const auto sw = addSwitch(s.str("id"), int(s.num("states", 2)));
         if (!sw || !s.has("toe")) continue;
+        // its grade (번수, optional): the frog angle 1 : grade; the editor draws the lead from it
+        if (s.has("grade") && (s.num("grade", 0.0) < 6.0 || s.num("grade", 0.0) > 40.0))
+            warn(std::format("{}: switch '{}': grade {} (6–40)", where, s.str("id"), s.num("grade", 0.0)));
         // turnout shorthand: facing moves need the state, trailing moves do not
         const auto toe = localPort(p, s.str("toe"), where), normal = localPort(p, s.str("normal"), where), reverse = localPort(p, s.str("reverse"), where);
         if (!toe || !normal || !reverse) continue;
@@ -554,6 +565,12 @@ bool attributesOf(const JSON& j, EdgeAttributes& a, std::string& why) {
     if (j.has("axleLoadT")) a.axleLoad = j.num("axleLoadT", 0.0);
     if (j.has("maxHeightM")) a.maxHeight = j.num("maxHeightM", 0.0);
     if (j.has("maxWidthM")) a.maxWidth = j.num("maxWidthM", 0.0);
+    if (j.has("track")) {
+        const double n = j.num("track", 0.0);
+        if (n < 1.0 || n != std::floor(n)) return why = std::format("track {} (1, 2, …)", n), false;
+        a.track = u32(n);
+    }
+    if (j.has("main")) a.main = j.flag("main", false);
     return true;
 }
 
@@ -646,6 +663,11 @@ void Compiler::readObjects(PartBuild& p) {
             const std::string side = s.str("side", "both");
             x.side = side == "left" ? -1 : side == "right" ? 1 : 0;
             x.screenDoors = s.flag("screenDoors", false);
+            if (s.has("number")) {
+                const double n = s.num("number", 0.0);
+                if (n < 1.0 || n != std::floor(n)) error(std::format("{}: {}: number {} (1, 2, …)", where, x.name, n));
+                else x.number = u32(n);
+            }
             if (side != "left" && side != "right" && side != "both") error(std::format("{}: {}: side '{}' (left, right or both)", where, x.name, side));
             if (x.from >= x.to) error(std::format("{}: {}: from {:.3f} is not before to {:.3f}", where, x.name, x.from, x.to));
             if (offsetOk(x.edge, x.from, x.name) && offsetOk(x.edge, x.to, x.name)) p.platforms.push_back(std::move(x));
@@ -682,6 +704,35 @@ void Compiler::readObjects(PartBuild& p) {
             x.edge = *e, x.from = s.num("from", 0.0), x.to = s.num("to", 0.0);
             if (x.from >= x.to) error(std::format("{}: {}: from {:.3f} is not before to {:.3f}", where, x.name, x.from, x.to));
             if (offsetOk(x.edge, x.from, x.name) && offsetOk(x.edge, x.to, x.name)) p.neutrals.push_back(std::move(x));
+        }
+    }
+    if (const auto j = component(p, "objects", where)) {
+        std::set<std::string> seen;
+        std::set<std::string, std::less<>> platformNames;
+        for (const PartBuild::Platform& x : p.platforms) platformNames.insert(x.name);
+        for (const JSON& s : (*j)["objects"].items()) {
+            PartBuild::Object x;
+            x.name = s.str("id");
+            if (!content::isIdentifier(x.name, true) || !seen.insert(x.name).second) {
+                error(std::format("{}: object id '{}' is not a name or is used twice", where, x.name));
+                continue;
+            }
+            const auto e = localEdge(p, s["edge"], where, x.name);
+            if (!e) continue;
+            x.edge = *e, x.offset = s.num("offset", 0.0), x.x = s.num("x", 0.0), x.y = s.num("y", 0.0), x.yaw = s.num("yaw", 0.0);
+            x.every = s.num("every", 0.0), x.to = s.num("to", x.offset);
+            x.file = s.str("file"), x.signal = s.str("signal", ""), x.platform = s.str("platform", "");
+            const std::string f = s.str("facing", "forward");
+            if (f != "forward" && f != "backward") error(std::format("{}: {}: facing '{}' (forward or backward)", where, x.name, f));
+            x.facing = f == "backward" ? Direction::Backward : Direction::Forward;
+            if (!content::isPackagePath(x.file) || !x.file.starts_with("assets/")) {
+                error(std::format("{}: {}: file '{}' is not a package path under assets/", where, x.name, x.file));
+                continue;
+            }
+            if (!x.signal.empty() && !p.signalIdx.contains(x.signal)) error(std::format("{}: {}: no signal '{}' here", where, x.name, x.signal)), x.signal.clear();
+            if (!x.platform.empty() && !platformNames.contains(x.platform)) error(std::format("{}: {}: no platform '{}' here", where, x.name, x.platform)), x.platform.clear();
+            if (x.every < 0.0 || (x.every > 0.0 && x.to < x.offset)) error(std::format("{}: {}: every {:.3f} to {:.3f}", where, x.name, x.every, x.to));
+            if (offsetOk(x.edge, x.offset, x.name) && offsetOk(x.edge, x.to, x.name)) p.objects.push_back(std::move(x));
         }
     }
     if (const auto j = component(p, "blocks", where)) {
@@ -744,7 +795,7 @@ void Compiler::readObjects(PartBuild& p) {
             p.routes.push_back(std::move(rt));
         }
         for (const PartBuild::Signal& s : p.signals)
-            if (!s.used) warn(std::format("{}: signal '{}' starts or ends no route", where, s.name));
+            if (!s.used && s.kind != "block" && s.kind != "distant" && s.kind != "passing" && s.kind != "repeating") warn(std::format("{}: signal '{}' starts or ends no route", where, s.name)); // (a block signal may be automatic, a distant, passing or repeating signal has no route: it follows a main signal)
     }
     if (const auto j = component(p, "references", where)) {
         for (const JSON& s : (*j)["references"].items()) {
@@ -1204,11 +1255,19 @@ std::optional<RailSnapshot> Compiler::run() {
         }
         for (const PartBuild::Switch& w : p.switches) s.switches.push_back(sub("switch", w.name));
         for (const PartBuild::Port& x : p.ports) s.ports.push_back({sub("port", x.name), Topology::Builder::port(EdgeHandle(p.edgeBase + x.at.edge), x.at.end), {}});
+        const u32 platformBase = u32(s.platforms.size());
         for (const PartBuild::Signal& x : p.signals)
             s.signals.push_back({sub("signal", x.name), {EdgeHandle(p.edgeBase + x.edge), x.offset}, x.facing, x.kind, x.aspects, x.track});
         for (const PartBuild::Sign& x : p.signs) s.signs.push_back({sub("sign", x.name), {EdgeHandle(p.edgeBase + x.edge), x.offset}, x.facing, x.kind, x.text});
         for (const PartBuild::Neutral& x : p.neutrals) s.neutralSections.push_back({sub("neutral", x.name), EdgeHandle(p.edgeBase + x.edge), x.from, x.to});
-        for (const PartBuild::Platform& x : p.platforms) s.platforms.push_back({sub("platform", x.name), EdgeHandle(p.edgeBase + x.edge), x.from, x.to, x.side, pi, x.screenDoors});
+        for (const PartBuild::Platform& x : p.platforms) s.platforms.push_back({sub("platform", x.name), EdgeHandle(p.edgeBase + x.edge), x.from, x.to, x.side, pi, x.screenDoors, x.number});
+        for (const PartBuild::Object& x : p.objects) {
+            ObjectDef d{sub("object", x.name), {EdgeHandle(p.edgeBase + x.edge), x.offset}, x.facing, x.x, x.y, x.yaw, x.to, x.every, x.file, pi};
+            if (!x.signal.empty()) d.signal = p.signalBase + p.signalIdx.at(x.signal);
+            for (u32 k = 0; k < p.platforms.size(); ++k)
+                if (!x.platform.empty() && p.platforms[k].name == x.platform) d.platform = platformBase + k;
+            s.objects.push_back(std::move(d));
+        }
         for (const PartBuild::Block& x : p.blocks) {
             BlockDef d{sub("block", x.name), {}};
             for (const u32 e : x.edges) d.edges.emplace_back(p.edgeBase + e);

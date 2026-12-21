@@ -1,9 +1,0 @@
-// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
-{
-  "id": "kr.national.section.bugang_jochiwon",
-  "uuid": "8e3f5cd3-d21c-412c-a47e-743b202dc33a",
-  "frame": { "origin": [36.56189131, 127.32148371, 55.249] },
-  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "signals": "schematic" },
-  "verification": "unverified",
-  "existence": "existing"
-}

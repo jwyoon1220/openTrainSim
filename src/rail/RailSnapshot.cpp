@@ -125,11 +125,21 @@ void RailSnapshot::finish() {
         for (const SwitchCond& c : routes[r].switches)
             if (c.sw.index() < onSwitch.size()) onSwitch[c.sw.index()].emplace_back(c.state, r);
     }
+    // two routes one after the other (the first ends at the signal the second starts from, on the
+    // signal's edge, the same way) share that edge in two parts, before and beyond the signal:
+    // not a conflict (an arrival route and the departure route on from its platform)
+    auto oneAfter = [&](u32 a, u32 b, u32 e) {
+        const RouteDef &x = routes[a], &y = routes[b];
+        return x.exit && *x.exit == y.entry && !x.path.empty() && !y.path.empty() && x.path.back().edge.index() == e && y.path.front().edge.index() == e &&
+               x.path.back().dir == y.path.front().dir && std::ranges::count(x.path, x.path.back()) == 1 && std::ranges::count(y.path, y.path.front()) == 1;
+    };
     std::vector<std::pair<u32, u32>> pairs;
-    for (const std::vector<u32>& rs : onEdge)
+    for (u32 e = 0; e < onEdge.size(); ++e) {
+        const std::vector<u32>& rs = onEdge[e];
         for (std::size_t i = 0; i < rs.size(); ++i)
             for (std::size_t j = i + 1; j < rs.size(); ++j)
-                if (rs[i] != rs[j]) pairs.emplace_back(std::min(rs[i], rs[j]), std::max(rs[i], rs[j]));
+                if (rs[i] != rs[j] && !oneAfter(rs[i], rs[j], e) && !oneAfter(rs[j], rs[i], e)) pairs.emplace_back(std::min(rs[i], rs[j]), std::max(rs[i], rs[j]));
+    }
     for (const auto& rs : onSwitch)
         for (std::size_t i = 0; i < rs.size(); ++i)
             for (std::size_t j = i + 1; j < rs.size(); ++j)

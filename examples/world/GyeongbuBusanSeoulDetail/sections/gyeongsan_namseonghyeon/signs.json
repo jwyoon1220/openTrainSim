@@ -1,0 +1,37 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signs": [
+    { "id": "g1", "edge": "e2", "offset": 5, "facing": "forward", "kind": "speed", "text": "120" },
+    { "id": "g2", "edge": "e3", "offset": 5, "facing": "forward", "kind": "speed", "text": "130" },
+    { "id": "g3", "edge": "e4", "offset": 5, "facing": "forward", "kind": "speed", "text": "130" },
+    { "id": "g4", "edge": "e9", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g5", "edge": "e11", "offset": 5, "facing": "forward", "kind": "speed", "text": "140" },
+    { "id": "g6", "edge": "e13", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g7", "edge": "e14", "offset": 5, "facing": "forward", "kind": "speed", "text": "130" },
+    { "id": "g8", "edge": "e15", "offset": 5, "facing": "forward", "kind": "speed", "text": "120" },
+    { "id": "g9", "edge": "e18", "offset": 5, "facing": "forward", "kind": "speed", "text": "135" },
+    { "id": "g10", "edge": "e19", "offset": 5, "facing": "forward", "kind": "speed", "text": "150" },
+    { "id": "g11", "edge": "e20", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g12", "edge": "e23", "offset": 5, "facing": "forward", "kind": "speed", "text": "140" },
+    { "id": "g13", "edge": "e24", "offset": 5, "facing": "forward", "kind": "speed", "text": "130" },
+    { "id": "g14", "edge": "e29", "offset": 257.56, "facing": "forward", "kind": "buffer" },
+    { "id": "g15", "edge": "e32", "offset": 227.6, "facing": "forward", "kind": "buffer" },
+    { "id": "g16", "edge": "e33", "offset": 5, "facing": "forward", "kind": "speed", "text": "120" },
+    { "id": "g17", "edge": "e34", "offset": 5, "facing": "forward", "kind": "speed", "text": "130" },
+    { "id": "g18", "edge": "e37", "offset": 5, "facing": "forward", "kind": "speed", "text": "150" },
+    { "id": "g19", "edge": "e45", "offset": 5, "facing": "forward", "kind": "speed", "text": "130" },
+    { "id": "g20", "edge": "e46", "offset": 5, "facing": "forward", "kind": "speed", "text": "150" },
+    { "id": "g21", "edge": "e49", "offset": 5, "facing": "forward", "kind": "speed", "text": "130" },
+    { "id": "g22", "edge": "e50", "offset": 5, "facing": "forward", "kind": "speed", "text": "120" },
+    { "id": "g23", "edge": "e58", "offset": 5, "facing": "forward", "kind": "speed", "text": "130" },
+    { "id": "g24", "edge": "e59", "offset": 5, "facing": "forward", "kind": "speed", "text": "135" },
+    { "id": "g25", "edge": "e61", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g26", "edge": "e62", "offset": 5, "facing": "forward", "kind": "speed", "text": "110" },
+    { "id": "g27", "edge": "e4", "offset": 719.4, "facing": "forward", "kind": "stop", "text": "15" },
+    { "id": "g28", "edge": "e27", "offset": 717.32, "facing": "forward", "kind": "stop", "text": "14" },
+    { "id": "g29", "edge": "e27", "offset": 437.37, "facing": "backward", "kind": "stop", "text": "14" },
+    { "id": "g30", "edge": "e7", "offset": 369.79, "facing": "forward", "kind": "stop", "text": "12" },
+    { "id": "g31", "edge": "e7", "offset": 139.75, "facing": "backward", "kind": "stop", "text": "12" },
+    { "id": "g32", "edge": "e54", "offset": 558.85, "facing": "forward", "kind": "stop", "text": "14" }
+  ]
+}

@@ -12,8 +12,10 @@
 // OTS_NO_EXTERNAL_ASSETS=1 ignores it (tools/visual-regression.sh).
 // Thread-safe: meshes are built on loader threads.
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace ots::assets {
 
@@ -26,9 +28,13 @@ struct TextureSet {
 // `roughMin` … 1; null if it is not there.
 const TextureSet* texture(std::string_view id, double tile, double roughMin = 0.0);
 
-// The screen doors' sounds: the downloaded recording if there is one, else a synthesised one
-// written once into the user cache. `which`: "psd-open", "psd-close", "psd-chime" (the closing
-// warning, always synthesised).
+// The game's own screen-door sounds (a world's operator may name its own: world.json "operator"):
+// the downloaded door motor recording if there is one, else a synthesised one written once into
+// the user cache. `which`: "psd-open", "psd-close", "psd-chime" (the closing warning, always
+// synthesised: a recorded chime is an operator's).
 std::filesystem::path sound(std::string_view which);
+// The ambience recordings of a category, data/assets/sounds/ambience/<category>/*.wav, sorted
+// (empty without them: the ambience is then synthesised; docs/ambience.md).
+[[nodiscard]] std::vector<std::filesystem::path> ambienceClips(std::string_view category);
 
 } // namespace ots::assets

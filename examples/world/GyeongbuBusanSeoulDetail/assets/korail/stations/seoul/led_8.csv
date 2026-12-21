@@ -1,0 +1,14 @@
+; 서울역 출입문 위 LED 8쪽
+CreateMeshBuilder
+AddVertex, 0.677, 2.3117, -0.65
+AddVertex, 0.677, 2.3117, 0.65
+AddVertex, 0.677, 2.5283, 0.65
+AddVertex, 0.677, 2.5283, -0.65
+AddFace2, 0, 1, 2, 3
+SetColor, 255, 255, 255
+LoadTexture, ../../textures/st_seoul_led.png
+SetTextureCoordinates, 0, 0, 1
+SetTextureCoordinates, 1, 1, 1
+SetTextureCoordinates, 2, 1, 0.8889
+SetTextureCoordinates, 3, 0, 0.8889
+SetBlendMode, Additive

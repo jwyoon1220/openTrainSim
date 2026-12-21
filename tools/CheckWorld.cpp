@@ -3,6 +3,7 @@
 //                                         cache, GeoJSON, schematic, route finding
 //   --world-route <world.json> [out]      the world's "drive" as a native route (built and checked)
 //   --world-selftest                      the spec's §16 cases on built-in packages
+#include "bve/AssetPack.hpp"
 #include "CheckWorld.hpp"
 
 #include "content/PackageSet.hpp"
@@ -157,6 +158,7 @@ bool writeFile(const std::string& path, const std::string& text) {
 int compileCheck(std::span<const std::string_view> a) {
     std::vector<std::string> inputs, selects;
     std::optional<std::string> cacheDir, geojson, schematic, refName;
+    bool pack = false; // --pack: each directory package's models compiled into its assets.otsassets
     std::vector<std::string> path;
     VehicleProfile vehicle;
     i18n::Catalog catalog;
@@ -164,6 +166,7 @@ int compileCheck(std::span<const std::string_view> a) {
         auto next = [&]() { return i + 1 < a.size() ? std::string(a[++i]) : std::string(); };
         if (a[i] == "--select") selects.push_back(next());
         else if (a[i] == "--cache") cacheDir = next();
+        else if (a[i] == "--pack") pack = true;
         else if (a[i] == "--geojson") geojson = next();
         else if (a[i] == "--schematic") schematic = next();
         else if (a[i] == "--ref") refName = next();
@@ -194,6 +197,25 @@ int compileCheck(std::span<const std::string_view> a) {
         return 1;
     }
     const RailSnapshot& s = *r.snapshot;
+    // the packages' models (assets/) compiled with the world (bve/AssetPack)
+    for (const content::LoadedPackage& p : w.set.packages) {
+        const auto dir = p.source->directory();
+        if (!dir) continue;
+        AssetPackStats st;
+        const std::filesystem::path cache = cacheDir ? std::filesystem::path(*cacheDir) : std::filesystem::temp_directory_path() / "ots-world";
+        const auto made = ensureAssetPack({*dir, cache, pack}, &st);
+        if (!made) {
+            w.report.errors.push_back(std::format("{}: models: {}", p.manifest.id.str(), made.error()));
+            continue;
+        }
+        if (!*made) continue;
+        for (const std::string& x : st.problems) w.report.warnings.push_back(std::format("{}: models: {}", p.manifest.id.str(), x));
+        if (st.objects + st.failed > 0)
+            phx::log::info("compile: {}: {} models compiled ({} animated, {} failed), {} KB of text → {} KB{}", p.manifest.id.str(), st.objects, st.animated, st.failed,
+                           st.sourceBytes / 1024, st.packBytes / 1024, pack ? " (assets.otsassets)" : "");
+        else phx::log::info("compile: {}: models from {} entries (already compiled)", p.manifest.id.str(), (*made)->size());
+        if (st.failed > 0) w.report.errors.push_back(std::format("{}: {} models do not compile", p.manifest.id.str(), st.failed));
+    }
     const MacroVerification mv = verifyMacro(s, w.macro, w.report);
     for (const std::string& x : w.report.warnings) phx::log::warn("compile: {}", x);
     for (const std::string& x : w.report.errors) phx::log::error("compile: {}", x);
@@ -307,7 +329,8 @@ struct WorldTrafficRun {
     std::unique_ptr<Simulation> sim;
     std::unique_ptr<world::WorldSession> session;
 };
-Expected<WorldTrafficRun> startWorldTraffic(const std::filesystem::path& worldFile, const TrainDef& def, const TrafficConfig& tc, ObjectLibrary& lib, std::string start = {}) {
+Expected<WorldTrafficRun> startWorldTraffic(const std::filesystem::path& worldFile, const TrainDef& def, const TrafficConfig& tc, ObjectLibrary& lib, std::string start = {},
+                                            double startTime = 8.0 * 3600.0) {
     if (tc.trains.empty()) return Unexpected(std::string("no trains"));
     WorldTrafficRun w;
     if (start.empty()) start = tc.trains.front().options.from; // (a timetable's trains have none: give it)
@@ -315,7 +338,7 @@ Expected<WorldTrafficRun> startWorldTraffic(const std::filesystem::path& worldFi
     if (!run) return Unexpected(run.error());
     w.run = std::move(*run);
     w.route = std::make_unique<Route>(world::emptyRoute(*w.run, worldFile));
-    w.route->startTime = 8.0 * 3600.0;
+    w.route->startTime = startTime;
     w.sim = std::make_unique<Simulation>(*w.route, def);
     for (const TrafficEntry& e : tc.trains) w.sim->addTraffic(def, e.options);
     w.session = std::make_unique<world::WorldSession>(*w.run);
@@ -335,18 +358,178 @@ std::string whereIs(const WorldTrafficRun& w, const TrafficTrain& t) {
 }
 } // namespace
 
-// --world-traffic <world.json> <train folder> <traffic.json> [minutes] [start]: the world's AI trains alone
+// --world-traffic <world.json> <train folder> <traffic.json> [minutes] [start] [HH:MM]: the world's AI trains alone
 // (start: where the world opens, needed when the first train is timetabled).
+// --world-signals <world.json> [start] [reach m]: how the signals guard the switches. A switch no
+// interlocking route sets is thrown by whoever runs over it; one approached (each way a train
+// arrives by: along its toe, or along a leg) with no signal within `reach` m behind it is guarded
+// by none, and a train stopping at the nearest one may still stand in the other tracks' way.
+int worldSignals(std::span<const std::string_view> a) {
+    ObjectLibrary lib;
+    auto run = world::openWorld(std::filesystem::path(std::string(a[0])), a.size() > 1 ? std::string(a[1]) : std::string(), lib);
+    if (!run) return phx::log::error("world-signals: {}", run.error()), 1;
+    const rail::RailSnapshot& s = *(*run)->snapshot;
+    const double reach = a.size() > 2 ? std::atof(std::string(a[2]).c_str()) : 400.0;
+    std::vector<char> routed(s.switches.size(), 0);
+    for (const rail::RouteDef& r : s.routes)
+        for (const rail::SwitchCond& c : r.switches) routed[c.sw.index()] = 1;
+    // the ports a train exits an edge by, looking along its way from every signal, within reach
+    // (the port where it arrives at a switch: along the toe, or along a leg)
+    std::set<u32> reached;
+    for (const rail::SignalDef& sg : s.signals) {
+        std::vector<std::pair<rail::DirectedTrackPosition, double>> todo{{{sg.at, sg.facing}, 0.0}};
+        std::set<std::pair<u32, int>> seen;
+        while (!todo.empty()) {
+            auto [at, run] = todo.back();
+            todo.pop_back();
+            if (!seen.insert({at.at.edge.index(), at.dir == rail::Direction::Forward ? 1 : 0}).second) continue;
+            const double len = s.topology.edge(at.at.edge).length;
+            run += at.dir == rail::Direction::Forward ? len - at.at.offset : at.at.offset;
+            if (run > reach) continue;
+            const rail::PortHandle out = rail::Topology::exitPort(at.at.edge, at.dir);
+            reached.insert(out.index());
+            for (const auto& t : s.topology.transitionsFrom(out)) {
+                const rail::EdgeHandle e(t.to.index() / 2);
+                const bool fromStart = t.to.index() % 2 == 0;
+                todo.push_back({{{e, fromStart ? 0.0 : s.topology.edge(e).length}, fromStart ? rail::Direction::Forward : rail::Direction::Backward}, run});
+            }
+        }
+    }
+    // per switch: the ports its edges end at (toe: more than one way on; legs: the ways on)
+    struct Counts {
+        int switches = 0, unrouted = 0, toes = 0, legs = 0;
+    };
+    std::map<std::string, Counts> byPart;
+    Counts total;
+    std::vector<char> seenSwitch(s.switches.size(), 0);
+    for (u32 e = 0; e < s.edges.size(); ++e)
+        for (const auto end : {rail::EdgeEnd::Start, rail::EdgeEnd::End}) {
+            const rail::PortHandle p = rail::Topology::Builder::port(rail::EdgeHandle(e), end);
+            const auto ways = s.topology.transitionsFrom(p);
+            std::set<u32> sws;
+            for (const auto& t : ways)
+                for (const rail::SwitchCond& c : s.topology.conditions(t)) sws.insert(c.sw.index());
+            for (const u32 sw : sws) {
+                Counts& b = byPart[s.parts[s.edgePart[e]].id.str()];
+                if (!seenSwitch[sw]) seenSwitch[sw] = 1, ++b.switches, ++total.switches, b.unrouted += !routed[sw], total.unrouted += !routed[sw];
+                // the toe's port (the end with more than one way on, through this switch), or a leg's
+                // (the end a way on the switch arrives at): a train arriving at the switch exits by it
+                // (an edge trains run one way only has a toe, or a leg, no train arrives by the other way)
+                const auto allowed = s.attributes[e].allowed;
+                const bool arrives = allowed == rail::AllowedDirection::Both || (end == rail::EdgeEnd::End) == (allowed == rail::AllowedDirection::Forward);
+                if (ways.size() > 1 && arrives) b.toes += !reached.contains(p.index()), total.toes += !reached.contains(p.index());
+                if (ways.size() > 1 && arrives && !reached.contains(p.index()) && std::getenv("OTS_SIGNALS_LIST"))
+                    phx::log::info("  toe unguarded: {} {} ({:.0f} m, track {})", s.edges[e].str(), end == rail::EdgeEnd::Start ? "start" : "end", s.topology.edge(rail::EdgeHandle(e)).length, s.attributes[e].track);
+                for (const auto& t : ways)
+                    for (const rail::SwitchCond& c : s.topology.conditions(t))
+                        if (c.sw.index() == sw && ways.size() > 1) {
+                            ++b.legs, ++total.legs;
+                            (void)c;
+                        }
+            }
+        }
+    // legs: a way on from the toe arrives at the leg's port `t.to` (entered); a train coming the
+    // other way exits the leg edge by that port
+    int legsTotal = 0, legsUnguarded = 0;
+    std::map<std::string, std::pair<int, int>> legsByPart;
+    for (u32 e = 0; e < s.edges.size(); ++e)
+        for (const auto end : {rail::EdgeEnd::Start, rail::EdgeEnd::End}) {
+            const rail::PortHandle p = rail::Topology::Builder::port(rail::EdgeHandle(e), end);
+            const auto ways = s.topology.transitionsFrom(p);
+            if (ways.size() < 2) continue;
+            std::set<u32> done;
+            for (const auto& t : ways) {
+                if (s.topology.conditions(t).empty() || !done.insert(t.to.index()).second) continue;
+                auto& c = legsByPart[s.parts[s.edgePart[e]].id.str()];
+                ++c.first, ++legsTotal;
+                const rail::EdgeHandle le0(t.to.index() / 2);
+                const auto lallowed = s.attributes[le0.index()].allowed;
+                // (arriving at the switch along a leg: out through the port `t.to`)
+                const bool larrives = lallowed == rail::AllowedDirection::Both || (t.to.index() % 2 == 1) == (lallowed == rail::AllowedDirection::Forward);
+                if (!larrives) { --c.first, --legsTotal; continue; }
+                if (!reached.contains(t.to.index())) {
+                    ++c.second, ++legsUnguarded;
+                    if (std::getenv("OTS_SIGNALS_LIST")) {
+                        const rail::EdgeHandle le(t.to.index() / 2);
+                        phx::log::info("  leg unguarded: {} {} ({:.0f} m, one way {})", s.edges[le.index()].str(), t.to.index() % 2 == 0 ? "start" : "end", s.topology.edge(le).length, s.attributes[le.index()].allowed == rail::AllowedDirection::Both ? "no" : "yes");
+                    }
+                }
+            }
+        }
+    for (const auto& [part, b] : byPart) {
+        const auto lg = legsByPart[part];
+        if (b.unrouted || b.toes || lg.second) phx::log::info("world-signals {:<62} switches {:3}  no route {:3}  toe unguarded {:3}  legs {:3} unguarded {:3}", part, b.switches, b.unrouted, b.toes, lg.first, lg.second);
+    }
+    phx::log::info("world-signals: {} switches, {} in no route; approached with no signal within {:.0f} m: {} toes, {} of {} legs", total.switches, total.unrouted, reach, total.toes, legsUnguarded, legsTotal);
+    return 0;
+}
+
 int worldTraffic(std::span<const std::string_view> a) {
     ObjectLibrary lib;
     const auto def = loadTrain(std::filesystem::path(std::string(a[1])), lib);
     if (!def) return phx::log::error("world-traffic: {}", def.error()), 1;
     const auto tc = loadTrafficConfig(std::filesystem::path(std::string(a[2])));
     if (!tc) return phx::log::error("world-traffic: {}", tc.error()), 1;
-    auto w = startWorldTraffic(std::filesystem::path(std::string(a[0])), *def, *tc, lib, a.size() > 4 ? std::string(a[4]) : std::string());
+    double startTime = 8.0 * 3600.0; // [HH:MM] the clock it starts at (08:00)
+    if (a.size() > 5) {
+        int h = 0, m = 0;
+        if (std::sscanf(std::string(a[5]).c_str(), "%d:%d", &h, &m) != 2) return phx::log::error("world-traffic: start time '{}' is not HH:MM", a[5]), 1;
+        startTime = h * 3600.0 + m * 60.0;
+    }
+    auto w = startWorldTraffic(std::filesystem::path(std::string(a[0])), *def, *tc, lib, a.size() > 4 ? std::string(a[4]) : std::string(), startTime);
     if (!w) return phx::log::error("world-traffic: {}", w.error()), 1;
     const double minutes = a.size() > 3 ? std::atof(std::string(a[3]).c_str()) : 15.0;
+    // trains running into each other: two trains' cars nearer than a car's width (their centre
+    // lines, 2.8 m: a car is about 3 m wide), checked every second; each pair told once
+    std::set<std::pair<std::string, std::string>> clashes;
+    double nextClash = 0.0;
+    auto checkClashes = [&] {
+        struct Seg {
+            glm::dvec3 a, b;
+            const TrafficTrain* t;
+            double x; // its train coordinate (the front end of the piece)
+        };
+        std::vector<Seg> segs;
+        for (const TrafficTrain& tr : w->sim->traffic) {
+            if (!tr.active()) continue;
+            const TrainSim& ts = tr.train(); // (along its track: a meso train's cars are not posed)
+            glm::dvec3 prev = ts.trackPose(ts.front).position;
+            for (double x = ts.front - 10.0;; x -= 10.0) {
+                const glm::dvec3 p = ts.trackPose(std::max(x, ts.rear())).position;
+                segs.push_back({prev, p, &tr, x + 10.0});
+                prev = p;
+                if (x <= ts.rear()) break;
+            }
+        }
+        auto dist = [](const Seg& p, const Seg& q) { // (segment to segment, sampled every metre)
+            double best = 1e30;
+            const double n = std::max(1.0, std::ceil(glm::distance(p.a, p.b)));
+            for (double i = 0.0; i <= n; i += 1.0) {
+                const glm::dvec3 x = p.a + (p.b - p.a) * (i / n), ab = q.b - q.a;
+                const double t = std::clamp(glm::dot(x - q.a, ab) / std::max(1e-9, glm::dot(ab, ab)), 0.0, 1.0);
+                const glm::dvec3 y = q.a + ab * t;
+                if (std::abs(x.y - y.y) < 4.0) best = std::min(best, std::hypot(x.x - y.x, x.z - y.z));
+            }
+            return best;
+        };
+        for (std::size_t i = 0; i < segs.size(); ++i)
+            for (std::size_t j = i + 1; j < segs.size(); ++j) {
+                if (segs[i].t == segs[j].t || glm::distance(0.5 * (segs[i].a + segs[i].b), 0.5 * (segs[j].a + segs[j].b)) > 30.0) continue;
+                if (const double d = dist(segs[i], segs[j]); d < 2.8) {
+                    auto key = std::minmax(std::string(segs[i].t->name()), std::string(segs[j].t->name()));
+                    if (clashes.insert(key).second) {
+                        auto under = [&](const Seg& sg) { // the edge under the piece's front end
+                            const auto at = static_cast<const world::WorldFollower*>(sg.t->train().follower())->at(sg.x);
+                            return std::format("{} {:.0f} m", w->run->snapshot->edges[at.at.edge.index()].str(), at.at.offset);
+                        };
+                        phx::log::warn("world-traffic {:02}:{:02} clash: {} and {} ({:.1f} m apart; fronts {} / {}; where they touch {} / {})", int(w->sim->time / 3600), int(std::fmod(w->sim->time, 3600) / 60),
+                                       segs[i].t->name(), segs[j].t->name(), d, whereIs(*w, *segs[i].t), whereIs(*w, *segs[j].t), under(segs[i]), under(segs[j]));
+                    }
+                }
+            }
+    };
     for (double t = 0.0, next = 0.0; t <= minutes * 60.0; t += 1.0 / 30.0) {
+        if (t >= nextClash) nextClash += 1.0, checkClashes();
         if (t >= next) {
             next += 60.0;
             for (const TrafficTrain& tr : w->sim->traffic)
@@ -356,6 +539,7 @@ int worldTraffic(std::span<const std::string_view> a) {
         w->sim->update(1.0 / 30.0);
         w->session->afterStep(*w->sim);
     }
+    phx::log::info("world-traffic: {} pairs of trains ran into each other", clashes.size());
     return 0;
 }
 
@@ -1766,7 +1950,7 @@ void kilometrePostTests(const std::filesystem::path& examples) {
     for (const KmPost& kp : kmPostsBetween(2.05, 0.9)) posts += std::format("{}{}{} ", kp.major ? "K" : "m", kp.number, kp.major ? "" : "");
     const bool postList = posts == "K1 m2 m4 m6 m8 K2 ";
     const bool format = postList && kilometrePost(12.345) == "12k345" && kilometrePost(0.0) == "0k000" && kilometrePost(-0.12) == "-0k120" && kilometrePost(0.0004) == "0k000" &&
-                        kilometrePost(123.9996) == "124k000" && kilometrePostLabel("경부선", "서울", 3.2) == "경부선 서울 기점 3k200" && kilometrePostLabel("본선", "", 1.0) == "본선 1k000";
+                        kilometrePost(123.9996) == "124k000" && kilometrePostLabel("경부선", 3.2) == "경부선 3k200" && kilometrePostLabel("경부고속선", 1.0) == "경부고속선 1k000";
     ObjectLibrary lib;
     const auto def = loadTrain(examples.parent_path() / "trains" / "test-emu", lib);
     if (!def) return expect(false, "kilometre post: the test train loads");
@@ -1782,7 +1966,7 @@ void kilometrePostTests(const std::filesystem::path& examples) {
     const auto at = (*run)->player->at(sim.train->lead()).at;
     const double want = 0.3 + 0.2 * at.offset / (*run)->snapshot->topology.edge(at.edge).length;
     const std::string label = sim.chainageHook ? sim.chainageHook(*sim.train).value_or("") : "";
-    expect(format && label == kilometrePostLabel("본선(예제)", "알파", want),
+    expect(format && label == kilometrePostLabel("본선(예제)", want),
            std::format("kilometre post: 12k345 format and the posts ({}) {}, world mode \"{}\"", posts, format, label));
     // the world's scene puts them up along its line references (alpha 0–0.5 km, the section on)
     {
@@ -1793,7 +1977,11 @@ void kilometrePostTests(const std::filesystem::path& examples) {
         std::size_t km = 0, metre = 0;
         scene.forEach([&](const world::ScenePlacement& pl) {
             const std::string key = slib[pl.object].path.string();
-            km += key.find("km-post/km/") != std::string::npos, metre += key.find("km-post/m/") != std::string::npos;
+            // "km-post/<km>/<hundreds digit>": a whole km has digit 0, a 200 m post 2 4 6 8
+            if (const auto at = key.find("km-post/"); at != std::string::npos) {
+                const auto slash = key.rfind('/');
+                (key.compare(slash + 1, 1, "0") == 0 ? km : metre) += 1; // (the path ends "…/<digit>.csv")
+            }
         });
         expect(km >= 1 && metre >= 3, std::format("kilometre posts in the world scene: {} km posts, {} metre posts", km, metre));
     }
@@ -1880,9 +2068,142 @@ void worldRuntimeTrafficTests(const std::filesystem::path& examples) {
     check("double track", examples / "DoubleTrack" / "DoubleTrack.world.json", examples / "DoubleTrack" / "World.traffic.json", "");
 }
 
+void signalAspectTests() {
+    const std::array<std::array<int, 6>, 4> expected{{{{0, 4, 4, 4, 4, 4}}, {{0, 2, 4, 4, 4, 4}},
+                                                       {{0, 2, 3, 4, 4, 4}}, {{0, 1, 2, 3, 4, 4}}}};
+    bool ok = true, blackout = true;
+    for (int kinds = 2; kinds <= 5; ++kinds) for (int clear = 0; clear <= 5; ++clear) {
+        Topology::Builder b;
+        auto node = b.addNode();
+        const int count = std::max(1, clear);
+        EdgeHandle previous;
+        for (int i = 0; i < count; ++i) {
+            auto next = b.addNode();
+            auto edge = b.addEdge(node, next, 100.0);
+            if (i) b.addTransition(Topology::Builder::port(previous, EdgeEnd::End), Topology::Builder::port(edge, EdgeEnd::Start));
+            previous = edge; node = next;
+        }
+        auto topology = b.build();
+        if (!topology) { ok = false; continue; }
+        RailSnapshot snapshot;
+        snapshot.topology = std::move(*topology);
+        snapshot.edges.resize(count);
+        SignalDef signal; signal.at = {EdgeHandle(0), 0.0}; signal.aspects = u8(kinds);
+        snapshot.signals.push_back(signal);
+        world::WorldTrack track(snapshot, {});
+        world::WorldSignals signals(track);
+        world::WorldFollower follower(track);
+        follower.startAt({{EdgeHandle(0), 50.0}, Direction::Forward});
+        follower.place(50.0, 10.0);
+        std::vector<world::TrainOnTrack> trains;
+        if (!clear) trains.push_back({&follower, 40.0, 50.0});
+        signals.update(trains);
+        ok &= signals.aspect(0) == expected[kinds - 2][clear];
+        const std::vector<std::vector<int>> lists{{0, 4}, {0, 2, 4}, {0, 2, 3, 4}, {0, 1, 2, 3, 4}};
+        ok &= signals.aspectsOf(0) == lists[kinds - 2];
+        if (clear) {
+            const int before = signals.aspect(0);
+            signals.setExtinguished(0, true);
+            signals.update(trains);
+            blackout &= signals.extinguished(0) && signals.aspect(0) == 0 && signals.ownAspect(0) == 0;
+            signals.setExtinguished(0, false);
+            blackout &= !signals.extinguished(0) && signals.aspect(0) == before;
+        }
+    }
+    expect(ok, "signal aspects: clear block tables for 2, 3, 4 and 5 aspects");
+    expect(blackout, "signal blackout: stop immediately, restore calculated aspect");
+    auto json = JSON::parse(R"({"format":"ots-world","formatVersion":1,"operator":{"aspectSpeeds":[0,25,45,65,null],"aspectSpeedsByKinds":{"4":{"2":40,"3":60,"4":null},"5":{"3":70}}}})");
+    auto config = json ? content::parseWorld(*json, {}) : Expected<content::WorldConfig>(Unexpected(json.error()));
+    expect(config && std::abs(config->rules.speedFor(4, 2) * 3.6 - 40) < 1e-8 &&
+           std::abs(config->rules.speedFor(4, 3) * 3.6 - 60) < 1e-8 && std::isinf(config->rules.speedFor(4, 4)) &&
+           std::abs(config->rules.speedFor(5, 3) * 3.6 - 70) < 1e-8 && std::abs(config->rules.speedFor(3, 2) * 3.6 - 45) < 1e-8,
+           "operator: aspect count overrides and legacy fallback");
+}
+
+void newSignalKindTests() {
+    auto files = detailFiles();
+    files["facilities/one/signals.json"] = R"({"signals":[
+        {"id":"d","edge":"e1","offset":10,"kind":"distant"},
+        {"id":"r","edge":"e1","offset":20,"kind":"repeating"},
+        {"id":"h","edge":"e1","offset":200,"kind":"home"}]})";
+    Built package = build({macroFiles(), files});
+    bool packageOk = false;
+    if (package.result.snapshot) {
+        const auto& s = *package.result.snapshot;
+        const auto d = s.findSignal(*content::parseAddress("zz.test.station.one:signal.d"));
+        const auto r = s.findSignal(*content::parseAddress("zz.test.station.one:signal.r"));
+        const auto h = s.findSignal(*content::parseAddress("zz.test.station.one:signal.h"));
+        if (d && r && h) {
+            world::WorldTrack track(s, {}); world::WorldSignals signals(track);
+            signals.update({});
+            packageOk = signals.aspect(*d) == 4 && signals.aspect(*r) == 4;
+            signals.setExtinguished(*h, true);
+            packageOk &= signals.aspect(*d) == 2 && signals.aspect(*r) == 0;
+        }
+    }
+    expect(packageOk, "new signal kinds: in-memory package and extinguished main signal");
+    bool restricted = true;
+    for (int clear = 1; clear <= 3; ++clear) {
+        Topology::Builder chain;
+        auto node = chain.addNode(); EdgeHandle previous;
+        for (int i = 0; i < 5; ++i) {
+            auto next = chain.addNode(); auto edge = chain.addEdge(node, next, 100.0);
+            if (i) chain.addTransition(Topology::Builder::port(previous, EdgeEnd::End), Topology::Builder::port(edge, EdgeEnd::Start));
+            previous = edge; node = next;
+        }
+        auto built = chain.build();
+        if (!built) { restricted = false; continue; }
+        RailSnapshot s; s.topology = std::move(*built); s.edges.resize(5);
+        SignalDef repeat; repeat.kind = "repeating"; repeat.at = {EdgeHandle(0), 0}; s.signals.push_back(repeat);
+        SignalDef main; main.kind = "home"; main.at = {EdgeHandle(0), 10}; main.aspects = 5; s.signals.push_back(main);
+        world::WorldTrack t(s, {}); world::WorldSignals sig(t); world::WorldFollower f(t);
+        f.startAt({{EdgeHandle(u32(clear)), 50}, Direction::Forward}); f.place(50, 10);
+        sig.update({{&f, 40, 50}});
+        restricted &= sig.aspect(1) == clear && sig.aspect(0) == 2;
+    }
+    expect(restricted, "new signal kinds: repeating maps aspects 1, 2 and 3 to 2");
+    Topology::Builder builder;
+    auto a = builder.addNode(), b = builder.addNode();
+    builder.addEdge(a, b, 2500.0);
+    auto topology = builder.build();
+    if (!topology) { expect(false, "new signal kinds: topology"); return; }
+    RailSnapshot snapshot;
+    snapshot.topology = std::move(*topology);
+    snapshot.edges.resize(1);
+    auto add = [&](std::string kind, double offset, Direction facing = Direction::Forward) {
+        SignalDef s; s.kind = std::move(kind); s.at = {EdgeHandle(0), offset}; s.facing = facing; s.aspects = 2;
+        snapshot.signals.push_back(s);
+    };
+    add("distant", 0); add("passing", 0); add("repeating", 500);
+    add("home", 1000); add("starting", 1200); add("protecting", 1400);
+    add("calling_on", 1600); add("calling_on", 1700); add("protecting", 1800);
+    add("distant", 2300, Direction::Backward);
+    RouteDef home; home.entry = 3; home.path.push_back({EdgeHandle(0), Direction::Forward}); snapshot.routes.push_back(home);
+    RouteDef calling; calling.entry = 6; calling.path.push_back({EdgeHandle(0), Direction::Forward}); snapshot.routes.push_back(calling);
+    RouteDef protecting; protecting.entry = 8; protecting.path.push_back({EdgeHandle(0), Direction::Forward}); snapshot.routes.push_back(protecting);
+    world::WorldTrack track(snapshot, {});
+    world::WorldSignals signals(track);
+    signals.update({});
+    bool clear = signals.aspect(0) == 4 && signals.aspect(1) == 4 && signals.aspect(2) == 4 &&
+                 signals.aspect(5) == 0 && signals.aspect(6) == 1 && signals.aspect(7) == 0 && signals.aspect(8) == 4 && signals.aspect(9) == 2;
+    signals.setExtinguished(3, true);
+    bool off = signals.aspect(0) == 2 && signals.aspect(1) == 4 && signals.aspect(2) == 0;
+    signals.setExtinguished(3, false);
+    world::WorldFollower follower(track);
+    follower.startAt({{EdgeHandle(0), 2000}, Direction::Forward}); follower.place(2000, 10);
+    signals.update({{&follower, 1990, 2000}});
+    bool occupied = signals.aspect(0) == 2 && signals.aspect(1) == 2 && signals.aspect(2) == 0 &&
+                    signals.aspect(6) == 0 && signals.aspect(8) == 0;
+    signals.update({{&follower, 1990, 2000}}, 0);
+    bool own = signals.ownAspect(0) == 4 && signals.ownAspect(2) == 4 && signals.ownAspect(6) == 1;
+    expect(clear && off && occupied && own, std::format("new signal kinds: clear {}, blackout {}, occupied {}, own {}", clear, off, occupied, own));
+}
+
 int worldSelftest(std::span<const std::string_view> a) {
     fails = 0;
     const std::filesystem::path examples = a.empty() ? std::filesystem::path("examples/world") : std::filesystem::path(a[0]);
+    signalAspectTests();
+    newSignalKindTests();
     compilerTests();
     transitionTests();
     exampleTests(examples);

@@ -65,7 +65,7 @@ private:
 // without padding and an offset is directly a vertexOffset / firstIndex.
 class GPUHeap {
 public:
-    GPUHeap(VulkanContext& ctx, VkDeviceSize elementCount, VkDeviceSize elementSize, VkBufferUsageFlags usage);
+    GPUHeap(VulkanContext& ctx, VkDeviceSize elementCount, VkDeviceSize elementSize, VkBufferUsageFlags usage, bool paged = false);
     ~GPUHeap();
     GPUHeap(const GPUHeap&) = delete;
     GPUHeap& operator=(const GPUHeap&) = delete;
@@ -80,6 +80,9 @@ public:
     // Released after `delayFrames` calls to retireFrame().
     void free(Range& range, u32 delayFrames = 3);
     void retireFrame();
+    // Call once after allocation/retirement, before submitting commands using a paged heap.
+    void commitPages();
+    [[nodiscard]] VkDeviceSize committedBytes() const { return pages_.empty() ? buffer_.size : committed_; }
 
     [[nodiscard]] const Buffer& buffer() const { return buffer_; }
     [[nodiscard]] VkDeviceSize capacity() const { return capacity_; }      // elements
@@ -96,6 +99,19 @@ private:
         u32 frames;
     };
     std::vector<Pending> pending_;
+    struct Page {
+        VmaAllocation allocation = VK_NULL_HANDLE;
+        u32 references = 0;
+    };
+    std::vector<Page> pages_;
+    VkMemoryRequirements pageRequirements_{};
+    VkDeviceSize committed_ = 0;
+    VkBufferUsageFlags usage_ = 0;
+    VkFence bindFence_ = VK_NULL_HANDLE;
+    bool dirty_ = false;
+    void referencePages(const Range& range, bool add);
+    void releasePage(Page& page);
+    bool createPagedBuffer(VkDeviceSize bytes);
 };
 
 // Creates a sampled image with a mip chain matching `texture` (format, extent, levels).

@@ -59,8 +59,8 @@ jobs:
           build-windows/ots_check.exe --compile examples/world/ExampleWorld.world.json --cache world-cache
           build-windows/ots_check.exe --compile examples/world/ExampleWorld.world.json --select zz.example.station.bravo=zz.example.package.detail_alt --path "zz.example.station.alpha:edge.e2@100" "zz.example.station.bravo:edge.e4@100" --signalling ats
           build-windows/ots_check.exe --world-route examples/world/ExampleWorld.world.json world-route.route.json
-          # 경부선 대전조차장~서울: OSM에서 만든 거시 + 상세 세계 (docs/world-export.md)
-          build-windows/ots_check.exe --compile examples/world/GyeongbuDaejeonSeoul.world.json
+          # 경부선 부산~서울: OSM에서 만든 거시 + 상세 세계 (docs/world-export.md)
+          build-windows/ots_check.exe --compile examples/world/GyeongbuBusanSeoul.world.json
           build-windows/ots_check.exe examples/world/ExampleWorld.world.json
           build-windows/ots_check.exe --world-traffic examples/world/Overtake/Overtake.world.json examples/trains/test-emu examples/world/Overtake/World.traffic.json 12
 

@@ -39,7 +39,8 @@ GPUScene::GPUScene(phx::VulkanContext& ctx, phx::Bindless& bindless, phx::Upload
       instances_(ctx, settings.instanceCapacity, sizeof(GPUSceneInstance), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT),
       draws_(ctx, settings.drawCapacity, sizeof(GPUDrawRecord), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) {
     frames_.resize(framesInFlight);
-    const VkDeviceSize n = VkDeviceSize(kBuckets) * settings.bucketCapacity;
+    // Opaque x2, blend input and sorted output, shadow x4. Sorted commands reuse input instances.
+    const VkDeviceSize n = VkDeviceSize(kBuckets - 2) * settings.bucketCapacity + 2 * kBlendCapacity;
     for (Frame& f : frames_) {
         f.counts = phx::createBuffer(ctx, 64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                                                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -96,13 +97,26 @@ GPUScene::BatchId GPUScene::addBatch(const glm::dvec3& origin, std::span<const P
         s.flags = p.caster ? kSceneCaster : 0u;
         s.brightness = p.brightness;
         b.pending.push_back(s);
-        b.objects.push_back(p.object);
-        if (p.lod != kNoObject) b.objects.push_back(p.lod);
+        b.places.push_back({p.object, p.lod, p.lodDistance, p.maxDistance, p.position});
+        b.radius = std::max(b.radius, glm::length(p.position));
         ensureObjectCapacity(std::max(p.object, p.lod == kNoObject ? 0u : p.lod));
     }
-    std::ranges::sort(b.objects);
-    b.objects.erase(std::unique(b.objects.begin(), b.objects.end()), b.objects.end());
     return id;
+}
+
+void GPUScene::objectsNear(const glm::dvec3& camera, f64 range, std::vector<u8>& out) const {
+    for (const Batch& b : batches_) {
+        if (b.places.empty() || glm::length(b.origin - camera) - f64(b.radius) > range) continue;
+        const glm::vec3 c(camera - b.origin);
+        const f32 r2 = f32(range * range);
+        for (const Place& p : b.places) {
+            const glm::vec3 d = p.at - c;
+            if (glm::dot(d, d) > r2 || (p.maxDistance > 0.0f && glm::length(d) > p.maxDistance)) continue;
+            const ObjectId o = p.lod != kNoObject && glm::length(d) > p.lodDistance ? p.lod : p.object;
+            if (out.size() <= o) out.resize(std::size_t(o) + 1, 0);
+            out[o] = 1;
+        }
+    }
 }
 
 void GPUScene::removeBatch(BatchId id) {
@@ -146,7 +160,7 @@ void GPUScene::objectReady(ObjectId id, const GPUMesh& mesh) {
         const AlphaMode m = materials_.mode(d.material);
         const u32 mode = m == AlphaMode::Blend ? kDrawBlend : m == AlphaMode::Additive ? kDrawAdditive : kDrawOpaque;
         GPUDrawRecord r{d.indexCount, d.firstIndex, i32(d.vertexOffset), d.material, (d.doubleSided ? kDrawDoubleSided : 0u) | mode, {}, {}, {}};
-        for (int k = 0; k < 2; ++k) r.lodFirst[k] = d.lodFirst[k], r.lodCount[k] = d.lodCount[k], r.lodError[k] = d.lodError[k];
+        for (u32 k = 0; k < kLodLevels; ++k) r.lodFirst[k] = d.lodFirst[k], r.lodCount[k] = d.lodCount[k], r.lodError[k] = d.lodError[k];
         p.pending.push_back(r);
     }
     pendingDraws_.push_back(id);
@@ -193,9 +207,16 @@ void GPUScene::update() {
         std::ranges::sort(dirtyObjects_);
         dirtyObjects_.erase(std::unique(dirtyObjects_.begin(), dirtyObjects_.end()), dirtyObjects_.end());
         std::size_t done = 0;
-        for (; done < dirtyObjects_.size(); ++done) {
+        for (; done < dirtyObjects_.size();) {
             const ObjectId id = dirtyObjects_[done];
-            if (!upload_.uploadBuffer(objectTable_.buffer, VkDeviceSize(id) * sizeof(GPUObjectEntry), &objects_[id], sizeof(GPUObjectEntry))) break;
+            std::size_t end = done + 1;
+            while (end < dirtyObjects_.size() && dirtyObjects_[end] == dirtyObjects_[end - 1] + 1) ++end;
+            const auto upload = [&](std::size_t count) {
+                return upload_.uploadBuffer(objectTable_.buffer, VkDeviceSize(id) * sizeof(GPUObjectEntry), &objects_[id], count * sizeof(GPUObjectEntry));
+            };
+            if (upload(end - done)) done = end;
+            else if (end > done + 1 && upload(1)) ++done;
+            else break;
         }
         dirtyObjects_.erase(dirtyObjects_.begin(), dirtyObjects_.begin() + std::ptrdiff_t(done));
     }
@@ -204,7 +225,7 @@ void GPUScene::update() {
         if (b.live || b.pending.empty()) continue;
         if (!upload_.uploadBuffer(instances_.buffer().buffer, b.range.offset * sizeof(GPUSceneInstance), b.pending.data(), b.pending.size() * sizeof(GPUSceneInstance)))
             break;
-        b.pending = {};
+        std::vector<GPUSceneInstance>().swap(b.pending);
         b.live = true;
         liveInstances_ += u32(b.range.size);
     }
@@ -226,9 +247,7 @@ void GPUScene::prepare(u32 slot, const View& v) {
         vmaInvalidateAllocation(ctx_.allocator, f.readback.allocation, 0, VK_WHOLE_SIZE);
         std::memcpy(stats_.drawn.data(), f.readback.mapped, sizeof(stats_.drawn));
     }
-    u32 live = 0;
-    for (const Batch& b : batches_) live += b.live ? 1u : 0u;
-    ensureHost(f, live);
+    ensureHost(f, u32(batches_.size() - freeBatches_.size()));
     static_assert(sizeof(GPUCullFrame) <= kHeader);
     GPUCullFrame cf{};
     cf.planes = v.planes;
@@ -246,7 +265,7 @@ void GPUScene::prepare(u32 slot, const View& v) {
     cf.prevViewProj = v.prevViewProj;
     cf.cameraMotion = glm::vec4(v.cameraMotion, 0.0f);
     cf.hiz = glm::vec4(f32(v.hizSlot), f32(v.hizSize.width), f32(v.hizSize.height), f32(v.hizLevels));
-    cf.lod = glm::vec4(v.pixelsPerMetre, 1.0f, 4.0f, 0.0f);
+    cf.lod = glm::vec4(v.pixelsPerMetre, 1.0f, 4.0f, v.minPixels);
     cf.batches = n, cf.bucketCapacity = settings_.bucketCapacity, cf.blendCapacity = kBlendCapacity, cf.backfaceCulling = v.backfaceCulling ? 1u : 0u;
     std::memcpy(f.host.mapped, &cf, sizeof(cf));
     vmaFlushAllocation(ctx_.allocator, f.host.allocation, 0, kHeader + VkDeviceSize(n) * sizeof(GPUSceneBatch));
@@ -290,8 +309,11 @@ void GPUScene::draw(VkCommandBuffer cmd, u32 slot, DrawBucket bucket, PushConsta
     pc.batches = f.host.address + kHeader;
     vkCmdPushConstants(cmd, bindless_.pipelineLayout, VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
     const u32 b = u32(bucket);
-    const u32 max = bucket == DrawBucket::BlendSorted ? kBlendCapacity : settings_.bucketCapacity;
-    vkCmdDrawIndexedIndirectCount(cmd, f.cmds.buffer, VkDeviceSize(b) * settings_.bucketCapacity * sizeof(VkDrawIndexedIndirectCommand), f.counts.buffer,
+    const u32 blend = u32(DrawBucket::Blend), shadow = u32(DrawBucket::Shadow0);
+    const u32 max = b >= blend && b < shadow ? kBlendCapacity : settings_.bucketCapacity;
+    const VkDeviceSize first = VkDeviceSize(std::min(b, blend) + (b > shadow ? b - shadow : 0u)) * settings_.bucketCapacity
+                             + (std::clamp(b, blend, shadow) - blend) * kBlendCapacity;
+    vkCmdDrawIndexedIndirectCount(cmd, f.cmds.buffer, first * sizeof(VkDrawIndexedIndirectCommand), f.counts.buffer,
                                   VkDeviceSize(b) * sizeof(u32), max, sizeof(VkDrawIndexedIndirectCommand));
 }
 

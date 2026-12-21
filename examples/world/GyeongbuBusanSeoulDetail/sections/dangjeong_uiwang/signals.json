@@ -1,0 +1,16 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "signals": [
+    { "id": "s1", "edge": "e1", "offset": 1021.59, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s2", "edge": "e2", "offset": 1021.54, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s3", "edge": "e4", "offset": 450.45, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "s4", "edge": "e5", "offset": 769.79, "facing": "forward", "kind": "block", "aspects": 5 },
+    { "id": "d1", "edge": "e1", "offset": 991.38, "facing": "forward", "kind": "distant", "aspects": 3 },
+    { "id": "d2", "edge": "e2", "offset": 990.69, "facing": "forward", "kind": "distant", "aspects": 3 },
+    { "id": "d3", "edge": "e4", "offset": 671.86, "facing": "forward", "kind": "distant", "aspects": 3 },
+    { "id": "d4", "edge": "e5", "offset": 991.35, "facing": "forward", "kind": "distant", "aspects": 3 },
+    { "id": "shunt1", "edge": "e6", "offset": 295.3, "facing": "forward", "kind": "shunt", "aspects": 2 },
+    { "id": "prot2", "edge": "e3", "offset": 245, "facing": "forward", "kind": "protecting", "aspects": 5 },
+    { "id": "prot3", "edge": "e6", "offset": 250, "facing": "forward", "kind": "protecting", "aspects": 5 }
+  ]
+}

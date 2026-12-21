@@ -474,6 +474,8 @@ VkPipeline createGraphicsPipeline(VulkanContext& ctx, const Bindless& bl, const 
         blend.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendAttachmentState blend2 = blend;
+    blend.colorWriteMask = d.colorWriteMask;
+    if (d.colorWriteMask != 0xF) blend.blendEnable = VK_FALSE;
     blend2.colorWriteMask = d.colorWriteMask2;
     if (d.colorWriteMask2 != 0xF) blend2.blendEnable = VK_FALSE;
     const VkPipelineColorBlendAttachmentState blends[2] = {blend, blend2};

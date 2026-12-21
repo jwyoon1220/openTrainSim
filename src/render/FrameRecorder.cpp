@@ -194,15 +194,30 @@ void FrameRecorder::scene() {
         if (p != bound) vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, bound = p);
     };
     const u32 slot = c_.frame.slot;
-    // opaque: the GPU scene's (indirect, one call per bucket), then the dynamic ones
+    // opaque: the GPU scene's (indirect, one call per bucket), then the dynamic ones; first their
+    // depth alone (cheap: only alpha-tested texels sample), so the shading below runs once per pixel
+    if (c_.pipelines.prepass()) {
+        bind(c_.pipelines.depth[0]);
+        c_.scene.draw(cmd_, slot, DrawBucket::Opaque, pc_);
+        bind(c_.pipelines.depth[1]);
+        c_.scene.draw(cmd_, slot, DrawBucket::OpaqueDouble, pc_);
+        pushConstants(pc_);
+        drawList(DynamicDraws::OpaqueTwoSided);
+        if (c_.draws.lists[DynamicDraws::Opaque].count) {
+            bind(c_.pipelines.depth[0]);
+            drawList(DynamicDraws::Opaque);
+        }
+    }
     bind(c_.pipelines.opaque[0]);
     c_.scene.draw(cmd_, slot, DrawBucket::Opaque, pc_);
     bind(c_.pipelines.opaque[1]);
     c_.scene.draw(cmd_, slot, DrawBucket::OpaqueDouble, pc_);
     pushConstants(pc_);
     drawList(DynamicDraws::OpaqueTwoSided);
-    bind(c_.pipelines.opaque[0]);
-    drawList(DynamicDraws::Opaque);
+    if (c_.draws.lists[DynamicDraws::Opaque].count) {
+        bind(c_.pipelines.opaque[0]);
+        drawList(DynamicDraws::Opaque);
+    }
     // the physical sky and its clouds where no surface is
     if (physical) {
         bind(c_.pipelines.sky);

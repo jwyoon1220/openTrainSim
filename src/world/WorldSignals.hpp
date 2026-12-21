@@ -7,7 +7,7 @@
 //    any train stands on one of its edges.
 //  * A signal looks along its way (as the switches are set) and counts the clear blocks before the
 //    first occupied one, a buffer stop or a switch set against it: that count picks its aspect
-//    (2 aspects R/G, 3 R/Y/G, else the Korean five R/YY/Y/YG/G).
+//    (2 R/G, 3 R/Y/G, 4 R/Y/YG/G, else 5 R/YY/Y/YG/G).
 //  * The entry signal of interlocking routes shows proceed only when one of its routes lies as
 //    the switches are set (its switches so) and is free.
 #include "world/WorldFollower.hpp"
@@ -31,9 +31,11 @@ public:
     // occupancy the transmitted aspects (ownAspect) ignore, as the lineside does for a train
     // passing its signal.
     void update(const std::vector<TrainOnTrack>& trains, std::optional<std::size_t> own = std::nullopt);
-    [[nodiscard]] int aspect(u32 signal) const { return signal < aspects_.size() ? aspects_[signal] : 0; }
-    [[nodiscard]] int ownAspect(u32 signal) const { return signal < ownAspects_.size() ? ownAspects_[signal] : 0; }
-    // The aspect numbers a signal can show (2 aspects {0, 4}, 3 {0, 2, 4}, else 0–4).
+    void setExtinguished(u32 signal, bool value) { if (signal < extinguished_.size()) extinguished_[signal] = value; }
+    [[nodiscard]] bool extinguished(u32 signal) const { return signal < extinguished_.size() && extinguished_[signal]; }
+    [[nodiscard]] int aspect(u32 signal) const;
+    [[nodiscard]] int ownAspect(u32 signal) const;
+    // The aspect numbers a signal can show (2 aspects {0, 4}, 3 {0, 2, 4}, 4 {0, 2, 3, 4}, else 0–4).
     [[nodiscard]] std::vector<int> aspectsOf(u32 signal) const;
     [[nodiscard]] bool blockOccupied(u32 block) const { return block < occupied_.size() && occupied_[block]; }
     [[nodiscard]] bool edgeOccupied(rail::EdgeHandle e) const { return e.index() < under_.size() && !under_[e.index()].empty(); }
@@ -41,6 +43,9 @@ public:
     [[nodiscard]] bool occupiedBetween(rail::EdgeHandle e, double a, double b) const;
     // A train on a route's edges (its first from the entry signal on).
     [[nodiscard]] bool routeOccupied(u32 route) const;
+    // A train stands on a route's last track only, clear of the rest and of the last track's
+    // first 50 m (its switches behind it): the route's sectional release (WorldControl::update).
+    [[nodiscard]] bool routeClearBehindLast(u32 route) const;
 
     // The next signal facing a train (its leading end at train coordinate `lead`, running `dir`
     // along x), within `range` m along its way as the switches are set.
@@ -50,7 +55,9 @@ public:
         int aspect = 0;
         std::string name;
     };
-    [[nodiscard]] std::optional<Ahead> ahead(const WorldFollower& f, double lead, int dir, double range = 3000.0) const;
+    // `mainOnly`: only a main signal (home, starting, protecting, block, shunt): what a driver obeys. A
+    // subsidiary signal (distant, passing) nearer than the main signal behind it must not hide it.
+    [[nodiscard]] std::optional<Ahead> ahead(const WorldFollower& f, double lead, int dir, double range = 3000.0, bool mainOnly = false) const;
 
     // The next facing switch on a train's way (where its way splits), within `range` m.
     struct SwitchAhead {
@@ -75,6 +82,7 @@ private:
     void walk(rail::DirectedTrackPosition from, double range, F&& f) const;
     const WorldTrack& track_;
     std::vector<u32> blockOf_; // per edge
+    std::vector<std::vector<u32>> signalsOn_; // per edge: the signals standing on it
     std::vector<char> occupied_;
     struct Under {
         double lo, hi;    // edge offsets
@@ -85,10 +93,14 @@ private:
     std::vector<std::vector<Under>> next_;
     std::vector<u8> seenSwitches_;
     std::optional<std::size_t> seenOwn_;
+    u64 seenRoutes_ = 0; // the interlocking's version when the aspects were worked out
     bool updated_ = false;
     std::vector<std::vector<u32>> routesFrom_; // per signal: the interlocking routes it is the entry of
     std::vector<char> ownTouched_;             // per signal (last update): its evaluation met the own train
     std::vector<int> aspects_, ownAspects_;
+    std::vector<u32> followed_;
+    [[nodiscard]] int displayedAspect(u32 signal, const std::vector<int>& values) const;
+    std::vector<char> extinguished_;
     u32 blocks_ = 0;
 };
 

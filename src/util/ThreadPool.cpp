@@ -30,7 +30,7 @@ struct ThreadPool::Outstanding {
     }
 };
 
-struct JobTicket::Remote {
+struct JobTicket::Remote : std::enable_shared_from_this<JobTicket::Remote> {
     const PhxSchedulerApi* api = nullptr;
     PhxTask* task = nullptr;
     std::function<void()> fn;
@@ -116,14 +116,19 @@ bool ThreadPool::cancel(const JobTicket& ticket) {
 
 void ThreadPool::cancelQueued() {
     if (!kernel_) return scheduler_->cancelQueued();
-    std::vector<JobTicket::Remote*> live;
+    // each held while the lock is: a job still in `live` has not reached done(), so its trampoline's
+    // reference (or its queued self reference) keeps it alive until then. (A raw copy of the
+    // pointers read a job that finished and was freed meanwhile: a crash at exit with thousands
+    // queued, the far view's.)
+    std::vector<std::shared_ptr<JobTicket::Remote>> live;
     {
         std::lock_guard l(outstanding_->mutex);
-        live.assign(outstanding_->live.begin(), outstanding_->live.end());
+        live.reserve(outstanding_->live.size());
+        for (JobTicket::Remote* r : outstanding_->live) live.push_back(r->shared_from_this());
     }
-    for (JobTicket::Remote* r : live) { // (each still holds its self reference while queued)
-        if (!r->task || !kernel_->cancel(r->task)) continue;
-        std::shared_ptr<JobTicket::Remote> hold = *r->selfRef; // keep it alive past the release below
+    for (const std::shared_ptr<JobTicket::Remote>& hold : live) {
+        JobTicket::Remote* r = hold.get();
+        if (!r->task || !kernel_->cancel(r->task)) continue; // it started (or ended)
         r->finished = true;
         outstanding_->done(r);
         delete std::exchange(r->selfRef, nullptr);

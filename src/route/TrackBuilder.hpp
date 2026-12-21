@@ -13,6 +13,10 @@
 #include <string>
 #include <vector>
 
+namespace ots {
+struct MeshMaker;
+}
+
 namespace ots::track {
 
 // ---------------------------------------------------------------- layout
@@ -80,6 +84,9 @@ struct BlockSpec {
         double s0, s1;
     };
     std::vector<RailGap> gaps;
+    // Stretches (block positions) without the block's own sleepers and fastenings: the world
+    // turnouts lay long bearers shared by both legs there (world/WorldTurnouts).
+    std::vector<std::pair<double, double>> noSleepers;
     Catenary catenary;
     // Identical keys give identical meshes, so plain blocks share one mesh.
     // withCatenary false: the key of the parts without overhead wires (stones, mid LOD).
@@ -123,6 +130,19 @@ struct SwitchBlade {
     double openAngle = 0.0;
 };
 SwitchBlade buildSwitchBlade(const Fitting& f, double gauge, bool curvedBlade, double throwGap = 0.10);
+
+// The plain track's rail (the KS 60 kg profile, its head, worn sides and rusted web and foot in
+// the track's colours) swept along `centre`: per point the rail's centre line (x, the rail top's
+// height y, z), x right and z forward, z increasing. `scale` (optional, per point): the profile's
+// width and height factors (a switch blade planed down towards its toe). For parts drawn outside
+// the track blocks (world turnouts) that must look like the track around them.
+void sweepRail(MeshMaker& m, const std::vector<glm::dvec3>& centre, const std::vector<glm::dvec2>& scale = {});
+// The plain track's fastening of one rail on a sleeper: a pad, two shoulders and two Pandrol
+// e-clips, the rail's centre at (x, z), the rail top at height y (the sleeper below it as the
+// track's).
+void railFastening(MeshMaker& m, double x, double y, double z);
+// The rail's foot below its top, the sleeper's top below the rail top, a sleeper's height (m).
+inline constexpr double kRailFootY = -0.174, kSleeperTopY = -0.182, kSleeperHeight = 0.20;
 
 // A mast (or portal) at a track position s carrying the contact line over parallel tracks at
 // `offsets` (rail 0 at the origin, frame of rail 0 there).

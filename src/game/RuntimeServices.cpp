@@ -19,6 +19,7 @@ namespace ots::runtime {
 namespace {
 std::mutex gMutex;
 Snapshot gSnapshot;
+std::vector<HAllocator> gMemoryProbes;
 std::vector<Command> gCommands;
 HService gServices[5]{};
 
@@ -142,7 +143,10 @@ void registerDiagnostics(const PhxKernelApi& k, HModule self) {
     // the GPU memory the renderer holds (VMA, its own allocator) as external allocators: the
     // kernel's memory view shows it next to its own (from the published snapshot)
     if (k.memory) {
-        HAllocator h{};
+        const auto addProbe = [&](const char* name, PhxExternalProbe fn, void* user) {
+            HAllocator h{};
+            if (k.memory->registerExternal(phxStr(name), fn, user, self, &h) == PHX_OK) gMemoryProbes.push_back(h);
+        };
         auto probe = [](void* which, uint64_t* bytes, uint64_t* count) {
             std::lock_guard l(gMutex);
             const PhxFrameStats& g = gSnapshot.graphics;
@@ -150,16 +154,16 @@ void registerDiagnostics(const PhxKernelApi& k, HModule self) {
             *bytes = w == 0 ? g.vramBytes : w == 1 ? g.textureBytes : g.geometryBytes;
             *count = 0;
         };
-        k.memory->registerExternal(phxStr("gpu.vram (VMA)"), probe, reinterpret_cast<void*>(std::uintptr_t(0)), self, &h);
-        k.memory->registerExternal(phxStr("gpu.textures"), probe, reinterpret_cast<void*>(std::uintptr_t(1)), self, &h);
-        k.memory->registerExternal(phxStr("gpu.geometry"), probe, reinterpret_cast<void*>(std::uintptr_t(2)), self, &h);
+        addProbe("gpu.vram (VMA)", probe, reinterpret_cast<void*>(std::uintptr_t(0)));
+        addProbe("gpu.textures", probe, reinterpret_cast<void*>(std::uintptr_t(1)));
+        addProbe("gpu.geometry", probe, reinterpret_cast<void*>(std::uintptr_t(2)));
         // VMA's allocations by use (phx/gpu/MemoryLedger): the engine's own buffers and images
         for (std::size_t u = 0; u < std::size_t(phx::gpu::GpuUse::Count); ++u) {
             const std::string name = std::string("gpu.use.") + phx::gpu::gpuUseName(phx::gpu::GpuUse(u));
-            k.memory->registerExternal(phxStr(name.c_str()), [](void* which, uint64_t* bytes, uint64_t* count) {
+            addProbe(name.c_str(), [](void* which, uint64_t* bytes, uint64_t* count) {
                 const auto s = phx::gpu::ledger()[reinterpret_cast<std::uintptr_t>(which)];
                 *bytes = s.bytes, *count = s.count;
-            }, reinterpret_cast<void*>(u), self, &h);
+            }, reinterpret_cast<void*>(u));
         }
     }
     if (!k.diagnostics) return;
@@ -173,6 +177,9 @@ void registerDiagnostics(const PhxKernelApi& k, HModule self) {
     }, nullptr, self);
 }
 void unregisterDiagnostics(const PhxKernelApi& k) {
+    if (k.memory)
+        for (HAllocator h : gMemoryProbes) k.memory->destroyAllocator(h);
+    gMemoryProbes.clear();
     if (!k.diagnostics) return;
     for (const char* s : {"graphics", "physics", "opentrainsim", "gpu"}) k.diagnostics->unregisterProvider(phxStr(s));
 }

@@ -1,0 +1,17 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "routes": [
+    { "id": "r1", "entry": "home1", "exit": "start6", "path": ["e5", "e3"] },
+    { "id": "r2", "entry": "home2", "path": ["e7", "e1"] },
+    { "id": "r3", "entry": "home2", "exit": "start3", "path": ["e7", "e6"] },
+    { "id": "r4", "entry": "start3", "path": ["e6"] },
+    { "id": "r5", "entry": "start4", "exit": "shunt8", "path": ["e2"] },
+    { "id": "r6", "entry": "start5", "path": ["e2"] },
+    { "id": "r7", "entry": "start6", "path": ["e3", "e4"] },
+    { "id": "r8", "entry": "shunt7", "path": ["e1", "e7"] },
+    { "id": "r9", "entry": "shunt8", "path": ["e2", "e4"] },
+    { "id": "r10", "entry": "call9", "exit": "start6", "path": ["e5", "e3"] },
+    { "id": "r11", "entry": "call11", "path": ["e7", "e1"] },
+    { "id": "r12", "entry": "call11", "exit": "start3", "path": ["e7", "e6"] }
+  ]
+}

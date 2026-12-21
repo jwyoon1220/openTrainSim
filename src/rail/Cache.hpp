@@ -25,7 +25,7 @@
 
 namespace ots::rail {
 
-inline constexpr u32 kCacheVersion = 4;
+inline constexpr u32 kCacheVersion = 7;
 
 // FNV-1a, 64 bit (stable across platforms and runs; not for security).
 [[nodiscard]] u64 fnv1a(std::string_view bytes, u64 h = 0xcbf29ce484222325ull);

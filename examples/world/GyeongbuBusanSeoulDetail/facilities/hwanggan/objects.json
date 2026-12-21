@@ -1,0 +1,25 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "objects": [
+    { "id": "o1", "file": "assets/korail/clock.animated", "edge": "e6", "offset": 354.73, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o2", "file": "assets/korail/train_info.animated", "edge": "e6", "offset": 329.73, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p1" },
+    { "id": "o3", "file": "assets/korail/train_info.animated", "edge": "e6", "offset": 379.73, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p1" },
+    { "id": "o4", "file": "assets/korail/clock.animated", "edge": "e12", "offset": 204.25, "facing": "forward", "x": 3.7, "y": 1.15 },
+    { "id": "o5", "file": "assets/korail/train_info.animated", "edge": "e12", "offset": 179.25, "facing": "forward", "x": 3.7, "y": 1.15, "platform": "p2" },
+    { "id": "o6", "file": "assets/korail/train_info.animated", "edge": "e12", "offset": 229.25, "facing": "forward", "x": 3.7, "y": 1.15, "platform": "p2" },
+    { "id": "o7", "file": "assets/korail/clock.animated", "edge": "e19", "offset": 264.52, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o8", "file": "assets/korail/train_info.animated", "edge": "e19", "offset": 239.52, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p3" },
+    { "id": "o9", "file": "assets/korail/train_info.animated", "edge": "e19", "offset": 289.52, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p3" },
+    { "id": "o10", "file": "assets/korail/clock.animated", "edge": "e25", "offset": 284.01, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o11", "file": "assets/korail/train_info.animated", "edge": "e25", "offset": 259.01, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p4" },
+    { "id": "o12", "file": "assets/korail/train_info.animated", "edge": "e25", "offset": 309.01, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p4" },
+    { "id": "o13", "file": "assets/korail/indicators/hwanggan_home2.animated", "edge": "e8", "offset": 25.96, "facing": "forward", "x": -2.8, "y": 0, "signal": "home2" },
+    { "id": "o14", "file": "assets/korail/plates/track_2.csv", "edge": "e6", "offset": 519.74, "facing": "forward", "x": -2.8, "y": 0 },
+    { "id": "o15", "file": "assets/korail/indicators/hwanggan_start3.animated", "edge": "e6", "offset": 519.74, "facing": "forward", "x": -2.8, "y": 0, "signal": "start3" },
+    { "id": "o16", "file": "assets/korail/plates/track_1.csv", "edge": "e12", "offset": 369.25, "facing": "forward", "x": -2.8, "y": 0 },
+    { "id": "o17", "file": "assets/korail/plates/track_1.csv", "edge": "e12", "offset": 39.26, "facing": "backward", "x": -2.8, "y": 0 },
+    { "id": "o18", "file": "assets/korail/plates/track_4.csv", "edge": "e19", "offset": 429.56, "facing": "forward", "x": -2.8, "y": 0 },
+    { "id": "o19", "file": "assets/korail/plates/track_4.csv", "edge": "e19", "offset": 99.48, "facing": "backward", "x": -2.8, "y": 0 },
+    { "id": "o20", "file": "assets/korail/plates/track_3.csv", "edge": "e25", "offset": 449.03, "facing": "forward", "x": -2.8, "y": 0 }
+  ]
+}

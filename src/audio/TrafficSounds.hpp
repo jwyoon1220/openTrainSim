@@ -67,6 +67,7 @@ private:
     phx::AudioSystem& audio_;
     std::map<std::filesystem::path, Set> sets_;
     std::array<Slot, kSlots> slots_;
+    std::vector<std::pair<double, int>> nearest_;
     int base_ = 0; // the first frame of slot 0
     RailNoiseSettings rail_{.enabled = false};
     glm::dvec3 listener_{0.0};

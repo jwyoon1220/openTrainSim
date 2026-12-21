@@ -2,6 +2,7 @@
 // ownership rules) and the managed heap (what is collected and what is not, the write barrier
 // during an incremental cycle, weak references, pins, finalisers, deferred reclamation, pauses).
 #include "phx/kernel/Gc.hpp"
+#include "phx/executive/ObjectManager.hpp"
 #include "phx/kernel/Memory.hpp"
 
 #include <cstdio>
@@ -26,6 +27,13 @@ int failures = 0;
 void allocators() {
     const PhxOsalApi* os = nullptr;
     phxOsalStaticQuery(PHX_OSAL_ABI_MAJOR, &os);
+    auto& counters = executive::ObjectManager::get().counters(PHX_KIND_ALLOCATOR);
+    const auto live = counters.live();
+    {
+        MemoryManager temporary(os);
+        CHECK(counters.live() == live + 1);
+    }
+    CHECK(counters.live() == live);
     MemoryManager mm(os);
     std::vector<std::string> pressure;
     mm.onPressure([&](const Allocator& a) { pressure.push_back(a.name()); });
@@ -74,6 +82,7 @@ void allocators() {
     pg->free(q, 10000);
     CHECK(pg->bytes == 0 && pg->allocate(10000, 0) == q); // the run is reused
     CHECK(pg->allocate(2 << 20, 0) == nullptr);              // past the reservation
+    pg->free(q, 10000);
     // an external allocator reports through its probe
     HAllocator ext{};
     static uint64_t vram = 123456789;
@@ -81,6 +90,8 @@ void allocators() {
     bool listed = false;
     for (const auto& i : mm.list()) listed = listed || (i.name == "test.vma" && i.bytes == vram && i.allocations == 42 && i.kind == PHX_ALLOCATOR_EXTERNAL);
     CHECK(listed);
+    CHECK(mm.destroy(ext) == PHX_OK);
+    CHECK(mm.destroy(pages) == PHX_OK);
 }
 
 std::vector<int> finalized;

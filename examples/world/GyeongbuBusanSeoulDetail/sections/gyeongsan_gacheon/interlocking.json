@@ -1,0 +1,33 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "routes": [
+    { "id": "r1", "entry": "shunt1", "exit": "prot16", "path": ["e23", "e2", "e19", "e21"] },
+    { "id": "r2", "entry": "shunt1", "path": ["e23", "e2", "e1", "e4", "e37", "e13", "e12", "e30", "e26", "e27", "e5", "e6", "e7", "e8", "e11"] },
+    { "id": "r3", "entry": "shunt2", "exit": "prot15", "path": ["e40", "e38"] },
+    { "id": "r4", "entry": "shunt3", "exit": "prot11", "path": ["e41", "e33", "e32", "e9", "e28", "e29", "e15", "e31", "e14", "e18", "e20", "e22", "e21", "e19"] },
+    { "id": "r5", "entry": "shunt3", "path": ["e41", "e33", "e32", "e9", "e28", "e29", "e15", "e31", "e14", "e18", "e17", "e16", "e39", "e38", "e40"] },
+    { "id": "r6", "entry": "shunt3", "path": ["e41", "e33", "e32", "e9", "e28", "e29", "e15", "e31", "e14", "e18", "e17", "e16", "e39", "e38", "e25"] },
+    { "id": "r7", "entry": "prot4", "path": ["e33", "e41"] },
+    { "id": "r8", "entry": "prot4", "path": ["e33", "e34"] },
+    { "id": "r9", "entry": "prot5", "exit": "shunt3", "path": ["e41"] },
+    { "id": "r10", "entry": "prot6", "exit": "s3", "path": ["e17", "e18"] },
+    { "id": "r11", "entry": "prot7", "exit": "s3", "path": ["e20", "e18"] },
+    { "id": "r12", "entry": "prot8", "exit": "prot15", "path": ["e25", "e38"] },
+    { "id": "r13", "entry": "prot9", "exit": "shunt2", "path": ["e40"] },
+    { "id": "r14", "entry": "prot10", "exit": "prot12", "path": ["e1", "e2"] },
+    { "id": "r15", "entry": "prot11", "exit": "prot12", "path": ["e19", "e2"] },
+    { "id": "r16", "entry": "prot12", "path": ["e2", "e23"] },
+    { "id": "r17", "entry": "prot12", "path": ["e2", "e3"] },
+    { "id": "r18", "entry": "prot13", "exit": "shunt1", "path": ["e23"] },
+    { "id": "r19", "entry": "prot14", "path": ["e35", "e38", "e40"] },
+    { "id": "r20", "entry": "prot14", "path": ["e35", "e38", "e25"] },
+    { "id": "r21", "entry": "prot15", "exit": "prot17", "path": ["e38", "e35"] },
+    { "id": "r22", "entry": "prot15", "exit": "prot6", "path": ["e38", "e39", "e16", "e17"] },
+    { "id": "r23", "entry": "prot16", "exit": "prot7", "path": ["e21", "e22", "e20"] },
+    { "id": "r24", "entry": "prot17", "exit": "prot20", "path": ["e35", "e36"] },
+    { "id": "r25", "entry": "prot18", "exit": "prot14", "path": ["e36", "e35"] },
+    { "id": "r26", "entry": "prot19", "exit": "prot18", "path": ["e13", "e36"] },
+    { "id": "r27", "entry": "prot19", "exit": "prot10", "path": ["e13", "e37", "e4", "e1"] },
+    { "id": "r28", "entry": "prot20", "path": ["e36", "e13", "e12", "e30", "e26", "e27", "e5", "e6", "e7", "e8", "e11"] }
+  ]
+}

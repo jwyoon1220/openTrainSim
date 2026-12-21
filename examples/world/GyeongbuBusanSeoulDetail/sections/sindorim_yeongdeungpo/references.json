@@ -1,0 +1,14 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "references": [
+    { "line": "kr.national.line.gyeongbu", "ref": "main", "intervals": [
+        { "edge": "e1", "c0": 10.202486, "c1": 10.306796, "track": "급행 하행" },
+        { "edge": "e2", "c0": 10.202532, "c1": 10.306838, "track": "영등포 측선 1" },
+        { "edge": "e3", "c0": 10.306699, "c1": 10.202341, "track": "경인 상행" },
+        { "edge": "e4", "c0": 10.20244, "c1": 10.30675, "track": "경인 하행" },
+        { "edge": "e5", "c0": 10.306747, "c1": 10.202441, "track": "급행 상행" },
+        { "edge": "e6", "c0": 10.202294, "c1": 10.306675, "track": "완행 하행" },
+        { "edge": "e7", "c0": 10.306647, "c1": 10.202236, "track": "완행 상행" }
+      ] }
+  ]
+}

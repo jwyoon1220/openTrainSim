@@ -1,9 +1,11 @@
 #include "world/WorldDriver.hpp"
+#include "world/WorldDispatcher.hpp"
 
 #include "sim/World.hpp"
 #include "phx/core/Log.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <format>
@@ -17,7 +19,6 @@ using rail::Direction;
 using rail::EdgeHandle;
 
 namespace {
-constexpr double kInf = std::numeric_limits<double>::infinity();
 
 // "<facility>" (its first platform's far end, 10 m short) or "<facility>:edge.<name>@<m>[:backward]"
 std::optional<rail::DirectedTrackPosition> positionOf(const rail::RailSnapshot& s, std::string text) {
@@ -54,12 +55,23 @@ WorldDriver::WorldDriver(WorldTrack& track, const WorldSignals& signals, WorldDi
 rail::PathRequest WorldDriver::request(rail::DirectedTrackPosition from, rail::TrackPosition to, const std::vector<char>& avoid) const {
     rail::PathRequest rq{from, to, vehicle_};
     rq.avoid = avoid;
-    // keep to the line: a turnout set other than normal counts 500 m more (route/WorldRoute.cpp)
-    const rail::Topology& topo = track_.snapshot.topology;
-    rq.transitionCost = [&topo](const rail::Topology::Transition& x) {
-        for (const rail::SwitchCond& c : topo.conditions(x))
-            if (c.state != 0) return 500.0;
-        return 0.0;
+    // keep to the line: a turnout set other than normal counts 500 m more (route/WorldRoute.cpp),
+    // and where the world marks its main line (attributes "main"), onto a track off it 300 m more:
+    // a train runs through a station on the main line (본선) unless its timetable names a track
+    const rail::RailSnapshot& s = track_.snapshot;
+    static const rail::RailSnapshot* markedFor = nullptr;
+    static bool marked = false;
+    if (markedFor != &s) markedFor = &s, marked = std::ranges::any_of(s.attributes, &rail::EdgeAttributes::main);
+    const bool keepMain = marked;
+    rq.transitionCost = [&s, keepMain](const rail::Topology::Transition& x) {
+        double extra = 0.0;
+        for (const rail::SwitchCond& c : s.topology.conditions(x))
+            if (c.state != 0) {
+                extra += 500.0;
+                break;
+            }
+        if (keepMain && !s.attributes[x.to.index() / 2].main) extra += 300.0;
+        return extra;
     };
     return rq;
 }
@@ -82,6 +94,15 @@ bool turnsBack(const rail::RailSnapshot& s, const std::vector<rail::Step>& steps
 namespace {
 // The side of a train running `dir` along a platform's edge that the platform is on (0: both)
 int doorSide(const rail::PlatformDef& pf, Direction dir) { return pf.side == 0 ? 0 : pf.side * (dir == Direction::Forward ? 1 : -1); }
+// Whether a platform is the one a timetable asks it to stop at ("stations" "platform"): its
+// number in its station (platforms.json "number"), or its id name ("p3"); empty: any.
+bool platformAsked(const rail::PlatformDef& pf, const std::string& asked) {
+    if (asked.empty()) return true;
+    if (pf.id.name == asked || pf.id.str() == asked) return true;
+    u32 n = 0;
+    return std::from_chars(asked.data(), asked.data() + asked.size(), n).ec == std::errc() && n >= 1 && pf.number == n;
+}
+
 } // namespace
 
 Expected<rail::Path> WorldDriver::timetablePath(rail::DirectedTrackPosition from, const std::vector<char>& avoid, rail::TrackPosition& end,
@@ -101,7 +122,8 @@ Expected<rail::Path> WorldDriver::timetablePath(rail::DirectedTrackPosition from
     std::string key;
     if (cacheable) {
         key = std::format("{}:{:.3f}:{}", from.at.edge.index(), from.at.offset, from.dir == Direction::Forward ? 1 : 0);
-        for (std::size_t k = 1; k < options_.timetable.size(); ++k) key += "|" + options_.timetable[k].station;
+        for (std::size_t k = 1; k < options_.timetable.size(); ++k)
+            key += "|" + options_.timetable[k].station + "#" + options_.timetable[k].platform + (options_.timetable[k].pass ? "@" + options_.timetable[k].track : "");
         if (const auto it = cache.find(key); it != cache.end()) {
             end = it->second.end;
             if (passed) *passed = it->second.passed;
@@ -128,11 +150,40 @@ Expected<rail::Path> WorldDriver::timetablePathUncached(rail::DirectedTrackPosit
         if (std::ranges::find(served_, fac) != served_.end()) continue;
         const auto part = content::parseAddress(fac) ? s.findPart(content::parseAddress(fac)->primary()) : std::nullopt;
         if (!part) continue;
+        if (options_.timetable[k].pass) { // through the station on the track it names (none: the main line, by the costs)
+            u32 n = 0;
+            const std::string& tk = options_.timetable[k].track;
+            if (tk.empty() || std::from_chars(tk.data(), tk.data() + tk.size(), n).ec != std::errc()) continue;
+            std::optional<rail::Path> best;
+            rail::EdgeHandle bestEdge;
+            for (u32 e = 0; e < s.edges.size(); ++e) {
+                if (s.edgePart[e] != *part || s.attributes[e].track != n) continue;
+                const rail::EdgeHandle eh(e);
+                auto p = rail::findPath(s, request(at, {eh, 0.5 * s.topology.edge(eh).length}, avoid));
+                if (!p || p->steps.empty() || (best && p->cost >= best->cost)) continue;
+                std::vector<rail::Step> so = whole.steps;
+                so.insert(so.end(), p->steps.begin(), p->steps.end());
+                if (turnsBack(s, so)) continue;
+                best = std::move(*p), bestEdge = eh;
+            }
+            if (!best) { // (told as the way is chosen: plan)
+                if (passed) passed->push_back(std::format("track {} of {}", tk, fac));
+                continue;
+            }
+            const rail::Step last = best->steps.back();
+            const std::size_t skip = !whole.steps.empty() && whole.steps.back() == best->steps.front() ? 1 : 0;
+            whole.steps.insert(whole.steps.end(), best->steps.begin() + std::ptrdiff_t(skip), best->steps.end());
+            whole.switches.insert(whole.switches.end(), best->switches.begin(), best->switches.end());
+            whole.length += best->length;
+            at = {{bestEdge, last.dir == Direction::Forward ? s.topology.edge(bestEdge).length : 0.0}, last.dir}; // on from the track's far end
+            end = at.at;
+            continue;
+        }
         // the platform track (its middle) the way there is shortest to, keeping to the line
         std::optional<rail::Path> best;
         const rail::PlatformDef* bestPf = nullptr;
         for (const rail::PlatformDef& pf : s.platforms) {
-            if (pf.part != *part) continue;
+            if (pf.part != *part || !platformAsked(pf, options_.timetable[k].platform)) continue;
             auto p = rail::findPath(s, request(at, {pf.edge, 0.5 * (pf.from + pf.to)}, avoid));
             if (!p || p->steps.empty() || (best && p->cost >= best->cost)) continue;
             // not a platform it reaches only by turning back (round a loop, onto the other line)
@@ -161,7 +212,7 @@ Expected<rail::Path> WorldDriver::timetablePathUncached(rail::DirectedTrackPosit
     return whole;
 }
 
-Expected<void> WorldDriver::prepare(const rail::VehicleProfile& vehicle) {
+Expected<void> WorldDriver::prepare(const rail::VehicleProfile& vehicle, double base) {
     const rail::RailSnapshot& s = track_.snapshot;
     vehicle_ = vehicle;
     vehicle_.reversible = false;
@@ -170,7 +221,7 @@ Expected<void> WorldDriver::prepare(const rail::VehicleProfile& vehicle) {
         if (!part) return Unexpected(std::format("{}: no facility '{}'", options_.name, options_.timetable.front().station));
         std::optional<std::pair<double, rail::DirectedTrackPosition>> best;
         for (const rail::PlatformDef& pf : s.platforms) {
-            if (pf.part != *part) continue;
+            if (pf.part != *part || !platformAsked(pf, options_.timetable.front().platform)) continue;
             for (const Direction d : {Direction::Forward, Direction::Backward}) {
                 const rail::DirectedTrackPosition at{{pf.edge, d == Direction::Forward ? std::max(pf.from, pf.to - 10.0) : std::min(pf.to, pf.from + 10.0)}, d};
                 rail::TrackPosition end{};
@@ -181,8 +232,8 @@ Expected<void> WorldDriver::prepare(const rail::VehicleProfile& vehicle) {
             }
         }
         if (!best) return Unexpected(std::format("{}: no way from {} along its timetable", options_.name, options_.timetable.front().station));
-        if (auto ok = plan(best->second, 0.0, {}); !ok) return ok;
-        follower_.startAt(best->second);
+        if (auto ok = plan(best->second, base, {}); !ok) return ok;
+        follower_.startAt(best->second), start_ = best->second;
         return {};
     }
     const auto from = positionOf(s, options_.from), to = positionOf(s, options_.to);
@@ -191,8 +242,8 @@ Expected<void> WorldDriver::prepare(const rail::VehicleProfile& vehicle) {
     vehicle_ = vehicle;
     vehicle_.reversible = false;
     to_ = to->at;
-    if (auto ok = plan(*from, 0.0, {}); !ok) return ok;
-    follower_.startAt(*from);
+    if (auto ok = plan(*from, base, {}); !ok) return ok;
+    follower_.startAt(*from), start_ = *from;
     return {};
 }
 
@@ -207,6 +258,31 @@ const EdgeOccupancy& EdgeOccupancy::of(const Simulation& sim, std::size_t edges)
             if (l.edge.index() < edges) stamp_[l.edge.index()] = current_;
     });
     return *this;
+}
+
+bool WorldDriver::stretchFree(double a, double b) const {
+    const rail::RailSnapshot& snap = track_.snapshot;
+    std::vector<rail::EdgeHandle> edges;
+    for (std::size_t i = 0; i < path_.steps.size(); ++i) {
+        const double len = snap.topology.edge(path_.steps[i].edge).length;
+        const double from = stepStart_[i], to = stepStart_[i] + len;
+        if (to <= a || from >= b) continue;
+        const bool fwd = path_.steps[i].dir == Direction::Forward;
+        const double lo = std::max(a, from) - from, hi = std::min(b, to) - from; // along the step
+        if (signals_.occupiedBetween(path_.steps[i].edge, fwd ? lo : len - hi, fwd ? hi : len - lo)) return false;
+        edges.push_back(path_.steps[i].edge);
+    }
+    if (track_.interlocking)
+        for (u32 r = 0; r < snap.routes.size(); ++r)
+            if (track_.interlocking->isSet(r))
+                for (const rail::Step& st : snap.routes[r].path)
+                    if (std::ranges::find(edges, st.edge) != edges.end()) return false;
+    return true;
+}
+
+// Every switch of the junction lies as its path needs it.
+bool WorldDriver::lies(const Junction& j) const {
+    return std::ranges::all_of(j.states, [&](const rail::SwitchCond& c) { return track_.switches[c.sw.index()] == c.state; });
 }
 
 bool WorldDriver::startClear(const EdgeOccupancy& occupied) const {
@@ -226,6 +302,13 @@ bool WorldDriver::startClear(const EdgeOccupancy& occupied) const {
 void WorldDriver::releaseAll() {
     for (const auto& [e, back] : claimed_) --dispatch_.holders[e][back ? 1 : 0];
     claimed_.clear();
+    releaseUnused();
+}
+
+void WorldDriver::releaseUnused() {
+    // the routes set for it it has not run into (another way now, or off the railway): the
+    // dispatcher lets them go
+    if (dispatch_.dispatcher) dispatch_.dispatcher->release(*this);
 }
 
 Expected<void> WorldDriver::resume(rail::DirectedTrackPosition at) {
@@ -258,7 +341,8 @@ Expected<void> WorldDriver::plan(rail::DirectedTrackPosition from, double base, 
             if (std::ranges::find(warned_, f) == warned_.end()) {
                 warned_.push_back(f);
                 if (told.insert(kind + "|" + f + (options_.direction < 0 ? "|down" : "|up")).second)
-                    phx::log::warn("{} ({}): no platform of {} on its way (runs through)", kind, options_.direction < 0 ? "down" : "up", f);
+                    phx::log::warn("{} ({}): no {} on its way (runs through{})", kind, options_.direction < 0 ? "down" : "up",
+                                   f.starts_with("track ") ? f : "platform of " + f, f.starts_with("track ") ? " on another track" : "");
             }
     } else {
         rail::PathRequest rq{from, to_, vehicle_};
@@ -267,7 +351,9 @@ Expected<void> WorldDriver::plan(rail::DirectedTrackPosition from, double base, 
     }
     if (!p) return Unexpected(timed ? p.error() : std::format("{}: {}", options_.name, p.error()));
     path_ = std::move(*p);
-    stepStart_.clear(), junctions_.clear(), stops_.clear(), stepsOn_.clear();
+    releaseUnused();
+    ++planEpoch_;
+    stepStart_.clear(), junctions_.clear(), stops_.clear(), stepsOn_.clear(), routes_.clear();
     for (std::size_t i = 0; i < path_.steps.size(); ++i) stepsOn_[path_.steps[i].edge.index()].push_back(i);
     nextStop_ = 0;
     // where each step begins along the path, and the switches at each node
@@ -285,19 +371,24 @@ Expected<void> WorldDriver::plan(rail::DirectedTrackPosition from, double base, 
             const rail::PortHandle in = rail::Topology::Builder::port(nx.edge, nx.dir == Direction::Forward ? rail::EdgeEnd::Start : rail::EdgeEnd::End);
             for (const auto& t : s.topology.transitionsFrom(rail::Topology::exitPort(st.edge, st.dir)))
                 if (t.to == in)
-                    for (const rail::SwitchCond& c : s.topology.conditions(t)) j.states.push_back(c);
+                    for (const rail::SwitchCond& c : s.topology.conditions(t)) {
+                        j.states.push_back(c);
+                        if (track_.routeSets(c.sw)) j.interlocked = true;
+                    }
             if (!j.states.empty()) junctions_.push_back(std::move(j));
         }
     }
     length_ = d;
-    // interlocking routes it runs: the entry signal of one clears only once all of that route's
-    // switches (flank protection too) lie so, as a dispatcher setting it from the CTC would; set
-    // with the switches before the signal (a route whose path its own follows from there on)
+    // interlocking routes it runs (a route whose path its own follows from its entry signal on):
+    // asked for ahead of it (drive); the entry signal clears once the interlocking has set it —
+    // its switches (flank protection too) thrown and locked, no conflicting route set
     unrouted_.clear();
     std::vector<u32> routed;
-    for (const rail::RouteDef& r : s.routes) {
+    for (u32 ri = 0; ri < s.routes.size(); ++ri) {
+        const rail::RouteDef& r = s.routes[ri];
         if (r.entry >= s.signals.size() || r.path.empty()) continue;
         const rail::SignalDef& sg = s.signals[r.entry];
+        if (sg.kind == "calling_on") continue; // (유도: the dispatcher's word for a train when its home signal fails, not a route the AI asks for)
         for (std::size_t i = 0; i < path_.steps.size(); ++i) {
             if (path_.steps[i].edge != sg.at.edge || path_.steps[i].dir != sg.facing || !(r.path.front() == path_.steps[i])) continue;
             bool follows = true;
@@ -305,13 +396,13 @@ Expected<void> WorldDriver::plan(rail::DirectedTrackPosition from, double base, 
             if (!follows) continue;
             const double len = s.topology.edge(sg.at.edge).length;
             const double atSignal = path_.steps[i].dir == Direction::Forward ? stepStart_[i] + sg.at.offset : stepStart_[i] + (len - sg.at.offset);
-            if (atSignal >= base - 1.0) junctions_.push_back({atSignal + 1.0, r.switches}); // (just past it: it stops for it at the signal itself)
+            if (atSignal >= base - 1.0) routes_.push_back({ri, atSignal});
             routed.push_back(r.entry);
             break;
         }
     }
     for (const rail::RouteDef& r : s.routes) // entries on its path with no route of its way
-        if (r.entry < s.signals.size() && std::ranges::find(routed, r.entry) == routed.end() && std::ranges::find(unrouted_, r.entry) == unrouted_.end())
+        if (r.entry < s.signals.size() && s.signals[r.entry].kind != "calling_on" && std::ranges::find(routed, r.entry) == routed.end() && std::ranges::find(unrouted_, r.entry) == unrouted_.end())
             for (const rail::Step& st : path_.steps)
                 if (st.edge == s.signals[r.entry].at.edge && st.dir == s.signals[r.entry].facing) {
                     unrouted_.push_back(r.entry);
@@ -325,7 +416,7 @@ Expected<void> WorldDriver::plan(rail::DirectedTrackPosition from, double base, 
     // (a timetabled train: only its timetable's stops not yet served, each with its departure)
     auto timedStop = [&](const std::string& facility) -> const TimedStop* {
         for (std::size_t k = 1; k < options_.timetable.size(); ++k)
-            if (options_.timetable[k].station == facility && std::ranges::find(served_, facility) == served_.end()) return &options_.timetable[k];
+            if (options_.timetable[k].station == facility && !options_.timetable[k].pass && std::ranges::find(served_, facility) == served_.end()) return &options_.timetable[k];
         return nullptr;
     };
     if (options_.stops || timed)
@@ -334,15 +425,29 @@ Expected<void> WorldDriver::plan(rail::DirectedTrackPosition from, double base, 
             if (timed && !timedStop(s.parts[pf.part].id.str())) continue;
             for (std::size_t i = 0; i < path_.steps.size(); ++i) {
                 if (path_.steps[i].edge != pf.edge) continue;
-                const double far = std::max(along(i, pf.from), along(i, pf.to)) - 10.0;
+                const double far = std::max(along(i, pf.from), along(i, pf.to)) - stopShort(pf);
                 if (far > base + 30.0 && far < length_ - 30.0 && std::ranges::none_of(stops_, [&](const Stop& x) { return x.name == s.parts[pf.part].id.str(); }))
                     stops_.push_back({far, s.parts[pf.part].id.str(), timed ? timedStop(s.parts[pf.part].id.str())->departure : std::nullopt,
-                                      doorSide(pf, path_.steps[i].dir), true});
+                                      doorSide(pf, path_.steps[i].dir), true, timed ? timedStop(s.parts[pf.part].id.str())->arrival : std::nullopt});
             }
         }
     std::ranges::sort(stops_, {}, &Stop::at);
+    // the stations it runs through on a named track: served once it is past that track (a way
+    // planned again from there on does not come back for it)
+    passes_.clear();
+    for (const TimedStop& ts : options_.timetable) {
+        if (!ts.pass || ts.track.empty() || std::ranges::find(served_, ts.station) != served_.end()) continue;
+        const auto pa = content::parseAddress(ts.station) ? s.findPart(content::parseAddress(ts.station)->primary()) : std::nullopt;
+        if (!pa) continue;
+        for (std::size_t i = 0; i < path_.steps.size(); ++i) {
+            const u32 e = path_.steps[i].edge.index();
+            if (s.edgePart[e] == *pa && std::to_string(s.attributes[e].track) == ts.track)
+                passes_.emplace_back(stepStart_[i] + s.topology.edge(path_.steps[i].edge).length, ts.station);
+        }
+    }
     // its destination: the platform under its end, if there is one, gets the doors too
     Stop last{length_, timed ? options_.timetable.back().station : options_.to, std::nullopt};
+    if (timed) last.arrival = options_.timetable.back().arrival;
     if (!path_.steps.empty())
         for (const rail::PlatformDef& pf : s.platforms)
             if (pf.edge == to_.edge && to_.offset >= pf.from - 15.0 && to_.offset <= pf.to + 15.0) {
@@ -350,7 +455,76 @@ Expected<void> WorldDriver::plan(rail::DirectedTrackPosition from, double base, 
                 break;
             }
     stops_.push_back(last);
+    // every station along its way (stopping or not): the boards count stations by them
+    stations_.clear();
+    for (u32 pi = 0; pi < s.platforms.size(); ++pi) {
+        const rail::PlatformDef& pf = s.platforms[pi];
+        if (s.parts[pf.part].section) continue;
+        for (std::size_t i = 0; i < path_.steps.size(); ++i) {
+            if (path_.steps[i].edge != pf.edge) continue;
+            const double far = std::max(along(i, pf.from), along(i, pf.to)) - stopShort(pf);
+            const std::string f = s.parts[pf.part].id.str();
+            const bool stops = std::ranges::any_of(stops_, [&](const Stop& x) { return x.name == f; });
+            if (std::ranges::none_of(stations_, [&](const StationOnWay& x) { return x.facility == f && x.platform == pi; })) stations_.push_back({far, f, pi, stops});
+        }
+    }
+    std::ranges::sort(stations_, {}, &StationOnWay::at);
     return {};
+}
+
+std::optional<WorldDriver::PassView> WorldDriver::nextPass(double front) const {
+    for (const StationOnWay& x : stations_)
+        if (x.at > front) {
+            if (x.stops) return std::nullopt; // its next station is a stop
+            return PassView{x.platform, x.at - front, options_.direction};
+        }
+    return std::nullopt;
+}
+
+std::optional<WorldDriver::BoardView> WorldDriver::boardFor(u32 platform, double front, double speed) const {
+    const auto here = std::ranges::find_if(stations_, [&](const StationOnWay& x) { return x.platform == platform && x.stops; });
+    if (here == stations_.end() || here->at < front - 30.0) return std::nullopt; // not stopping there, or gone by
+    // the facilities in order (a station once, whichever of its platforms the way runs along)
+    std::vector<const StationOnWay*> line;
+    for (const StationOnWay& x : stations_)
+        if (line.empty() || line.back()->facility != x.facility) line.push_back(&x);
+    std::size_t target = 0;
+    for (std::size_t k = 0; k < line.size(); ++k)
+        if (line[k]->facility == here->facility) target = k;
+    // the last station it has reached (its front at or past its stopping point, less a margin)
+    int last = -1;
+    for (std::size_t k = 0; k < line.size(); ++k)
+        if (line[k]->at <= front + 30.0) last = int(k);
+    BoardView v;
+    // where it is: the station it has reached (this one when it is next and close)
+    v.place = last >= 0 && !(last + 1 == int(target) && here->at - front < 600.0) ? line[std::size_t(last)]->facility : here->facility;
+    v.destination = stops_.empty() ? std::string() : stops_.back().name;
+    v.express = std::ranges::any_of(stations_, [](const StationOnWay& x) { return !x.stops; });
+    // the timetable's own name of it ("광운대행", "천안행 급행"): its real destination beyond the world
+    if (const std::string& n = options_.boardName; !n.empty()) {
+        const std::size_t h = n.find("행");
+        v.destination = n.substr(0, h), v.express = n.find("급행") != std::string::npos;
+        v.named = true;
+    }
+    for (auto n = here + 1; n != stations_.end(); ++n)
+        if (n->stops && n->facility != here->facility) {
+            v.next = n->facility;
+            break;
+        }
+    v.distance = here->at - front;
+    const bool standing = speed < 0.3;
+    if (last == int(target)) v.away = 0, v.state = standing ? BoardView::Arrived : BoardView::Approaching;
+    else if (last + 1 == int(target) && v.distance < 600.0) v.away = 0, v.state = BoardView::Approaching;
+    else {
+        v.away = int(target) - std::max(last, 0);
+        if (last < 0) v.away = int(target) + 1;
+        v.state = last >= 0 && standing && std::abs(front - line[std::size_t(last)]->at) < 40.0 ? BoardView::Arrived : BoardView::Departed;
+    }
+    return v;
+}
+
+bool WorldDriver::justLeft(u32 platform, double front, double within) const {
+    return std::ranges::any_of(stations_, [&](const StationOnWay& x) { return x.platform == platform && x.stops && x.at < front - 30.0 && x.at >= front - within; });
 }
 
 bool WorldDriver::claimToNextStop(double at, const Simulation& sim, const TrainSim& self) {
@@ -411,6 +585,28 @@ void WorldDriver::drive(TrafficTrain& t, const Simulation& sim) {
     const double at = tr.front, v = std::abs(tr.speed);
     auto hold = [&] { tr.powerNotch = 0, tr.brakeNotch = tr.maxBrake(), t.setTargetSpeed(0.0); };
     tr.reverser = 1, tr.emergency = false;
+    standing_.reset();
+    // off its way: the rails took its front onto an edge its path does not run (a switch thrown
+    // under its approach, a join the railway's data has no switch at): it stops there (told once)
+    if (const auto here = follower_.at(at); !path_.steps.empty() && stepsOn(here.at.edge).empty()) {
+        if (!offWay_) {
+            offWay_ = true;
+            std::string near;
+            for (std::size_t i = 0; i < path_.steps.size(); ++i)
+                if (std::abs(stepStart_[i] - at) < 300.0) near += " " + track_.snapshot.edges[path_.steps[i].edge.index()].str();
+            phx::log::warn("Traffic {}: off its way at {} {:.0f} m (its path here:{})", options_.name, track_.snapshot.edges[here.at.edge.index()].str(), here.at.offset, near);
+        }
+        // a way on from where it is, else it stays
+        if (sim.time >= nextReplan_) {
+            nextReplan_ = sim.time + 10.0;
+            if (plan(here, at, {})) {
+                offWay_ = false;
+                claimToNextStop(at, sim, tr);
+                phx::log::info("Traffic {}: on by another way from {}", options_.name, track_.snapshot.edges[here.at.edge.index()].str());
+            }
+        }
+        if (offWay_) return tr.powerNotch = 0, tr.brakeNotch = tr.maxBrake(), t.setTargetSpeed(0.0), void();
+    }
     // OTS_TRAFFIC_TRACE: why a standing train stands, every 2 minutes (docs/traffic.md "시험")
     static const bool trace = std::getenv("OTS_TRAFFIC_TRACE") != nullptr;
     const bool tell = trace && v < 0.1 && std::fmod(sim.time, 120.0) < 1.0 / 30.0;
@@ -433,12 +629,14 @@ void WorldDriver::drive(TrafficTrain& t, const Simulation& sim) {
         constexpr double kDoorTime = 5.0; // the doors close this long before it leaves
         if (sim.time >= *departAt_ - kDoorTime) tr.leftDoorsTarget = tr.rightDoorsTarget = false;
         if (sim.time < *departAt_ || !tr.doorsClosed()) return why("its time at the stop"), hold();
-        if (terminal_) return t.finish(); // done at its destination: off the railway
+        if (terminal_) return releaseAll(), t.finish(); // done at its destination: off the railway
         if (!claimToNextStop(at, sim, tr)) return why("the way to its next stop is held the other way"), hold(); // wait for the way to the next stop
         departAt_.reset();
         replanned_ = false;
     }
     releaseBehind(tr.rear());
+    for (const auto& [past, f] : passes_)
+        if (at > past && std::ranges::find(served_, f) == served_.end()) served_.push_back(f);
     // the next stop ahead (its destination counts): for the platform announcements
     if (nextStop_ < stops_.size()) {
         const double dist = stops_[nextStop_].at - at;
@@ -484,7 +682,7 @@ void WorldDriver::drive(TrafficTrain& t, const Simulation& sim) {
         // the doors on the platform's side (the screen doors open with them: game/PlatformDoors)
         if (st.platform && options_.doors) tr.leftDoorsTarget = st.doors <= 0, tr.rightDoorsTarget = st.doors >= 0;
         if (nextStop_ + 1 == stops_.size()) { // its destination: the doors open a while, then off the railway
-            if (!st.platform) return t.finish();
+            if (!st.platform) return releaseAll(), t.finish();
             terminal_ = true;
             departAt_ = sim.time + options_.dwell.value_or(30.0);
             ++nextStop_;
@@ -496,19 +694,14 @@ void WorldDriver::drive(TrafficTrain& t, const Simulation& sim) {
         ++nextStop_; // the next one ahead
         return hold();
     }
-    // switches its path needs, set 800 m ahead
-    // (not those a route set from the CTC locks the other way: it waits before them)
-    for (Junction& j : junctions_)
-        if (!j.set && j.at - at < 800.0 && std::ranges::all_of(j.states, [&](const rail::SwitchCond& c) { return track_.mayThrow(c.sw, c.state); })) {
-            for (const rail::SwitchCond& c : j.states) track_.switches[c.sw.index()] = c.state;
-            j.set = true;
-        }
     const double comfortable = std::max(0.25, 0.55 * tr.def().spec.deceleration);
     Curve curve{v, comfortable};
     const double horizon = v * v / (2.0 * comfortable) + 400.0;
     double target = std::min(options_.maxSpeed, tr.trackSpeedLimit());
+    // a safeguard, not the way trains are kept apart (the signals do that): never run onto a switch
+    // that does not lie its way — the dispatcher throws them, or a route does
     for (const Junction& j : junctions_)
-        if (!j.set && j.at > at && j.at - at < horizon) target = std::min(target, curve(0.0, j.at - at - 30.0));
+        if (j.at > at && j.at - at < horizon && !lies(j)) target = std::min(target, curve(0.0, j.at - at - 30.0));
     if (t.order.speedLimit) target = std::min(target, *t.order.speedLimit); // 서행
     // speed limits of the edges ahead on its path
     for (std::size_t i = 0; i < path_.steps.size(); ++i) {
@@ -519,13 +712,21 @@ void WorldDriver::drive(TrafficTrain& t, const Simulation& sim) {
         if (const double m = track_.snapshot.attributes[st.edge.index()].maxSpeed; m > 0.0) target = std::min(target, curve(m, entry - at - 5.0));
     }
     // the signal ahead: stop at danger, the aspect's speed otherwise
-    if (const auto sg = signals_.ahead(follower_, at, 1, horizon + 50.0)) {
-        static constexpr double kAspectSpeed[] = {0.0, 25.0 / 3.6, 45.0 / 3.6, 65.0 / 3.6, kInf};
-        int aspect = sg->aspect;
-        if (aspect == 0 && std::ranges::find(unrouted_, sg->signal) != unrouted_.end()) aspect = 2; // its own way: at caution
-        const double vs = kAspectSpeed[std::clamp(aspect, 0, 4)];
-        target = std::min(target, curve(vs, sg->distance - (aspect == 0 ? 8.0 : 0.0)));
+    const content::OperatorRules& rules = track_.rules; // (the world's operator: route content)
+    const double kPermitSpeed = rules.permitSpeed;
+    if (const auto sg = signals_.ahead(follower_, at, 1, horizon + 50.0, true)) { // (the main signal: a distant or passing signal before it does not hide it)
+        const int aspect = sg->aspect;
+        const bool unrouted = aspect == 0 && std::ranges::find(unrouted_, sg->signal) != unrouted_.end();
+        if (unrouted && std::ranges::find(permitted_, sg->signal) != permitted_.end()) {
+            target = std::min(target, curve(kPermitSpeed, sg->distance)); // passing it on the dispatcher's word
+        } else {
+            target = std::min(target, curve(rules.speedFor(track_.snapshot.signals[sg->signal].aspects, std::clamp(aspect, 0, 4)), sg->distance - (aspect == 0 ? 8.0 : 0.0)));
+            // standing at an entry signal no route of its way leads from: the dispatcher lets it
+            // pass after a while (운전 허가, WorldDispatcher)
+            if (unrouted && v < 0.1 && sg->distance < 40.0) standing_ = Standing{sg->signal, sg->distance};
+        }
     }
+    if (at < permitUntil_) target = std::min(target, kPermitSpeed); // the permitted stretch: at sight
     // trains on its way ahead (any track it will run)
     sim.forEachTrain([&](const TrainSim& o, auto&&, bool) {
         if (&o == &tr || !o.follower()) return;
@@ -554,9 +755,10 @@ void WorldDriver::drive(TrafficTrain& t, const Simulation& sim) {
         if (tell) { // which of them holds it
             std::string r = std::format("target 0 (track {:.0f} km/h", tr.trackSpeedLimit() * 3.6);
             for (const Junction& j : junctions_)
-                if (!j.set && j.at > at && j.at - at < 60.0) r += std::format(", a switch it cannot set {:.0f} m ahead", j.at - at);
+                if (j.at > at && j.at - at < 60.0 && !lies(j)) r += std::format(", a switch not lying its way {:.0f} m ahead", j.at - at);
             if (const auto sg = signals_.ahead(follower_, at, 1, 500.0)) r += std::format(", signal {} at {:.0f} m aspect {}", sg->name, sg->distance, sg->aspect);
             if (nextStop_ < stops_.size()) r += std::format(", next stop {} at {:.0f} m", stops_[nextStop_].name, stops_[nextStop_].at - at);
+            if (!note_.empty()) r += ", " + note_;
             why(r + ")");
         }
         return hold();
@@ -568,6 +770,24 @@ void WorldDriver::drive(TrafficTrain& t, const Simulation& sim) {
     } else {
         tr.powerNotch = tr.brakeNotch = 0;
     }
+}
+
+} // namespace ots::world
+
+namespace ots::world {
+
+void WorldDriver::observeDriven(const WorldFollower& driven, double front, double speed) {
+    standing_.reset();
+    const auto sg = signals_.ahead(driven, front, 1, 200.0, true);
+    if (!sg || sg->aspect != 0 || std::ranges::find(unrouted_, sg->signal) == unrouted_.end()) return;
+    if (std::ranges::find(permitted_, sg->signal) != permitted_.end()) return;
+    if (std::abs(speed) < 0.1 && sg->distance < 40.0) standing_ = Standing{sg->signal, sg->distance};
+}
+
+std::optional<u32> WorldDriver::permittedSignalAhead(const WorldFollower& driven, double front) const {
+    const auto sg = signals_.ahead(driven, front, 1, 200.0, true);
+    if (sg && sg->aspect == 0 && std::ranges::find(permitted_, sg->signal) != permitted_.end()) return sg->signal;
+    return std::nullopt;
 }
 
 } // namespace ots::world

@@ -1,9 +1,0 @@
-// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
-{
-  "id": "kr.national.station.doksan",
-  "uuid": "b934c475-259e-494b-8a99-ea41f756ccc7",
-  "frame": { "origin": [37.4660736, 126.8894844, 43.647] },
-  "completeness": { "topology": "detailed", "geometry": "approximate", "attributes": "approximate", "references": "approximate", "platforms": "approximate" },
-  "verification": "unverified",
-  "existence": "existing"
-}

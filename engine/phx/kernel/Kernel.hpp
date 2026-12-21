@@ -63,6 +63,7 @@ private:
     std::unique_ptr<executive::ModuleManager> modules_;
     std::unique_ptr<Diagnostics> diagnostics_;
     std::unique_ptr<MemoryManager> memory_;
+    HAllocator heapProbe_{};
     std::unique_ptr<ManagedHeap> heap_;
     std::unique_ptr<struct GcThread> gc_;
     PhxKernelApi api_{};

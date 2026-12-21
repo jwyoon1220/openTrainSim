@@ -1,0 +1,33 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "default": { "gauge": 1435, "electrification": "ac25k", "signalling": "ats", "maxSpeedKmh": 150, "axleLoadT": 22 },
+  "edges": {
+    "e1": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e2": { "maxSpeedKmh": 120, "direction": "forward", "main": true },
+    "e3": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e4": { "maxSpeedKmh": 110, "direction": "forward", "main": true },
+    "e5": { "direction": "forward", "main": true },
+    "e6": { "maxSpeedKmh": 110, "direction": "forward", "main": true },
+    "e7": { "maxSpeedKmh": 120, "direction": "forward", "main": true },
+    "e8": { "maxSpeedKmh": 120, "direction": "forward", "main": true },
+    "e9": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e10": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e11": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e12": { "maxSpeedKmh": 45 },
+    "e13": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e14": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e15": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e16": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e17": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e18": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e19": { "maxSpeedKmh": 120, "direction": "forward", "main": true },
+    "e20": { "maxSpeedKmh": 120, "direction": "forward", "main": true },
+    "e21": { "direction": "forward", "main": true },
+    "e22": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e23": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e24": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e25": { "maxSpeedKmh": 135, "direction": "forward", "main": true },
+    "e26": { "maxSpeedKmh": 110, "direction": "forward", "main": true },
+    "e27": { "maxSpeedKmh": 110, "direction": "forward", "main": true }
+  }
+}

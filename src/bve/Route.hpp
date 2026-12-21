@@ -170,11 +170,22 @@ struct Chainage {
     [[nodiscard]] double km(double s) const { return km0 + double(dir) * s / 1000.0; }
 };
 
+// Which line rail 0 runs along from a position on, and its chainage there (a route made from a
+// compiled world: the line changes where another line's references take over): the post at s is
+// km0 + dir · (s − from) / 1000 on `line`.
+struct ChainageSpan {
+    double from = 0.0;
+    std::string line;
+    double km0 = 0.0;
+    int dir = 1;
+};
+
 // A kilometre post as written on the line (거리표): "12k345" — km and metres, rounded to the
 // metre; before the origin "-0k120".
 [[nodiscard]] std::string kilometrePost(double km);
-// For the HUD: "<line> <origin> 기점 12k345", without an origin "<line> 12k345".
-[[nodiscard]] std::string kilometrePostLabel(std::string_view line, std::string_view origin, double km);
+// For the HUD: the line and the post, "경부선 12k345" (the line changes with the post's line, so
+// where several lines meet it names the one the train is on).
+[[nodiscard]] std::string kilometrePostLabel(std::string_view line, double km);
 
 // A line of its own beside rail 0's (native routes: 지선, 연결선, 삼각선): its own track
 // positions s ∈ [0, length], chainage and alignment, laid as blocks like rail 0. Track graph
@@ -205,6 +216,7 @@ struct Route {
     // Other lines (native routes): line n ≥ 1 of the track graph is branches[n − 1].
     std::vector<RouteBranch> branches;
     Chainage chainage; // rail 0's (기점 and km), default: km = s / 1000
+    std::vector<ChainageSpan> chainageSpans; // rail 0 from a compiled world: its line and km along the way (else empty)
     std::vector<Station> stations;
     // Stations on other lines (native routes, a station's "line"), by line then position.
     // Kept apart: everything else (timetable, AI, radio, plugins) reads rail 0's stations.

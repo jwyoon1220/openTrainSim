@@ -39,7 +39,9 @@ RenderSettings renderSettingsFrom(const Config& cfg) {
     }
     rset.vsync = cfg.getBool("display", "vsync", true);
     rset.validation = cfg.getBool("render", "validation", false);
-    rset.viewDistance = float(cfg.getNumber("render", "viewDistance", 1500.0));
+    rset.viewDistance = float(cfg.getNumber("render", "viewDistance", 32000.0));
+    rset.lodMinPixels = f32(std::max(0.0, cfg.getNumber("render", "lodMinPixels", 0.6)));
+    rset.detailDistance = f32(std::max(100.0, cfg.getNumber("render", "detailDistance", 3000.0)));
     rset.earthCurvature = cfg.getBool("render", "earthCurvature", true);
     rset.uploadMBPerFrame = u32(cfg.getInt("render", "uploadMBPerFrame", 48));
     rset.streamBudgetMs = f32(std::max(0.0, cfg.getNumber("render", "streamBudgetMs", 2.0)));
@@ -49,8 +51,8 @@ RenderSettings renderSettingsFrom(const Config& cfg) {
     rset.textures.streaming = cfg.getBool("render", "textureStreaming", true);
     // at least the current defaults: an older saved setting would starve the surveyed routes
     // (dozens of tracks with their own meshes), and a full heap stops the loading
-    rset.geometry.vertexHeapMB = u32(std::max(cfg.getInt("render", "vertexHeapMB", 512), 512));
-    rset.geometry.indexHeapMB = u32(std::max(cfg.getInt("render", "indexHeapMB", 128), 128));
+    rset.geometry.vertexHeapMB = u32(std::max(cfg.getInt("render", "vertexHeapMB", 384), 384));
+    rset.geometry.indexHeapMB = u32(std::max(cfg.getInt("render", "indexHeapMB", 96), 96));
     rset.geometry.keepSeconds = float(cfg.getNumber("render", "keepSeconds", 30.0));
     rset.shadows = cfg.getBool("render", "shadows", true);
     rset.shadowResolution = u32(std::clamp(cfg.getInt("render", "shadowResolution", 2048), 512, 4096));
@@ -108,6 +110,19 @@ RenderSettings renderSettingsFrom(const Config& cfg) {
 }
 
 RenderSettings withRoutePlace(RenderSettings rset, const Route& route) {
+    // Size for the busiest window the train can reach, not the entire route.
+    // Wide formations include multi-track portals, sidings and turnout geometry.
+    if (route.blockLength > 0.0 && rset.viewDistance > 0.0f) {
+        const auto wide = [](const RouteBlock& b) { return b.extentLeft + b.extentRight >= 9.0f; };
+        std::size_t left = 0, count = 0, peak = 0;
+        for (std::size_t i = 0; i < route.blocks.size(); ++i) {
+            count += wide(route.blocks[i]);
+            while (double(i - left) * route.blockLength > 2.0 * rset.viewDistance + 350.0)
+                count -= wide(route.blocks[left++]);
+            peak = std::max(peak, count);
+        }
+        rset.geometry.denseTrackMetres = f32(double(peak) * route.blockLength);
+    }
     // a route that knows where it lies (a compiled world's drive): its sky is the one over it
     if (route.mapAnchors.empty()) return rset;
     rset.sky.place.latitude = route.mapAnchors.front().lat;
@@ -191,8 +206,11 @@ const TrainDef* TrainFleet::get(const std::filesystem::path& folder) {
 
 void addTraffic(Simulation& sim, TrainFleet& fleet, const Config& cfg, const LaunchOptions& opt) {
     sim.mesoDistance = std::max(0.0, cfg.getNumber("simulation", "mesoDistance", 2500.0));
-    // a meso train's cars are not posed: never within sight (the view distance and some)
-    if (sim.mesoDistance > 0.0) sim.mesoDistance = std::max(sim.mesoDistance, cfg.getNumber("render", "viewDistance", 1500.0) + 500.0);
+    // a meso train's cars are posed (no physics) within the view distance; full physics only near,
+    // where its motion is seen in detail (at most 2.5 km beyond 2 km of view)
+    const double view = cfg.getNumber("render", "viewDistance", 32000.0);
+    if (sim.mesoDistance > 0.0) sim.mesoDistance = std::max(sim.mesoDistance, std::min(view, 2000.0) + 500.0);
+    sim.poseDistance = view + 500.0;
     if (!cfg.getBool("simulation", "traffic", true)) return;
     TrafficConfig tc;
     if (const auto file = contentFile(opt.traffic, opt.route, findTrafficFile); !file.empty()) {

@@ -7,12 +7,16 @@
 // Poses come from the edges' alignments, through the world's anchor (an ENU frame near the
 // camera and the trains: double precision, the Earth's curvature exact) into engine axes
 // (x east, y up, z north of the anchor).
+#include "content/PackageSet.hpp"
 #include "rail/Frame.hpp"
 #include "rail/RailSnapshot.hpp"
 #include "rail/Interlocking.hpp"
 #include "sim/TrackFollower.hpp"
 
 #include <deque>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
 #include <optional>
 
 namespace ots::world {
@@ -24,17 +28,25 @@ struct WorldTrack {
     std::vector<u8> switches;  // per switch: its state
     rail::ENUFrame anchor;
     const rail::Interlocking* interlocking = nullptr; // routes set from the CTC lock their switches
+    content::OperatorRules rules;                      // the world's operator (world.json "operator")
     // A switch may go to `state`: it is there already, or no set route locks it.
     [[nodiscard]] bool mayThrow(rail::SwitchHandle sw, u8 state) const {
         return switches[sw.index()] == state || !interlocking || !interlocking->locked(sw);
     }
+    // Some route of the interlocking sets the switch (it is thrown by setting the route)
+    [[nodiscard]] bool routeSets(rail::SwitchHandle sw) const { return sw.index() < routed_.size() && routed_[sw.index()]; }
     std::vector<std::vector<u32>> neutralsOn; // per edge: its neutral sections (절연구간)
     WorldTrack(const rail::RailSnapshot& s, const rail::Geodetic& anchorAt) : snapshot(s), switches(s.switches.size(), 0), anchor(anchorAt) {
+        routed_.assign(s.switches.size(), 0);
+        for (const rail::RouteDef& r : s.routes)
+            for (const rail::SwitchCond& c : r.switches) routed_[c.sw.index()] = 1;
         neutralsOn.resize(s.topology.edgeCount());
         for (u32 i = 0; i < s.neutralSections.size(); ++i) neutralsOn[s.neutralSections[i].edge.index()].push_back(i);
     }
     // A point on the track in engine coordinates.
     [[nodiscard]] glm::dvec3 engineAt(rail::TrackPosition p) const { return rail::enuToEngine(anchor.fromECEF(snapshot.ecef(p))); }
+private:
+    std::vector<char> routed_; // per switch: some route sets it
 };
 
 class WorldFollower final : public TrackFollower {

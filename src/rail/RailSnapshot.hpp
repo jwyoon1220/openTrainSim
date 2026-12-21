@@ -29,7 +29,7 @@ using phx::u16;
 using phx::u64;
 
 // Component files of a facility or section detail (spec §5.2), in this order everywhere.
-inline constexpr std::array<const char*, 10> kComponents{"ports", "topology", "geometry", "signals", "blocks", "interlocking", "platforms", "attributes", "references", "signs"};
+inline constexpr std::array<const char*, 11> kComponents{"ports", "topology", "geometry", "signals", "blocks", "interlocking", "platforms", "attributes", "references", "signs", "objects"};
 enum class Completeness : u8 { None, Schematic, Approximate, Detailed };
 
 // Plan coordinates of a part: a transverse Mercator map centred on `origin` (k0 = 1), heights
@@ -64,6 +64,10 @@ struct EdgeAttributes {
     double maxSpeed = 0.0;              // m/s, 0 = none given
     double axleLoad = 0.0;              // t, 0 = unknown
     double maxHeight = 0.0, maxWidth = 0.0; // loading gauge, m, 0 = unknown
+    // In a station: its track number (선 번호, 1 …; 0 none), what a timetable names a way through
+    // the station by (a train running through on track 3); the edges of one track share it.
+    u32 track = 0;
+    bool main = false; // the main line (본선): trains run through on it unless told another track
     friend bool operator==(const EdgeAttributes&, const EdgeAttributes&) = default;
 };
 
@@ -93,6 +97,25 @@ struct SignDef {
     std::string text;
 };
 
+// A trackside object (objects.json): a model from the package's assets/ (openBVE CSV, B3D, X or
+// animated object) placed beside an edge, as the route draws it (screen doors, their panels,
+// signal plates, clocks, displays …). It stands at `at` turned to `facing`, `x` m to the right
+// of that way, `y` m above the rail, turned `yaw` degrees more (clockwise from above); with
+// `every` > 0 it repeats every that many m up to `to` along the edge. An animated object reads
+// the signal it is bound to as `section` (its aspect) and the platform it is bound to as
+// `platformdoors` (its screen doors' opening, 0 … 1).
+struct ObjectDef {
+    Address id;
+    TrackPosition at;
+    Direction facing = Direction::Forward;
+    double x = 0.0, y = 0.0, yaw = 0.0;
+    double to = 0.0, every = 0.0;
+    std::string file; // package path (assets/…) in the part's package
+    u32 part = 0;
+    u32 signal = 0xFFFFFFFFu;   // signal index, or none
+    u32 platform = 0xFFFFFFFFu; // platform index, or none
+};
+
 // A neutral section (절연구간, signs.json): no traction power from..to on the edge.
 struct NeutralSectionDef {
     Address id;
@@ -106,7 +129,10 @@ struct PlatformDef {
     double from = 0.0, to = 0.0; // offsets along the edge
     i8 side = 0;                 // -1 left, 1 right (of the edge's forward direction), 0 both
     u32 part = 0;
-    bool screenDoors = false;    // platform screen doors along its edge (route/ScreenDoors)
+    bool screenDoors = false;    // platform screen doors along its edge: they open with the trains' doors (their look: objects.json)
+    // Its number in its station (platforms.json "number", 1..; 0 none): one face of a platform
+    // along one track, the same number for its pieces on the track's edges. Timetables stop at it.
+    u32 number = 0;
 };
 
 struct BlockDef {
@@ -145,6 +171,7 @@ struct RailSnapshot {
     std::vector<SignalDef> signals;
     std::vector<PlatformDef> platforms;
     std::vector<SignDef> signs;
+    std::vector<ObjectDef> objects;
     std::vector<NeutralSectionDef> neutralSections;
     std::vector<BlockDef> blocks;
     std::vector<RouteDef> routes;

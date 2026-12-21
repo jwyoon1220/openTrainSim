@@ -72,7 +72,7 @@ const PhxSchedulerApi kScheduler = {{PHX_SCHEDULER_ABI_VERSION, sizeof(PhxSchedu
 
 // ---- threads
 uint32_t PHX_CALL registerCurrent(uint32_t role, PhxStringView name) {
-    return ThreadManager::get().registerCurrent(jobs::ThreadRole(role < jobs::kThreadRoles ? role : PHX_THREAD_EXTERNAL), std::string(name.data ? name.data : "", std::size_t(name.length)));
+    return ThreadManager::get().registerCurrent(jobs::ThreadRole(role < jobs::kThreadRoles ? role : uint32_t(PHX_THREAD_EXTERNAL)), std::string(name.data ? name.data : "", std::size_t(name.length)));
 }
 void PHX_CALL unregisterCurrent() { ThreadManager::get().unregisterCurrent(); }
 uint32_t PHX_CALL count() { return uint32_t(ThreadManager::get().snapshot().size()); }

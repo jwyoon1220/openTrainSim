@@ -1,0 +1,21 @@
+// ots_world_export가 OpenStreetMap 자료(© OpenStreetMap contributors, ODbL 1.0)와 DEM으로 만든 상세 선로입니다. 검증되지 않았습니다.
+{
+  "objects": [
+    { "id": "o1", "file": "assets/korail/clock.animated", "edge": "e3", "offset": 261.02, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o2", "file": "assets/korail/train_info.animated", "edge": "e3", "offset": 236.02, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p1" },
+    { "id": "o3", "file": "assets/korail/train_info.animated", "edge": "e3", "offset": 286.02, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p1" },
+    { "id": "o4", "file": "assets/korail/clock.animated", "edge": "e46", "offset": 243.02, "facing": "forward", "x": 3.7, "y": 1.15 },
+    { "id": "o5", "file": "assets/korail/train_info.animated", "edge": "e46", "offset": 218.02, "facing": "forward", "x": 3.7, "y": 1.15, "platform": "p2" },
+    { "id": "o6", "file": "assets/korail/train_info.animated", "edge": "e46", "offset": 268.02, "facing": "forward", "x": 3.7, "y": 1.15, "platform": "p2" },
+    { "id": "o7", "file": "assets/korail/clock.animated", "edge": "e36", "offset": 379.04, "facing": "forward", "x": -3.7, "y": 1.15 },
+    { "id": "o8", "file": "assets/korail/train_info.animated", "edge": "e36", "offset": 354.04, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p3" },
+    { "id": "o9", "file": "assets/korail/train_info.animated", "edge": "e36", "offset": 404.04, "facing": "forward", "x": -3.7, "y": 1.15, "platform": "p3" },
+    { "id": "o10", "file": "assets/korail/plates/track_2.csv", "edge": "e3", "offset": 330.46, "facing": "forward", "x": -2.8, "y": 0 },
+    { "id": "o11", "file": "assets/korail/plates/track_4.csv", "edge": "e46", "offset": 312.42, "facing": "forward", "x": -2.8, "y": 0 },
+    { "id": "o12", "file": "assets/korail/plates/track_4.csv", "edge": "e46", "offset": 173.63, "facing": "backward", "x": -2.8, "y": 0 },
+    { "id": "o13", "file": "assets/korail/plates/track_1.csv", "edge": "e36", "offset": 448.38, "facing": "forward", "x": -2.8, "y": 0 },
+    { "id": "o14", "file": "assets/korail/indicators/seodaegu_sindong_prot20.animated", "edge": "e4", "offset": 3, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot20" },
+    { "id": "o15", "file": "assets/korail/indicators/seodaegu_sindong_prot21.animated", "edge": "e49", "offset": 83.13, "facing": "backward", "x": -2.8, "y": 0, "signal": "prot21" },
+    { "id": "o16", "file": "assets/korail/indicators/seodaegu_sindong_prot26.animated", "edge": "e56", "offset": 268.12, "facing": "forward", "x": -2.8, "y": 0, "signal": "prot26" }
+  ]
+}

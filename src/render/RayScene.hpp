@@ -20,6 +20,7 @@
 #include "phx/gpu/Upload.hpp"
 
 #include <deque>
+#include <unordered_map>
 #include <vector>
 
 namespace ots {
@@ -61,6 +62,10 @@ public:
     void objectReady(ObjectId id, const GPUMesh& mesh) override;
     void objectGone(ObjectId id) override;
 
+    // The objects placed near the camera now (GPUScene::objectsNear, the trains): only they get a
+    // BLAS; one that has not been near for a few calls loses it (the far view's thousands of
+    // objects held 1.3 GB of BLAS no ray reached). Before the first call every object gets one.
+    void setWanted(std::vector<u8> wanted);
     // Queues this frame's hit-record uploads and picks the BLAS builds (after
     // UploadQueue::beginFrame, before its record()).
     void update();
@@ -107,6 +112,8 @@ private:
         u32 frames;
     };
     void ensureObjectCapacity(ObjectId id);
+    void enqueue(Pending p);
+    [[nodiscard]] bool wanted(ObjectId id) const { return !wantedKnown_ || (id < wanted_.size() && wanted_[id]); }
     void ensureScratch(VkDeviceSize bytes);
     void retire(Blas& b);
 
@@ -137,6 +144,11 @@ private:
     std::vector<u8> queued_;
     std::vector<u32> queuedGeneration_;
     std::vector<Pending> building_;       // this frame's (records uploaded)
+    // every resident object's build description (kept to build it again when it comes near)
+    std::unordered_map<ObjectId, Pending> ready_;
+    std::vector<u8> wanted_;
+    std::vector<u8> idle_; // per object with a BLAS: setWanted calls since it was last near
+    bool wantedKnown_ = false;
     std::vector<Retired> retired_;
     phx::Buffer scratch_;                 // BLAS builds
     u32 framesInFlight_;

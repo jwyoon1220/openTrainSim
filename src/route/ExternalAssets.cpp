@@ -135,9 +135,22 @@ const TextureSet* texture(std::string_view id, double tile, double roughMin) {
     return sets.emplace(key, std::move(t)).first->second.get();
 }
 
+std::vector<fs::path> ambienceClips(std::string_view category) {
+    std::lock_guard lock(gMutex);
+    std::vector<fs::path> out;
+    if (root().empty()) return out;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(root() / "sounds" / "ambience" / std::string(category), ec))
+        if (e.path().extension() == ".wav") out.push_back(e.path());
+    std::ranges::sort(out);
+    return out;
+}
+
 fs::path sound(std::string_view which) {
     std::lock_guard lock(gMutex);
-    if (which != "psd-chime" && !root().empty())
+    // (the closing chime is an operator's: a world names its recording, world.json
+    // "operator.screenDoors.chime"; the game's own is synthesised)
+    if (!root().empty() && which != "psd-chime")
         if (const fs::path f = root() / "sounds" / (std::string(which) + ".wav"); fileExists(f)) return f;
     const fs::path f = userCacheDir() / "sounds" / "v1" / (std::string(which) + ".wav");
     if (fileExists(f)) return f;
