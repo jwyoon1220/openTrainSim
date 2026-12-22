@@ -1,5 +1,14 @@
 # 변경 이력
 
+## 2026-12-22
+
+### 저장소 파일 정리
+
+- 개인 IDE 테마 설정(`.idea/material_theme_project_new.xml`)을 저장소에서 빼고 `.gitignore`에 넣었습니다. `__pycache__/`, `.DS_Store`, `Thumbs.db`도 무시합니다.
+- `docs/railway-world-plan.md`를 계획 문서 규칙에 맞춰 [`docs/plans/[진행] 철도 세계 이전.md`](<plans/[진행] 철도 세계 이전.md>)로 옮기고 `docs/plan.md`에 올렸습니다. 남은 항목이 있어 상태는 `진행`입니다.
+- `docs/README.md` 목록에 빠져 있던 `signals.md`, `world-editor.md`, `world-export.md`를 추가했습니다. `README.md` "구조"에 빠진 도구와 최상위 폴더(`content`, `examples`, `tests`, `cmake`, `third_party`, `docs`)를 추가했습니다.
+- 소스, 스크립트, 예제 에셋은 바꾸지 않았습니다. 검증: 모든 Markdown 상대 링크가 실제 파일을 가리키는지 스크립트로 확인. 빌드 대상 파일이 바뀌지 않아 빌드는 하지 않았습니다.
+
 ## 2026-12-21
 
 ### 메모리 사용량(공간복잡도) 줄이기

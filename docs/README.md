@@ -16,6 +16,8 @@
 | [survey.md](survey.md) | GIS 측량으로 노선 만들기(`ots_survey`) |
 | [osm-import.md](osm-import.md) | OSM에서 거시 선로망 패키지 만들기(`ots_osm_import`) |
 | [world-compile.md](world-compile.md) | 콘텐츠 패키지 → 선로 그래프 컴파일, 캐시, 저장 호환, 경로 탐색, 연동, 배선도 |
+| [world-export.md](world-export.md) | 측량한 노선 → 철도 세계 상세 패키지(`ots_world_export`) |
+| [world-editor.md](world-editor.md) | 브라우저 세계 편집기(`ots_world_editor`): 역 구내 배선, 승강장, 신호기, 분기기 |
 | [schema/](schema/README.md) | 콘텐츠 패키지 파일의 JSON 스키마 |
 
 ## 개발자용: 구조
@@ -27,5 +29,6 @@
 | [train-sound.md](train-sound.md) | 열차 폴더의 `opentrainsim.json`: 차량마다 주행음(이음매 소리)에 쓰는 하부 구조 값. 기관차·객차를 따로, 또는 전체를 같게 정함(openBVE는 읽지 않음) |
 | [engine-kernel.md](engine-kernel.md) | PHX 런타임(OS형 엔진): 부트로더, OSAL, 커널, Executive, IPC, 진단(`phxctl`), 메모리(범용 힙·하드닝·메모리 디버거·프레임·객체·ECS·GPU 할당자)·GC, 통합 프로파일러, 창 시스템과 DWM, 이행 단계와 측정 |
 | [railway-world-architecture-spec.md](railway-world-architecture-spec.md) | 철도 세계 구조 명세(결정 기록 D1–D30, 단계 정의, 구현 현황). 선로 모델에 관한 최종 기준 |
-| [railway-world-plan.md](railway-world-plan.md) | 철도 세계 이전 계획과 단계별 진행 상황 |
+| [철도 세계 이전](<plans/[진행] 철도 세계 이전.md>) | 철도 세계 이전 계획과 단계별 진행 상황 |
+| [signals.md](signals.md) | 한국 철도 신호와 월드 구현 대조(설계 조사 자료) |
 | [../engine/README.md](../engine/README.md) | phx 엔진 |

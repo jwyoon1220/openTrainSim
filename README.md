@@ -331,8 +331,17 @@ tools/visual-regression.sh  화면 회귀(tests/visual 기준 이미지와 SSIM 
 tools/Server.cpp      ots_server: 멀티플레이 서버
 tools/Survey.cpp      ots_survey: GIS 측량 → 노선·지형
 tools/OSMImport.cpp   ots_osm_import: OSM → 거시 선로망 패키지
+tools/WorldExport.cpp ots_world_export: 측량한 노선 → 철도 세계 상세 패키지
+tools/Phxctl.cpp      phxctl: 실행 중인 PHX 런타임 진단
 tools/PluginHost/     C# 플러그인 호스트(openBVE ATS 플러그인)
-tools/Fetch*.sh       음성 모델·하늘 지도 내려받기(data/)
+tools/DebateArena/    Claude Code와 Codex CLI 토론 대시보드(별도 CMake 프로젝트, 게임과 무관)
+tools/Fetch*.sh       음성 모델·하늘 지도·외부 에셋 내려받기(data/)
+content/     무전 문형·절차(radio)와 한국어 NLP 사전(nlp)
+examples/    예제: 노선(routes), 철도 세계(world), 설비 모델(scenery), 열차(trains), 운전실(cab), AI 열차(traffic), 지형(terrain), 구동음(vvvf), 게임패드 설정(gamepad.json)
+tests/       단위 시험, 스트리밍·진단 스크립트, 화면 회귀 기준 이미지(visual)
+cmake/       CMake 모듈(네트워크, 음성)과 MinGW 툴체인
+third_party/ 저장소에 포함한 외부 헤더(cgltf, sherpa-onnx)
+docs/        문서(계획은 docs/plans/, JSON 스키마는 docs/schema/)
 ```
 
 노선 편집: `ots_editor <노선.route.json>`(브라우저 편집기, `docs/route-format.md` "브라우저 편집기"). 세계 편집: `ots_world_editor <세계.world.json>`(역 구내 배선·승강장·신호기·분기기 번수·절연구간·오브젝트·스크린도어를 끌어서 고치고 폐색을 계산, `docs/world-editor.md`). 개발용 옵션: `--cook`(노선·열차의 메시·텍스처 디스크 캐시를 미리 채우고 끝냄), `tools/visual-regression.sh`(화면 회귀), `--trace out.json`(프레임 단계·GPU 패스 기록, chrome://tracing), `--weather <날씨>`, `[render] shaderReload = 1`(셰이더 핫 리로드), `--aa dlss-quality`, `--fg 1`, `--frames N --screenshot out.png`(N프레임 후 종료하며 저장), `--camera exterior:거리,yaw,pitch | cab:yaw,pitch | track | fly | fly:옆,높이`(`fly`: 내 열차 없이 자유 시점으로 날아다님. WASD, 위·아래 이동 키, Shift 빠르게. `fly:12,1.6`은 시작 지점 선로 오른쪽 12 m, 높이 1.6 m에 서서 선로를 봄: 지나가는 열차 관전. `fly:20,2.5,track`은 그 자리에서 가장 가까운 AI 열차의 첫 량을 줌으로 당겨 따라가다가, 첫 량이 지나간 곳에서 멈춤: openBVE F3 같은 선로변 카메라), `--autopilot`, `--timefactor N`, `--cab <cab.json|none>`, `--cab-click u,v,프레임`(운전실 요소 클릭 시험, u·v는 -1~1). `ots_check route.csv [--objects]`, `ots_check --dump file.csv`, `ots_check --selftest`, `ots_check --sounds <열차 폴더>`, `ots_check --traffic <노선> <열차 폴더> <traffic.json> [분] [stay|drive|absent]`, `ots_check --world-traffic <세계> <열차 폴더> <traffic.json> [분] [시작 시설]`, `ots_check --terrain <노선> <terrain.json> [타일 수]`(지형을 화면 없이 만들고 메시 생성 시간과 체크섬 출력). `ots_check --safety <노선> <열차 폴더> <obey|ack|ignore|redpass> [traffic.json|none] [분]`(내장 보안장치 시나리오). `--traffic <파일|none>`, `--terrain <파일|none>`, `--ctc-web <포트>`(웹 관제반, `docs/ctc.md`), `--time HH:MM[:SS]`(시작 시각), `--service <열차번호>`(세계 모드에서 운행시간표의 한 열차를 직접 운전), `--lang <ko_kr|en_us…>`(패키지 역 이름의 언어). 환경변수: `OTS_TRAFFIC_TRACE=1`(AI 열차 정지 이유), `OTS_TERRAIN_DEBUG=1`(터널 목록·높이 계산), `OTS_START_TRACK=<m>`(그 거리정에서 시작), `OTS_DOORS=<left|right|both>`(시작하자마자 그쪽 출입문 열기, 스크린도어 스크린샷), `OTS_NO_EXTERNAL_ASSETS=1`(`data/assets` 안 씀, 화면 회귀), `OTS_PLUGIN_TRACE=1`(비콘·pluginState 변화 로그), `OTS_AUTOPILOT_OVER=<km/h>`(자동운전 과속 테스트), `OTS_SOUND=1`(스크립트 실행에서도 소리), `OTS_GI_DEBUG=1`(BLAS·눈 적응·GI 시간), `PHX_NO_RAY_QUERY=1`(레이 쿼리 없는 GPU처럼).
@@ -345,7 +354,7 @@ tools/Fetch*.sh       음성 모델·하늘 지도 내려받기(data/)
 - AI 열차의 주행음, 대피선이 여럿인 역의 수용량
 - 멀티플레이: 서버의 AI 관제(사람 관제사가 없으면 각 클라이언트의 AI 관제가 자기 열차에만 적용), 장시간 접속 시 틱 재동기화
 - Windows용 음성 라이브러리 배포(sherpa-onnx DLL, whisper DLL 복사)
-- 세계 모드(컴파일된 세계를 그대로 달리기)의 관제센터, 지형, 열차방호장치 지상 정보, 원격 열차 위치, 저장([docs/railway-world-plan.md](docs/railway-world-plan.md))
+- 세계 모드(컴파일된 세계를 그대로 달리기)의 관제센터, 지형, 열차방호장치 지상 정보, 원격 열차 위치, 저장([철도 세계 이전 계획](<docs/plans/[진행] 철도 세계 이전.md>))
 
 `data/`의 경부고속선 애드온은 원작자 약관상 재배포 금지라 저장소에서 제외(`.gitignore`)했습니다.
 
