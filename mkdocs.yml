@@ -1,0 +1,109 @@
+# 문서 위키(GitHub Pages). docs/의 마크다운이 원본이고 HTML은 빌드할 때 만듭니다.
+#   pip install -r tools/DocsRequirements.txt && mkdocs serve
+site_name: openTrainSim 위키
+site_description: openBVE 호환 철도 시뮬레이터 openTrainSim의 문서
+site_url: https://jwyoon1220.github.io/openTrainSim/
+repo_url: https://github.com/jwyoon1220/openTrainSim
+repo_name: jwyoon1220/openTrainSim
+edit_uri: edit/master/docs/
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  language: ko
+  font: false # 외부 글꼴을 받지 않고 시스템 한글 글꼴을 씁니다
+  icon:
+    logo: material/train
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: 어두운 화면으로
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: 밝은 화면으로
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.tracking
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+extra_css:
+  - assets/Wiki.css
+
+plugins:
+  - search:
+      lang:
+        - ko
+        - en
+
+hooks:
+  - tools/DocsSite.py
+
+markdown_extensions:
+  - tables
+  - sane_lists
+  - toc:
+      permalink: true
+      toc_depth: 3
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.tilde:
+      subscript: false
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.magiclink
+
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
+    unrecognized_links: warn
+
+# 소개·엔진 문서와 "계획" 목록은 tools/DocsSite.py가 채웁니다.
+nav:
+  - 대문: README.md
+  - 소개와 사용법: introduction.md
+  - 노선과 열차:
+      - 자체 노선 형식: route-format.md
+      - 다른 열차 (AI 열차): traffic.md
+      - 지형 생성: terrain.md
+      - 열차방호장치: safety.md
+      - 3D 운전실: cab-api.md
+      - VVVF 구동음: vvvf.md
+      - 열차 주행음: train-sound.md
+      - 공간 소리: ambience.md
+      - 관제센터: ctc.md
+  - 철도 세계 만들기:
+      - GIS 측량으로 노선 만들기: survey.md
+      - OSM 가져오기: osm-import.md
+      - 상세 패키지 내보내기: world-export.md
+      - 세계 컴파일: world-compile.md
+      - 세계 편집기: world-editor.md
+      - 패키지 JSON 스키마: schema/README.md
+  - 구조:
+      - 전체 구조: architecture.md
+      - PHX 런타임: engine-kernel.md
+      - phx 엔진: engine.md
+      - 철도 세계 구조 명세: railway-world-architecture-spec.md
+      - 한국 철도 신호 대조: signals.md
+  - 계획:
+      - 계획 목록: plan.md
+  - 변경 이력: chagelog.md

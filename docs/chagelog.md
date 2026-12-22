@@ -2,6 +2,13 @@
 
 ## 2026-12-22
 
+### 문서 위키(GitHub Pages)
+
+- `docs/`의 마크다운을 HTML 위키로 만듭니다(`mkdocs.yml`, MkDocs 1.6.1과 Material 9.8.3). 왼쪽 메뉴, 오른쪽 목차, 한국어 검색, 밝은·어두운 화면, GitHub 편집 링크가 있습니다. 문서 도구일 뿐이고 게임 런타임에는 들어가지 않습니다.
+- `tools/DocsSite.py`(빌드 훅)가 GitHub식 목록을 변환하고, 본문의 `docs/이름.md` 표기를 링크로 만들고, `README.md`와 `engine/README.md`를 위키에 넣고, 계획을 상태별 메뉴로 묶습니다. 계획의 주소에는 상태가 없어서 상태가 바뀌어도 주소가 그대로입니다.
+- `.github/workflows/pages.yml`이 `master` 푸시 때 배포하고, PR에서는 빌드만 확인합니다. 저장소 Settings → Pages → Source를 "GitHub Actions"로 정해야 배포됩니다.
+- 검증: `mkdocs build --strict` 통과. 문서 34개의 목록·표·코드·제목 구조를 CommonMark 렌더러의 결과와 비교, 내부 링크와 앵커 검사, Chromium에서 데스크톱·모바일 화면과 한국어 검색 확인. 실제 Pages 배포는 확인하지 못했습니다.
+
 ### 저장소 파일 정리
 
 - 개인 IDE 테마 설정(`.idea/material_theme_project_new.xml`)을 저장소에서 빼고 `.gitignore`에 넣었습니다. `__pycache__/`, `.DS_Store`, `Thumbs.db`도 무시합니다.

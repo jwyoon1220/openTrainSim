@@ -286,7 +286,7 @@ OpenStreetMap 선로 중심선과 DEM 표고를 측량해서 만든 실제 노�
 
 ## 구조
 
-문서 전체 목록은 [docs/README.md](docs/README.md), 코드 구조 설명은 [docs/architecture.md](docs/architecture.md)에 있습니다.
+문서는 [위키](https://jwyoon1220.github.io/openTrainSim/)로 볼 수 있습니다(`docs/`에서 자동 생성, 만드는 법은 [docs/README.md](docs/README.md) "위키"). 문서 전체 목록은 [docs/README.md](docs/README.md), 코드 구조 설명은 [docs/architecture.md](docs/architecture.md)에 있습니다.
 
 ```
 engine/                phx 엔진 (수정됨)
@@ -335,6 +335,7 @@ tools/WorldExport.cpp ots_world_export: 측량한 노선 → 철도 세계 상�
 tools/Phxctl.cpp      phxctl: 실행 중인 PHX 런타임 진단
 tools/PluginHost/     C# 플러그인 호스트(openBVE ATS 플러그인)
 tools/DebateArena/    Claude Code와 Codex CLI 토론 대시보드(별도 CMake 프로젝트, 게임과 무관)
+tools/DocsSite.py     문서 위키 빌드 훅(mkdocs.yml, 의존성은 tools/DocsRequirements.txt)
 tools/Fetch*.sh       음성 모델·하늘 지도·외부 에셋 내려받기(data/)
 content/     무전 문형·절차(radio)와 한국어 NLP 사전(nlp)
 examples/    예제: 노선(routes), 철도 세계(world), 설비 모델(scenery), 열차(trains), 운전실(cab), AI 열차(traffic), 지형(terrain), 구동음(vvvf), 게임패드 설정(gamepad.json)

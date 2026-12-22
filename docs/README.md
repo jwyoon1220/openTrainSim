@@ -32,3 +32,11 @@
 | [철도 세계 이전](<plans/[진행] 철도 세계 이전.md>) | 철도 세계 이전 계획과 단계별 진행 상황 |
 | [signals.md](signals.md) | 한국 철도 신호와 월드 구현 대조(설계 조사 자료) |
 | [../engine/README.md](../engine/README.md) | phx 엔진 |
+
+## 위키
+
+`docs/`의 마크다운을 MkDocs(Material 테마)로 HTML로 만들어 GitHub Pages(<https://jwyoon1220.github.io/openTrainSim/>)에 올립니다. `master`에 푸시하면 `.github/workflows/pages.yml`이 자동으로 배포합니다. 문서는 마크다운만 고치면 됩니다.
+
+- **내 컴퓨터에서 보기:** `pip install -r tools/DocsRequirements.txt` 뒤 저장소 맨 위에서 `mkdocs serve`를 실행하고 <http://127.0.0.1:8000/openTrainSim/>을 엽니다.
+- **새 문서:** `docs/`에 넣고 `mkdocs.yml`의 `nav`와 위 표에 추가합니다. 메뉴에 없는 문서나 깨진 링크가 있으면 배포가 실패합니다. `docs/plans/`의 계획은 파일 이름의 상태에 따라 메뉴에 자동으로 들어갑니다.
+- **처음 한 번:** 저장소 Settings → Pages → Source를 "GitHub Actions"로 정합니다.
