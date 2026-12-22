@@ -9,6 +9,12 @@ FetchContent_Declare(boringssl
     GIT_SHALLOW FALSE
     EXCLUDE_FROM_ALL SYSTEM)
 FetchContent_MakeAvailable(boringssl)
+# Windows x64: BoringSSL's .asm files are NASM. whisper.cpp (cmake/Voice.cmake) later enables the
+# plain ASM language, which claims .asm too and stops the generate step, so name the language here.
+if (WIN32)
+    file(GLOB OTS_BORINGSSL_NASM ${boringssl_SOURCE_DIR}/gen/*/*.asm)
+    set_source_files_properties(${OTS_BORINGSSL_NASM} DIRECTORY ${boringssl_SOURCE_DIR} PROPERTIES LANGUAGE ASM_NASM)
+endif ()
 
 FetchContent_Declare(ngtcp2
     GIT_REPOSITORY https://github.com/ngtcp2/ngtcp2

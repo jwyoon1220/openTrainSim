@@ -16,6 +16,11 @@
 - `docs/README.md` 목록에 빠져 있던 `signals.md`, `world-editor.md`, `world-export.md`를 추가했습니다. `README.md` "구조"에 빠진 도구와 최상위 폴더(`content`, `examples`, `tests`, `cmake`, `third_party`, `docs`)를 추가했습니다.
 - 소스, 스크립트, 예제 에셋은 바꾸지 않았습니다. 검증: 모든 Markdown 상대 링크가 실제 파일을 가리키는지 스크립트로 확인. 빌드 대상 파일이 바뀌지 않아 빌드는 하지 않았습니다.
 
+### Windows CI의 CMake 설정 실패 수정
+
+- BoringSSL의 `.asm` 파일을 `ASM_NASM` 언어로 명시했습니다(`cmake/Net.cmake`). 나중에 추가되는 whisper.cpp(ggml)가 `ASM` 언어를 켜면 CMake가 `.asm`까지 `ASM`으로 처리해, 생성 단계에서 `CMAKE_ASM_COMPILE_OBJECT`가 없다며 멈췄습니다.
+- 검증: Linux에서 고정된 버전의 BoringSSL을 Windows 대상으로 설정해 수정 전 같은 오류, 수정 뒤 생성 성공과 `.asm` 32개 NASM 빌드를 확인했습니다. MSVC 전체 빌드는 CI에서 확인합니다.
+
 ## 2026-12-21
 
 ### 메모리 사용량(공간복잡도) 줄이기
