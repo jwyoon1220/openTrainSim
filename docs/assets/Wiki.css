@@ -1,0 +1,28 @@
+/* 문서 위키(mkdocs.yml)의 추가 모양 */
+:root {
+  --md-text-font: "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic";
+}
+
+/* 한글은 낱말 단위로 줄을 바꿉니다. 긴 경로와 명령은 칸을 넘지 않게 자릅니다. */
+.md-typeset {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* 표가 많아 본문을 넓게 씁니다. */
+.md-grid {
+  max-width: 76rem;
+}
+
+.md-typeset table:not([class]) {
+  font-size: 0.7rem;
+}
+
+.md-typeset table:not([class]) th {
+  min-width: 4rem;
+  white-space: nowrap;
+}
+
+.md-typeset table:not([class]) td {
+  min-width: 4rem;
+}

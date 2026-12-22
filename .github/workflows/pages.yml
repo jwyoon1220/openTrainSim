@@ -1,0 +1,54 @@
+# 문서 위키: docs/를 HTML로 만들어 GitHub Pages에 올립니다 (mkdocs.yml).
+# 저장소 Settings → Pages → Source를 "GitHub Actions"로 한 번 정해야 합니다.
+name: Docs site
+
+on:
+  push:
+    branches: [master]
+    paths: &paths
+      - 'docs/**'
+      - 'README.md'
+      - 'engine/README.md'
+      - 'mkdocs.yml'
+      - 'tools/Docs*'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: pip install -r tools/DocsRequirements.txt
+      # --strict: 깨진 링크나 메뉴에 없는 문서가 있으면 실패
+      - run: mkdocs build --strict
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/master'
+        with:
+          path: site
+
+  deploy:
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
